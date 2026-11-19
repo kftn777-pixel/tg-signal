@@ -197,7 +197,7 @@ function DialogPicker({ dialogs, selected, toggle }) {
       <Input data-testid="tg-dialogs-search" className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Поиск среди ${dialogs.length} каналов`} />
       {!q.trim() && (
         <div data-testid="tg-dialogs-letters" className="flex flex-wrap gap-0.5">
-          {letters.map((l) => <button key={l} data-testid={`tg-letter-${l}`} onClick={() => jump(l)} className="text-[10px] font-mono w-5 h-5 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">{l}</button>)}
+          {letters.map((l, i) => <span key={l} className="contents">{i > 0 && /[A-Z]/.test(l) && !/[A-Z]/.test(letters[i - 1]) && <span className="w-px h-5 bg-zinc-600 mx-1" />}<button data-testid={`tg-letter-${l}`} onClick={() => jump(l)} className="text-[10px] font-mono w-5 h-5 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">{l}</button></span>)}
         </div>
       )}
       <div ref={listRef} data-testid="tg-dialogs-list" className="max-h-64 overflow-y-auto scroll-thin border border-zinc-800 divide-y divide-zinc-800">

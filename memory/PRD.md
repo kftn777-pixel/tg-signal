@@ -23,6 +23,11 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## Implemented (2026-11-19, iteration 18)
 - Volatility filter (volatility.py): every trade stores Bollinger width (20,2) + ATR14 % on 1m candles (PO candles, Yahoo fallback; OTC needs PO). Per key pair+channel+strategy learns a danger level (WR drop + negative profit), active after 50 trades. Toggle settings.vol_filter blocks REAL bets only; virtual always recorded with vol_blocked flag; walk-forward "with vs without" for virtual, flag-based for real. Backfill 7 days from Yahoo. Dashboard VolatilityPanel. NOWPayments keys connected (invoice + IPN verified in preview).
 
+## Implemented (2026-11-19, iteration 19-20)
+- Production RCA: prod had NO YouTube channels configured (preview and production DBs are separate) and /listen never used; prod Telegram session dead (AuthKeyDuplicatedError) -> user must re-login in prod.
+- Asset aliases (GOLD->XAUUSD, OIL, BRENT, BTC...), OTC suffix normalization, Yahoo futures prices for commodities; YouTube viewer chat can't create trader reports (staff flag).
+- YouTube panel: "Почему нет сделок" line + live banner linking to /listen. TG channel picker: search (ё=е) + alphabetical index.
+
 ## Backlog
 - P1: English UI + Telegram notifications (user asked, postponed after volatility filter).
 - P1: Live test of /listen with the user during a real stream.

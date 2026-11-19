@@ -1,0 +1,18 @@
+{
+  "summary": "Iter20 retest of the iter19 minor items. All fixed. Backend: 23/23 pytest passed (tests/test_iter20_alias_price_viewer.py, run with -n 0). alias_asset: EURUSDOTC->EURUSD, EURUSD_otc->EURUSD, 'EUR/USD OTC'->EURUSD, #AAPL->#AAPL, GOLD->XAUUSD, BRAT->BRAT (known_asset False). yahoo_symbol: XAUUSD->GC=F, XAGUSD->SI=F, UKBRENT->BZ=F, USCRUDE->CL=F. Live market_price('XAUUSD') returns about 3636 from yahoo. With parse_signal patched, a YouTube 'EURUSDOTC' signal executes as EURUSD with otc=True and po_asset EURUSD_otc. A YouTube GOLD signal creates 3 virtual trades with open_price about 3638 (yahoo) and no 'нет цены' note. A YouTube viewer message (staff=False), 'Stop loss he is asking for 100$' or 'Минус', is not a trader report (note 'Не сигнал'). staff=True YouTube 'Минус' and Telegram 'Минус' still give 'Отчёт трейдера: минус'. Frontend: TG DialogPicker with mocked status and dialogs: order follows the stripped key, no duplicate headers, letter bar А Б В Е С A C X Z #, '#' last. Letter buttons scroll to the right header; the last few letters stop at the end of the list, which is expected. Search for 'ежик', 'ЁЖИК' and 'ЕЩЁ' finds the ё/е titles. The yt-why line is amber, rgba(245,166,35,0.9). Dashboard, /listen and /stats load with no page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "TG DialogPicker letter bar", "issues": ["Cyrillic А/С and Latin A/C are separate sections, as intended, but look identical in the letter bar (А … С A C). A user may read them as duplicates. Optional: add a small separator between the Cyrillic and Latin groups."]}]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter20_alias_price_viewer.py", "/app/test_reports/pytest/iter20.xml"],
+  "action_items": [],
+  "critical_code_review_comments": ["sortKey strips digits too, so '1xBet' is filed under X and '123' under '#'. This matches the spec. Mention it if users expect digit-led titles under '#'.", "Telegram reports have no viewer/staff distinction. This is fine, because Telegram channel posts come from admins."],
+  "updated_files": ["/app/backend/tests/test_iter20_alias_price_viewer.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Signals and trades created through engine.process_signal for voicetest1 were deleted by id in the module teardown. Verified: 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest with -n 0. In the process_signal tests, use ONE persistent event loop and rebind db on engine, volatility and prices. Otherwise the virtual trade fails with 'Event loop is closed'. TG picker mock: log in via page.request, take the real /api/status, set telegram.authorized=true, then route /api/status and /api/telegram/dialogs before goto('/')."
+}
