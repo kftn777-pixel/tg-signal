@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 from contextlib import suppress
 from datetime import timedelta
 from typing import Optional, List, Dict
@@ -351,7 +352,7 @@ async def channel_stats(u: dict = Depends(get_current_user)):
     s = await get_settings(uid)
     rows = await db.trades.find({"user_id": uid}, {"_id": 0}).to_list(20000)
     sig_counts = {}
-    async for d in db.signals.aggregate([{"$match": {"user_id": uid, "parsed.is_signal": True}},
+    async for d in db.signals.aggregate([{"$match": {"user_id": uid, "parsed.is_signal": True, "parsed.overlap": {"$exists": False}}},
                                          {"$group": {"_id": "$channel_id", "n": {"$sum": 1}, "title": {"$last": "$channel"}}}]):
         sig_counts[d["_id"]] = d
     keys = {r.get("channel_id") for r in rows} | set(sig_counts) | {c["id"] for c in s["tg_channels"]}
@@ -386,6 +387,9 @@ async def admin_config():
 @admin.put("/config")
 async def admin_config_put(body: ConfigIn):
     fields = body.model_dump(exclude_none=True)
+    w = fields.get("trc20_wallet")
+    if w and not re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", w):
+        raise HTTPException(400, "Неверный адрес TRC20 (должен начинаться с T и содержать 34 символа)")
     await db.app_config.update_one({"_id": "main"}, {"$set": fields}, upsert=True)
     return await admin_config()
 
@@ -405,7 +409,10 @@ async def admin_extend(user_id: str, body: ExtendIn):
         raise HTTPException(404, "Пользователь не найден")
     base = max(_parse_dt(x.get("sub_until")) or now(), now())
     until = base + timedelta(days=body.days)
-    await db.users.update_one({"user_id": user_id}, {"$set": {"sub_until": iso(until) if until > now() else None}})
+    fields = {"sub_until": iso(until) if until > now() else None}
+    if body.days < 0 and until <= now():
+        fields["trial_until"] = iso()
+    await db.users.update_one({"user_id": user_id}, {"$set": fields})
     return public_user(await db.users.find_one({"user_id": user_id}, {"_id": 0}))
 
 

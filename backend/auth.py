@@ -123,7 +123,7 @@ async def register(body: RegisterIn, response: Response):
 @router.post("/login")
 async def login(body: LoginIn, request: Request, response: Response):
     email = body.email.strip().lower()
-    ident = f"{request.client.host if request.client else ''}:{email}"
+    ident = f"login:{email}"
     att = await db.login_attempts.find_one({"identifier": ident})
     if att and att.get("count", 0) >= 5 and _parse_dt(att["last"]) > now() - timedelta(minutes=15):
         raise HTTPException(429, "Слишком много попыток. Попробуйте через 15 минут")

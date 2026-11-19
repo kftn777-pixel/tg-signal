@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { api, call, fmt, fmtDate } from "@/lib/api";
 import TopBar from "@/components/TopBar";
+import { METHOD_LABELS, STATUS_LABELS } from "@/pages/BillingPage";
 import { Panel, Field, inputCls, btnPrimary, btnGhost } from "@/components/kit";
 
 function ConfigPanel({ cfg, reload }) {
@@ -91,9 +92,9 @@ function OrdersPanel({ orders }) {
             <span className="text-zinc-400">{fmtDate(o.created_at)}</span>
             <span>{o.email}</span>
             <span>{o.plan_title}</span>
-            <span>{fmt(o.pay_amount || o.amount)} USDT</span>
-            <span className="text-zinc-400">{o.method}</span>
-            <span className={`ml-auto ${o.status === "paid" ? "text-[#00E676]" : "text-zinc-400"}`}>{o.status}</span>
+            <span>{o.pay_amount ? fmt(o.pay_amount, 3) : fmt(o.amount)} USDT</span>
+            <span className="text-zinc-400">{METHOD_LABELS[o.method] || o.method}</span>
+            <span className={`ml-auto ${o.status === "paid" ? "text-[#00E676]" : "text-zinc-400"}`}>{STATUS_LABELS[o.status] || o.status}</span>
           </div>
         ))}
       </div>

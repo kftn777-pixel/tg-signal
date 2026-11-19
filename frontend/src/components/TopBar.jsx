@@ -5,7 +5,7 @@ import { fmtDate } from "@/lib/api";
 
 function AccessBadge({ u }) {
   if (!u) return null;
-  if (u.is_admin) return <span className="text-[11px] font-mono px-2 py-1 border border-zinc-700 text-zinc-200">АДМИН</span>;
+  if (u.is_admin) return <span data-testid="access-badge" className="text-[11px] font-mono px-2 py-1 border border-zinc-700 text-zinc-200">АДМИН</span>;
   const cls = u.full_access ? "text-[#00E676] border-green-500/40" : "text-[#F5A623] border-amber-500/40";
   const text = u.active_sub ? `ПОДПИСКА ДО ${fmtDate(u.sub_until)}` : u.active_trial ? `ПРОБНЫЙ ДО ${fmtDate(u.trial_until)}` : "ТОЛЬКО ДЕМО";
   return <span data-testid="access-badge" className={`text-[11px] font-mono px-2 py-1 border ${cls}`}>{text}</span>;

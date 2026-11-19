@@ -1,0 +1,45 @@
+{
+  "summary": "Tested the multi-tenant version end to end: auth (register, login, logout, admin role, 401/403), data isolation, the 'перекрытие' overlap logic, per-channel stats, the admin panel (plans, trial, TRC20 wallet, extend/cut), billing (TRC20 order with a unique amount; unconfigured NOWPayments/CryptoBot return 400), the real-trading access gate, Telegram error handling with fake keys, and the Google redirect. Backend: 18 of 19 pytest tests passed. The one failure is the brute-force lockout, which never triggers in the preview environment. Frontend: every requested UI flow passed. After testing, the admin config was restored to its original values (wallet empty, week plan 10 USDT, trial 3 days) and all TEST users and their data were deleted.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/auth/login", "issue": "Brute-force lockout never triggers. The attempt key is f'{request.client.host}:{email}', and behind the k8s ingress client.host keeps changing between proxy pod IPs (seen: 10.208.129.66 and 10.208.129.69). Failures are split across several counters, so 6 wrong passwords in a row all returned 401 and none returned 429. Fix: key the lockout on the email alone, or on the first IP in X-Forwarded-For plus the email.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/stats/channels", "issue": "The 'signals' count includes 'перекрытие' messages, because an overlap signal's parsed data carries is_signal=True copied from the source signal. 1 real signal + 1 overlap shows as 2. Consider excluding signals that have parsed.overlap, or counting them separately."},
+      {"endpoint": "POST /api/admin/users/{id}/extend", "issue": "A negative 'days' value (the -30д button) only shortens sub_until. The admin has no way to end a user's trial or revoke access during it."},
+      {"endpoint": "PUT /api/admin/config", "issue": "trc20_wallet is not validated (it should look like a TRON address: starts with T, 34 base58 characters). A typo would silently break payment checks."},
+      {"endpoint": "POST /api/auth/logout", "issue": "Logout only deletes the cookies. Google user_sessions rows are not removed and the JWT is not revoked on the server (acceptable for an MVP)."},
+      {"endpoint": "GET /api/", "issue": "The root endpoint answers without auth. It only returns {message: ok}, so this is harmless."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Billing 'Мои платежи' / Admin 'Платежи'", "issue": "The order amount is rounded to 2 decimals (30,55 USDT), but the exact TRC20 amount is 30.554. A user who copies it from the list would underpay and the payment would never be matched. Show pay_amount with 3 decimals.", "selector": "[data-testid=orders-panel]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin page orders list", "issues": ["The status shows the raw English value ('pending'). The Billing page uses the Russian STATUS_LABELS, so reuse them here."]},
+      {"screen": "TopBar", "issues": ["The admin 'АДМИН' badge has no data-testid (only the non-admin access-badge has one)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_multitenant_auth_billing.py", "/app/test_reports/pytest/pytest_iter2.xml"],
+  "action_items": [
+    "Fix the login lockout identifier so it does not depend on the rotating ingress IP (use the email alone, or X-Forwarded-For plus the email)",
+    "Show the exact TRC20 pay_amount (3 decimals) in 'Мои платежи' and in the admin orders list",
+    "Optional: exclude overlap messages from the per-channel signal count; validate the TRC20 wallet format; let the admin end a user's trial; show Russian status labels in admin orders"
+  ],
+  "critical_code_review_comments": [
+    "auth.py login: lockout keyed on request.client.host, which does not work behind the proxy (confirmed in the login_attempts collection)",
+    "engine.process_signal overlap: a chained overlap uses the previous overlap as its source (its parsed.is_signal is True), so amounts compound (x2, then x4). This may be intended, but confirm it",
+    "billing.check_trc20: tx_id is checked for duplicates, but there is no unique index on orders.tx_id",
+    "server.admin_config_put replaces the whole plans dict. That is fine with the current UI, but a partial API payload would drop plans"
+  ],
+  "updated_files": ["/app/backend/tests/test_multitenant_auth_billing.py"],
+  "success_rate": {"backend": "95% (18/19)", "frontend": "100% of requested flows"},
+  "test_credentials": "Admin kftn777@gmail.com / Stk5zSjnoljyOG (from /app/memory/test_credentials.md). The admin password hash is $2b$ bcrypt. Cookies are httpOnly, Secure, SameSite=None.",
+  "seed_data_creation": "None kept. TEST users (test_*@example.com) were created and then deleted together with their signals, trades, settings, virtual accounts, orders and login_attempts. The admin config was temporarily changed (week price, TRC20 wallet) and restored to the original values (wallet empty).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest /app/backend/tests/test_multitenant_auth_billing.py (it uses pymongo for the access-gate test and cleans up after itself). Use the REACT_APP_BACKEND_URL host in the browser. Telegram and Pocket Option real logins were not tested. NOWPayments/CryptoBot keys are not configured (checkout returns 400, as expected). The Google button redirects through auth.emergentagent.com to accounts.google.com.",
+  "rca of the issue": "Brute-force lockout: login_attempts held two records for the same email, '10.208.129.66:email' (count 1) and '10.208.129.69:email' (count 5). Requests arrive from rotating ingress pod IPs, so the count >= 5 check is split across keys and the 6th attempt did not get 429. Reproduce: send 6 or more wrong-password logins through the public URL. Mitigation: key on the email, or on the X-Forwarded-For client IP."
+}

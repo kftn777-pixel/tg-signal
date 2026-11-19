@@ -7,8 +7,8 @@ import { useAuth } from "@/context/AuthContext";
 import TopBar from "@/components/TopBar";
 import { Panel, btnPrimary, btnGhost } from "@/components/kit";
 
-const METHOD_LABELS = { nowpayments: "NOWPayments", cryptopay: "CryptoBot (Telegram)", trc20: "USDT TRC20 перевод" };
-const STATUS_LABELS = { pending: "Ожидает оплаты", paid: "Оплачено", expired: "Истёк", failed: "Ошибка", refunded: "Возврат" };
+export const METHOD_LABELS = { nowpayments: "NOWPayments", cryptopay: "CryptoBot (Telegram)", trc20: "USDT TRC20 перевод" };
+export const STATUS_LABELS = { pending: "Ожидает оплаты", paid: "Оплачено", expired: "Истёк", failed: "Ошибка", refunded: "Возврат" };
 
 function Trc20Box({ order }) {
   const copy = (v) => { navigator.clipboard.writeText(String(v)); toast.success("Скопировано"); };
@@ -111,7 +111,7 @@ export default function BillingPage() {
               <div key={o.order_id} className="flex items-center gap-3 px-3 py-2 text-xs font-mono">
                 <span className="text-zinc-400">{fmtDate(o.created_at)}</span>
                 <span>{o.plan_title}</span>
-                <span>{fmt(o.pay_amount || o.amount)} USDT</span>
+                <span>{o.pay_amount ? fmt(o.pay_amount, 3) : fmt(o.amount)} USDT</span>
                 <span className="text-zinc-400">{METHOD_LABELS[o.method]}</span>
                 <span className={`ml-auto ${o.status === "paid" ? "text-[#00E676]" : "text-zinc-400"}`}>{STATUS_LABELS[o.status] || o.status}</span>
               </div>
