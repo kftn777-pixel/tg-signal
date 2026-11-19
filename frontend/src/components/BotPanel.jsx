@@ -64,7 +64,7 @@ export default function BotPanel({ status, settings, refresh }) {
           <Num k="mg_base" label="Мартин: база $" f={f} set={set} />
           <Num k="mg_multiplier" label="Мартин: множ." f={f} set={set} />
           <Num k="mg_max_steps" label="Мартин: шагов" f={f} set={set} />
-          <Num k="default_expiry" label="Экспирация, сек" f={f} set={set} />
+          <Num k="default_expiry" label="Экспирация по умолч., сек" f={f} set={set} />
           <Num k="max_trades_per_day" label="Лимит сделок/день" f={f} set={set} />
           <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
           <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />

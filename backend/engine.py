@@ -96,6 +96,8 @@ async def process_signal(uid: str, text: str, chat_id=None) -> dict:
             return {**sig, "status": "ignored", "parsed": parsed}
         mult = parsed.get("multiplier") or s["mg_multiplier"]
         p = {**prev["parsed"], "entry_time": None, "overlap": {"prev_signal_id": prev["id"], "multiplier": mult}}
+        if parsed.get("expiry_seconds"):
+            p["expiry_seconds"] = parsed["expiry_seconds"]
         await set_signal(sig["id"], status="executing", parsed=p)
         asyncio.create_task(execute(uid, sig["id"], p, ch))
         return {**sig, "status": "executing", "parsed": p}
@@ -177,6 +179,8 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
         if not t["overlap"]:
             acc = await db.virtual_accounts.find_one({"user_id": uid, "strategy": t["strategy"]}, {"_id": 0})
             upd["$set"] = {"mg_step": next_mg_step(acc["mg_step"], res, s["mg_max_steps"])}
+        elif res == "win":
+            upd["$set"] = {"mg_step": 0}
         acc = await db.virtual_accounts.find_one_and_update(
             {"user_id": uid, "strategy": t["strategy"]}, upd, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
         await db.trades.update_one({"id": t["id"]}, {"$set": {
@@ -239,8 +243,11 @@ async def run_real(ctx: dict, p: dict, s: dict):
     profit = round(float(r.get("profit", 0)), 2)
     res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
     await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
-    if s["strategy"] == "martingale" and not p.get("overlap"):
-        await update_settings(uid, {"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
+    if s["strategy"] == "martingale":
+        if not p.get("overlap"):
+            await update_settings(uid, {"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
+        elif res == "win":
+            await update_settings(uid, {"real_mg_step": 0})
     return None
 
 
