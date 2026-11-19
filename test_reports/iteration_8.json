@@ -1,0 +1,17 @@
+{
+  "summary": "CryptoBot (Crypto Pay mainnet) integration verified end-to-end. Backend: 10/10 pytest pass — admin config shows methods.cryptopay=true + cryptopay_webhook_path (token not leaked), checkout cryptopay creates real invoice with pay_url https://t.me/CryptoBot?start=..., GET order reconciles via getInvoices -> pending (getInvoices 200, zero 'reconcile'/'poller' warnings in logs), webhook wrong secret -> 404, bad signature -> 401, correctly signed invoice_paid -> 200, order paid, sub_until = now+days (7d for week, 30d for month), repeated webhook idempotent, underpaid amount not granted, TRC20 checkout OK, NOWPayments -> 400. Frontend: /admin admin-methods shows cryptopay 'подключено' with webhook URL; fresh TEST user on /billing sees pay-cryptopay 'CryptoBot (Telegram)', click creates order (active-order 'Ожидает оплаты' + 'Открыть страницу оплаты' link to t.me/CryptoBot, window.open popup fired); after simulated paid webhook header badge 'ПОДПИСКА ДО 19.12.2026', orders list 'Оплачено'. No real payment made.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "grant()", "issue": "Paying during an active trial starts sub_until from now (trial_until ignored), so remaining trial days are not added on top. Product decision — confirm intended."},
+    {"endpoint": "POST /api/webhooks/cryptopay/{secret}", "issue": "json.loads(raw) on malformed body after valid signature would 500 (only reachable with valid signature, low risk)."}
+  ]},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_cryptopay_iter8.py", "/app/backend/tests/cp_send_paid.py", "/app/test_reports/pytest/iter8_cryptopay.xml"],
+  "action_items": ["Optional: decide whether paid subscription should stack on top of remaining trial", "Optional: wrap webhook json.loads in try/except -> 400"],
+  "critical_code_review_comments": ["Signature check and secret path use hmac.compare_digest — good", "grant() is atomic via find_one_and_update status=pending — idempotent", "CRYPTO_PAY_TOKEN lives only in process env (not /app/backend/.env); CRYPTO_PAY_BASE is in .env — ensure token persists across restarts/deploy"],
+  "updated_files": ["/app/backend/tests/test_cryptopay_iter8.py", "/app/backend/tests/cp_send_paid.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created TEST users test_cp_*@example.com and test_cpui_88fad5@example.com with orders; all deleted. Also deleted pre-existing cp_test@example.com + its pending order as permitted. Several unpaid live CryptoBot invoices were created and will expire in 1h.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest with -n 1 (module-level shared state). Token read from os.environ CRYPTO_PAY_TOKEN. Webhook path = /api/webhooks/cryptopay/ + sha256('cp-webhook:'+token)[:32]. cp_send_paid.py <user_id> sends signed paid webhook twice for latest pending cryptopay order."
+}
