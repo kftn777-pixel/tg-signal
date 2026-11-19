@@ -27,7 +27,29 @@ function VoiceLine({ c }) {
   );
 }
 
-function Row({ c, save, list, tgChannels }) {
+const listening = (c) => (c.voice_state?.status || "").startsWith("слушаю");
+
+function whyNot(c, settings) {
+  if (!c.live) return "нет эфира";
+  if (!c.voice && !c.chat_all) return "голос выключен — бот читает только сообщения владельца и модераторов";
+  if (c.voice && !listening(c)) return "эфир идёт, но вкладка «Слушать эфир» не открыта";
+  if (c.real === false) return "ставки Pocket Option для канала выключены (только виртуально)";
+  if (settings && !settings.auto_trade) return "автоторговля выключена (только виртуально)";
+  return null;
+}
+
+function LiveAlert({ list }) {
+  const miss = list.filter((c) => c.live && c.voice && !listening(c));
+  if (!miss.length) return null;
+  return (
+    <Link to="/listen" data-testid="yt-live-alert" className="flex items-center gap-2 border border-[#FF9500]/60 bg-[#FF9500]/10 text-[#FF9500] px-2 py-1.5 text-xs hover:bg-[#FF9500]/20">
+      <Mic size={13} /> <span className="flex-1">В эфире: {miss.map((c) => c.title).join(", ")} — откройте «Слушать эфир», иначе бот не слышит трейдера</span>
+    </Link>
+  );
+}
+
+function Row({ c, save, list, tgChannels, settings }) {
+  const why = whyNot(c, settings);
   const upd = (patch) => save(list.map((x) => (x.id === c.id ? { ...x, ...patch } : x)));
   return (
     <div data-testid={`yt-channel-${c.id}`} className="px-2 py-1.5 text-xs flex flex-col gap-1">
@@ -61,6 +83,7 @@ function Row({ c, save, list, tgChannels }) {
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
       </div>
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}
+      {why && <div data-testid={`yt-why-${c.id}`} className="text-[10px] text-zinc-500 pl-3.5">Почему нет сделок: {why}</div>}
       {c.voice && <VoiceLine c={c} />}
     </div>
   );
@@ -107,9 +130,10 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
   return (
     <Panel testId="youtube-panel" title="YouTube-эфиры" icon={Youtube}>
       <div className="flex flex-col gap-2">
+        <LiveAlert list={list} />
         <div data-testid="yt-list" className="flex flex-col border border-zinc-800 divide-y divide-zinc-800">
           {list.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2">[ НЕТ КАНАЛОВ ]</span>}
-          {list.map((c) => <Row key={c.id} c={c} save={save} list={list} tgChannels={tgChannels} />)}
+          {list.map((c) => <Row key={c.id} c={c} save={save} list={list} tgChannels={tgChannels} settings={settings} />)}
         </div>
         <div className="flex gap-1">
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />

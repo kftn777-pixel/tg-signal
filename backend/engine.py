@@ -1,3 +1,4 @@
+import re
 import asyncio
 import uuid
 import logging
@@ -88,6 +89,17 @@ FX = {"EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNH", "SGD", "HKD
 COMMOD = {"XAUUSD", "XAGUSD", "UKBRENT", "USCRUDE", "XNGUSD", "XPTUSD", "XPDUSD"}
 
 
+ALIASES = {"GOLD": "XAUUSD", "XAU": "XAUUSD", "ЗОЛОТО": "XAUUSD", "SILVER": "XAGUSD", "XAG": "XAGUSD", "СЕРЕБРО": "XAGUSD",
+           "OIL": "USCRUDE", "WTI": "USCRUDE", "CRUDE": "USCRUDE", "НЕФТЬ": "USCRUDE", "BRENT": "UKBRENT", "GAS": "XNGUSD",
+           "BITCOIN": "BTCUSD", "BTC": "BTCUSD", "БИТКОИН": "BTCUSD", "ETH": "ETHUSD", "ETHEREUM": "ETHUSD", "LTC": "LTCUSD",
+           "SOL": "SOLUSD", "XRP": "XRPUSD", "DOGE": "DOGEUSD", "BNB": "BNBUSD", "ADA": "ADAUSD"}
+
+
+def alias_asset(a):
+    base = str(a).upper().replace("_OTC", "").replace("OTC", "").replace("ОТС", "").replace("/", "").replace("-", "").strip().lstrip("#")
+    return ALIASES.get(base, a)
+
+
 def known_asset(a) -> bool:
     a = str(a or "").upper().replace("/", "").replace("_OTC", "").replace(" OTC", "").lstrip("#")
     return (len(a) == 6 and a[:3] in FX and a[3:] in FX) or a in COMMOD or any(a == c + q for c in CRYPTO for q in ("USD", "USDT", ""))
@@ -144,6 +156,10 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         return {**sig, "status": "ignored"}
     try:
         parsed = await parse_signal(text)
+        if parsed.get("asset"):
+            if re.search(r"OTC|ОТС", str(parsed["asset"]), re.I):
+                parsed["otc"] = True
+            parsed["asset"] = alias_asset(parsed["asset"])
     except Exception as e:
         log.exception("parse failed")
         note = f"Ошибка распознавания: {e}"

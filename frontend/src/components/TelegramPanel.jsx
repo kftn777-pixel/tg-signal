@@ -173,6 +173,48 @@ function AnalyzeButton({ c, onApply }) {
   );
 }
 
+const letterOf = (t) => {
+  const ch = (t || "").trim().replace(/^[^\p{L}\p{N}]+/u, "").charAt(0).toUpperCase();
+  return /\p{L}/u.test(ch) ? ch : "#";
+};
+
+function DialogPicker({ dialogs, selected, toggle }) {
+  const [q, setQ] = useState("");
+  const listRef = useRef(null);
+  const sorted = [...dialogs].sort((a, b) => (a.title || "").localeCompare(b.title || "", "ru", { sensitivity: "base" }));
+  const shown = q.trim() ? sorted.filter((d) => (d.title || "").toLowerCase().includes(q.trim().toLowerCase())) : sorted;
+  const letters = [...new Set(sorted.map((d) => letterOf(d.title)))];
+  const jump = (l) => listRef.current?.querySelector(`[data-letter="${l}"]`)?.scrollIntoView({ block: "start" });
+  let prev = null;
+  return (
+    <div className="flex flex-col gap-1">
+      <Input data-testid="tg-dialogs-search" className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Поиск среди ${dialogs.length} каналов`} />
+      {!q.trim() && (
+        <div data-testid="tg-dialogs-letters" className="flex flex-wrap gap-0.5">
+          {letters.map((l) => <button key={l} data-testid={`tg-letter-${l}`} onClick={() => jump(l)} className="text-[10px] font-mono w-5 h-5 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">{l}</button>)}
+        </div>
+      )}
+      <div ref={listRef} data-testid="tg-dialogs-list" className="max-h-64 overflow-y-auto scroll-thin border border-zinc-800 divide-y divide-zinc-800">
+        {shown.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2 block">[ НИЧЕГО НЕ НАЙДЕНО ]</span>}
+        {shown.map((d) => {
+          const l = letterOf(d.title);
+          const head = !q.trim() && l !== prev;
+          prev = l;
+          return (
+            <div key={d.id}>
+              {head && <div data-letter={l} className="px-2 py-0.5 text-[10px] font-mono text-zinc-500 bg-zinc-900">{l}</div>}
+              <label className="flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-zinc-800/60 cursor-pointer">
+                <Checkbox data-testid={`tg-dialog-${d.id}`} checked={selected.some((c) => c.id === d.id)} onCheckedChange={() => toggle(d)} className="rounded-none" />
+                <span className="truncate">{d.title}</span>
+              </label>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function ChannelManager({ selected, refresh }) {
   const [dialogs, setDialogs] = useState(null);
   const [link, setLink] = useState("");
@@ -222,14 +264,7 @@ function ChannelManager({ selected, refresh }) {
           <RefreshCw size={13} className="mr-1" /> Выбрать из моих каналов
         </Button>
       ) : (
-        <div data-testid="tg-dialogs-list" className="max-h-48 overflow-y-auto scroll-thin border border-zinc-800 divide-y divide-zinc-800">
-          {dialogs.map((d) => (
-            <label key={d.id} className="flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-zinc-800/60 cursor-pointer">
-              <Checkbox data-testid={`tg-dialog-${d.id}`} checked={selected.some((c) => c.id === d.id)} onCheckedChange={() => toggleDialog(d)} className="rounded-none" />
-              <span className="truncate">{d.title}</span>
-            </label>
-          ))}
-        </div>
+        <DialogPicker dialogs={dialogs} selected={selected} toggle={toggleDialog} />
       )}
     </div>
   );
