@@ -1,0 +1,24 @@
+{
+  "summary": "Iteration 7: tested max_overlaps limit, notify_pocket/notify_virtual settings, per-channel mult API validation, notify path guard, and bot panel UI. Backend 12/12 pytest passed; frontend settings save+reload persists. Fresh TEST users were used and deleted afterwards. Admin data was not touched.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/signals/test (skipped overlap)", "issue": "The response for a skipped overlap has parsed=null (it returns {**sig}). The DB row stores parsed={...,depth}. Only a cosmetic difference."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter7_overlap_limit_mult_notify.py", "/app/test_reports/pytest/pytest_iter7.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "engine.process_signal: the overlap chain works because a skipped overlap stores is_signal=False and is therefore never picked as prev. Chain o1(depth1)->o2(depth2)->o3/o4 skipped; a new base signal resets it to depth 1. Verified live.",
+    "run_virtual/run_real apply ctx['mult'] only for non-overlap stakes and cap the stake at the balance. Overlaps use prev amount × multiplier. Correct per spec (code review only; manual signals have mult 1).",
+    "send_tg returns early if Telegram is not authorized and wraps send_message in try/except. notify_* are awaited after the status is set to 'done', but in execute() they are not wrapped in try. An exception in day_profit/formatting (e.g. a None profit) would surface only as an unhandled task error. Optional hardening: wrap the notify calls with suppress/try.",
+    "notify_pocket balance = balance (pre-trade) + profit. This is correct for a loss (profit=-amount) and a win."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter7_overlap_limit_mult_notify.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created test_it7_*@example.com and test_it7ui@example.com, both deleted along with their settings, signals, trades and virtual_accounts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the pytest with -n 0 (pytest.ini forces xdist). The tg-channel-mult-<id> UI could not be tested because it is only visible when Telegram is authorized. Real Telegram notification delivery and the PO real-trade mult were not tested live (they need the admin's live connections, which we must not touch)."
+}
