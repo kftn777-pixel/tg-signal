@@ -188,7 +188,7 @@ class VoiceListener:
     def __init__(self, cid: str, on_detect):
         self.cid, self.on_detect = cid, on_detect
         self.buf, self.tail, self.cool, self.cut, self.last_ai = [], [], {}, {}, 0.0
-        self.users = []
+        self.users, self.peeked = [], {}
         self.state = {"status": "выкл", "error": None, "lang": None, "last_text": "", "detections": 0, "learned": 0}
 
     async def feed(self, ts: float, text: str, dedupe: bool = True) -> None:
@@ -203,7 +203,10 @@ class VoiceListener:
         for uid, learn_on in self.users:
             win = " ".join(c for t, c in self.buf if t > self.cut.get(uid, 0))
             det = analyze(win, await get_rules(self.cid, uid))["detection"] if win else None
-            if det:
+            pk = self.peeked.pop(uid, None)
+            if det and det["kind"] == "open" and pk and ts - pk[0] < 30 and pk[1] == det["direction"]:
+                self.cut[uid] = ts
+            elif det:
                 self.cut[uid] = ts
                 await self.fire(uid, det, ts, win)
             elif learn_on and win:
@@ -220,6 +223,7 @@ class VoiceListener:
             det = analyze(win, await get_rules(self.cid, uid))["detection"]
             if det and det["kind"] == "open":
                 self.cut[uid] = ts
+                self.peeked[uid] = (ts, det["direction"])
                 await self.fire(uid, det, ts, win)
 
     async def fire(self, uid: str, det: dict, ts: float, text: str) -> None:

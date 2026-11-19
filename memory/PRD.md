@@ -39,6 +39,14 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Dictionary tooling: scripts/i18n_extract.py + scripts/i18n_translate.py (LLM). After adding new Russian UI strings: run both, then cp backend/i18n_en.json frontend/src/lib/. window.__i18nMissing lists untranslated strings at runtime.
 - PUT /telegram/channels now stores defaults for new channels; ref_code cleanup verified.
 
+## Implemented (2026-11-19, iteration 25)
+- Voice: spoken currency names (dollar/доллар, euro, pound, yen, rupee, rupiah, lira…) + 50 ISO codes form pairs ("dollar IDR" → USD/IDR); new named pair switches session at once.
+- PO: closed market / unknown pair → signal skipped (trade status skipped, not counted in daily limit); pair existing only as OTC → auto _otc.
+- Priority toggle (Bot panel, settings.priority signal|manual + manual_stop_losses; per-channel priority on TG/YT rows). Manual = own expiry, immediate entry, own martingale multiplier for overlaps, channel stop after N losses.
+- Speed: interim browser speech fires early (peek), tab audio chunks 3s, voice cooldown 8s, volatility candles fetched in background, session open price stored async.
+- Video tracking (YT channel flag `video`): /listen tab-capture preview, user draws rectangle, changed frames → POST /api/youtube/video/frame → Gemini 2.5 Flash (~1.4s) → new open trades (count growth of asset+otc+direction) fire trade (origin video); bigger stake within 5 min = overlap; voice+video dedupe 8s.
+- Prod RCA (deployer): no YT channels configured in prod, /listen never used, PO not connected, Telegram session revoked → user must reconnect.
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).

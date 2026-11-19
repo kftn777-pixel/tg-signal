@@ -244,8 +244,8 @@ function ChannelManager({ selected, refresh }) {
       <div data-testid="tg-selected-channels" className="flex flex-col border border-zinc-800 divide-y divide-zinc-800">
         {selected.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2">[ НЕ ВЫБРАНО ]</span>}
         {selected.map((c) => (
-          <div key={c.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
-            <span className="truncate flex-1">{c.title}</span>
+          <div key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 text-xs">
+            <span className="truncate basis-full">{c.title}</span>
             <MultInput c={c} onSave={(m) => save(selected.map((x) => (x.id === c.id ? { ...x, mult: m } : x)), "Множитель сохранён")} />
             <select data-testid={`tg-channel-mode-${c.id}`} value={c.parse_mode || "auto"} title="Режим разбора сигналов"
               onChange={(e) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: e.target.value } : x)), "Режим разбора сохранён")}

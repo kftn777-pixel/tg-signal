@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 25 (spoken pairs, closed-market skip, priority signal/manual, interim voice, video frame tracking). Backend: 13/13 new API tests and 12/13 new unit tests pass. The one failure is a real bug: video overlap (is_overlap) is never detected across frames. The old failures in iter13/iter16 come from stale test fixtures, not regressions; I fixed those tests. Frontend: priority box, the manual_stop_losses field, Save + reload persistence, YT video switch and priority select (persist), 7 TG priority selects (admin, read only), the /listen video panel and EN translations all work. One layout issue: TG channel titles are cut down to a single letter.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/youtube/video/frame (video.is_overlap)", "issue": "video.new_trades() replaces STATE[(uid,cid)] with a new dict on every frame, so the last_amt / last_amt_at saved by is_overlap() are lost. A bigger stake on a later frame is never flagged as an overlap (det.overlap is always False unless both trades are in the same frame). Fix: copy last_amt and last_amt_at into the new state in new_trades, or keep them under a separate key. Repro: tests/test_iter25_unit.py::test_video_is_overlap_across_frames", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "engine.run_real / daily_guard", "issue": "Trades skipped because the market is closed or the pair is missing are stored as kind=pocket and status=skipped. daily_guard counts every pocket trade, so these skips use up max_trades_per_day."},
+      {"endpoint": "video.new_trades", "issue": "Trades are keyed by (asset, otc, direction, amount). If Gemini reads the amount differently between frames (e.g. 25 then null, or 25 then 26), the same trade counts as new and a duplicate trade fires. Consider matching without amount, or with fuzzy matching."},
+      {"endpoint": "voice.peek/feed", "issue": "Interim and final de-duplication relies only on the 8s COOLDOWN. If the final text of a long utterance arrives more than 8s after the interim fired, the same command fires twice (cut[uid] is set, but the final chunk itself has ts > cut)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard > Telegram channel list (ChannelManager)", "issues": ["Once the new 'приоритет: общий' select was added, channel titles shrink to one letter ('V', 'B', 'C', 'P') at 1920px in the 390px side column. Put the controls on a second line, as the YT rows do, or give the title a min-width."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter25_unit.py", "/app/backend/tests/test_iter25_priority_video.py", "/app/test_reports/pytest/iter25.xml"],
+  "action_items": [
+    "Fix video.new_trades so is_overlap state (last_amt, last_amt_at) survives between frames",
+    "Fix TG channel row layout: titles are truncated to 1 char",
+    "Optional: don't count skipped (market closed) pocket trades in daily_guard; make video trade matching tolerant to amount misreads"
+  ],
+  "critical_code_review_comments": [
+    "video.py new_trades overwrites the STATE dict and loses is_overlap memory (see critical)",
+    "process_signal: origin 'video' uses MAX_DELAY=20 (not 45 like voice). Measured end-to-end latency was about 1-3s, so this is fine.",
+    "Old stale tests: iter13 test_voice_check_graceful targets the removed /api/youtube/voice/check (now skipped). iter13 TestVoiceExecuteJournal passes only when the whole file runs (depends on the TestDialect rule). iter14 errors when run together with iter13 are an event-loop collision between modules; it passes alone."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter25_unit.py (new)",
+    "/app/backend/tests/test_iter25_priority_video.py (new)",
+    "/app/backend/tests/test_iter16_browser_voice_stats.py (stale fixture: ingest a different pair first so a fresh session_log is opened; skip other-channel test when user has 1 YT channel)",
+    "/app/backend/tests/test_iter13_voice_journal_schedule.py (skip test for removed /voice/check endpoint)"
+  ],
+  "success_rate": {"backend": "96% (25/26 new tests; 1 real bug)", "frontend": "95% (all flows work; 1 layout issue)"},
+  "seed_data_creation": "Temporary TEST user test_iter25_*@example.com with a TEST YT channel and a TG channel. Deleted with all its signals, trades and sessions. voicetest1: priority, manual_stop_losses and its YT video/priority were changed and restored (signal, 2, video false, priority ''). Admin was only read; admin priority is still 'signal'.",
+  "rca of the issue": "iter16 TestIngest failure: voicetest1's channel_sessions document already had asset EURUSD and a log_id pointing to a session_log that an earlier cleanup deleted. 'работаем по евро доллар' therefore opened no new log, and the trade was attached to the missing log, so /api/sessions showed no events. This is stale data, not a code regression. Fix applied in the test: switch to another pair first.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run iter25 tests with: cd /app/backend && python -m pytest tests/test_iter25_unit.py tests/test_iter25_priority_video.py -o addopts='' -q. The video test makes 2 Gemini calls. voicetest1 now has only one YT channel (Al Jazeera English). Admin has TG authorized (7 channels) and YT channels including Rolan Best Strategy with video on (the user's own setting). Do not modify it."
+}

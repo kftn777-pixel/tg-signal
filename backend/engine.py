@@ -502,7 +502,7 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
 async def daily_guard(uid: str, s: dict):
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
     q = {"user_id": uid, "kind": "pocket", "opened_at": {"$gte": iso(start)}}
-    if await db.trades.count_documents(q) >= s["max_trades_per_day"]:
+    if await db.trades.count_documents({**q, "status": {"$ne": "skipped"}}) >= s["max_trades_per_day"]:
         return "достигнут дневной лимит сделок"
     agg = await db.trades.aggregate([{"$match": {**q, "status": "closed"}},
                                      {"$group": {"_id": None, "p": {"$sum": "$profit"}}}]).to_list(1)

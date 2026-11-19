@@ -251,6 +251,7 @@ class TestCookies:
 
     def test_voice_check_graceful(self, user):
         s, _ = user
+        pytest.skip("/api/youtube/voice/check was removed (voice moved to browser tab ingest) - stale test")
         r = s.post(f"{BASE_URL}/api/youtube/voice/check", json={"channel_id": YT}, timeout=90)
         assert r.status_code == 200, r.text
         assert r.json()["ok"] is False and r.json()["error"]

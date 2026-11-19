@@ -43,17 +43,22 @@ async def read_frame(b64: str) -> list:
 
 
 def new_trades(uid: str, cid: str, trades: list) -> list:
-    """Trades whose (asset, direction, amount) count grew since the previous frame; the first frame is only a baseline."""
-    sig = Counter((t["asset"], t["otc"], t["direction"], t["amount"]) for t in trades)
-    st = STATE.get((uid, cid))
-    STATE[(uid, cid)] = {"seen": sig, "at": time.time(), "open": len(trades),
-                         "frames": (st or {}).get("frames", 0) + 1, "detections": (st or {}).get("detections", 0)}
-    if not st or time.time() - st["at"] > 120:
+    """Trades whose (asset, otc, direction) count grew since the previous frame; the first frame is only a baseline."""
+    key = lambda t: (t["asset"], t["otc"], t["direction"])  # noqa: E731
+    sig = Counter(key(t) for t in trades)
+    st = STATE.setdefault((uid, cid), {})
+    prev, prev_at, prev_amt = st.get("seen"), st.get("at", 0), st.get("amounts", {})
+    amounts = {k: {t["amount"] for t in trades if key(t) == k and t["amount"]} for k in sig}
+    st.update(seen=sig, amounts=amounts, at=time.time(), open=len(trades), frames=st.get("frames", 0) + 1, detections=st.get("detections", 0))
+    if prev is None or time.time() - prev_at > 120:
         return []
     fresh = []
     for k, n in sig.items():
-        if n > st["seen"].get(k, 0):
-            fresh.append(next(t for t in trades if (t["asset"], t["otc"], t["direction"], t["amount"]) == k))
+        same = [t for t in trades if key(t) == k]
+        if n > prev.get(k, 0):
+            fresh += same[-(n - prev.get(k, 0)):]
+        elif prev_amt.get(k) and amounts[k] and not amounts[k] & prev_amt[k]:
+            fresh += [t for t in same if t["amount"] in amounts[k]][:1]
     STATE[(uid, cid)]["detections"] += len(fresh)
     return fresh
 

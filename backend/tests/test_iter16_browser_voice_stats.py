@@ -71,6 +71,10 @@ class TestIngest:
     def test_ingest_flow_creates_pair_and_trade(self, s, orig):
         set_voice(s, orig, True)
         since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 2))
+        # switch to another pair first so a fresh session_log is always opened (stale channel_sessions may point to a deleted log)
+        r0 = s.post(f"{BASE_URL}/api/youtube/voice/ingest", json={"channel_id": YT, "text": "работаем по фунт иена"})
+        assert r0.status_code == 200, r0.text
+        time.sleep(3)
         r1 = s.post(f"{BASE_URL}/api/youtube/voice/ingest", json={"channel_id": YT, "text": "работаем по евро доллар"})
         assert r1.status_code == 200, r1.text
         assert isinstance(r1.json()["detections"], int)
@@ -98,7 +102,9 @@ class TestIngest:
         assert "live" in ch and "video_id" in ch
 
     def test_other_channel_waiting(self, s):
-        ch = next(c for c in s.get(f"{BASE_URL}/api/youtube/channels").json() if c["id"] != YT)
+        ch = next((c for c in s.get(f"{BASE_URL}/api/youtube/channels").json() if c["id"] != YT), None)
+        if not ch:
+            pytest.skip("test user has only one YT channel")
         assert ch["voice_state"]["status"] == "ждёт вкладку «Слушать эфир»"
 
 
