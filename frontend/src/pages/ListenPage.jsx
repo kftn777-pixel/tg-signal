@@ -45,11 +45,58 @@ function useRecognizer(onFinal, lang) {
   return { on, interim, err, start, stop };
 }
 
+const CHUNK_MS = 6000;
+
+function useTabAudio(onChunk) {
+  const [on, setOn] = useState(false);
+  const [err, setErr] = useState(null);
+  const [secs, setSecs] = useState(0);
+  const stream = useRef(null);
+  const live = useRef(false);
+  const stop = () => {
+    live.current = false;
+    stream.current?.getTracks().forEach((t) => t.stop());
+    stream.current = null;
+    setOn(false);
+  };
+  const loop = (audio) => {
+    if (!live.current) return;
+    const rec = new MediaRecorder(audio, { mimeType: "audio/webm;codecs=opus" });
+    const parts = [];
+    rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+    rec.onstop = () => {
+      if (parts.length) { onChunk.current(new Blob(parts, { type: "audio/webm" })); setSecs((x) => x + CHUNK_MS / 1000); }
+      loop(audio);
+    };
+    rec.start();
+    setTimeout(() => rec.state === "recording" && rec.stop(), CHUNK_MS);
+  };
+  const start = async () => {
+    setErr(null);
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") return setErr("Браузер не умеет захватывать звук вкладки — используйте Google Chrome на компьютере");
+    try {
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, preferCurrentTab: true, selfBrowserSurface: "include", systemAudio: "include" });
+      const tracks = st.getAudioTracks();
+      if (!tracks.length) { st.getTracks().forEach((t) => t.stop()); return setErr("Звук не передан: выберите вкладку с эфиром и включите «Поделиться звуком вкладки»"); }
+      stream.current = st;
+      tracks[0].onended = stop;
+      live.current = true;
+      setOn(true);
+      loop(new MediaStream(tracks));
+    } catch (e) {
+      setErr(e?.name === "NotAllowedError" ? "Доступ к вкладке не разрешён" : `Захват звука: ${e?.message || e}`);
+    }
+  };
+  useEffect(() => () => stop(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  return { on, err, start, stop, secs, interim: "" };
+}
+
 export default function ListenPage() {
   const [chans, setChans] = useState([]);
   const [pick, setPick] = useState("auto");
   const [langPick, setLangPick] = useState("auto");
   const [log, setLog] = useState([]);
+  const [mode, setMode] = useState(() => localStorage.getItem("listen_mode") || "tab");
   const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice)); } catch { /* ignore */ } }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   const target = pick === "auto" ? chans.find((c) => c.live && c.video_id) : chans.find((c) => c.id === pick);
@@ -60,7 +107,20 @@ export default function ListenPage() {
     try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text }); } catch { /* ignore */ }
   };
   const lang = langPick !== "auto" ? langPick : autoLang(target || chans[0]);
-  const r = useRecognizer(send, lang);
+  const chunk = useRef(() => {});
+  chunk.current = async (blob) => {
+    if (!target?.live) return;
+    const fd = new FormData();
+    fd.append("channel_id", target.id); fd.append("lang", lang); fd.append("file", blob, "chunk.webm");
+    try {
+      const { data } = await api.post("/youtube/voice/audio", fd);
+      if (data.text) setLog((l) => [{ t: new Date().toLocaleTimeString(), text: data.text, ch: target.title }, ...l].slice(0, 40));
+    } catch { /* ignore */ }
+  };
+  const mic = useRecognizer(send, lang);
+  const tab = useTabAudio(chunk);
+  const r = mode === "tab" ? tab : mic;
+  const switchMode = (m) => { mic.stop(); tab.stop(); setMode(m); localStorage.setItem("listen_mode", m); };
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
@@ -102,12 +162,24 @@ export default function ListenPage() {
               <select data-testid="listen-lang-select" value={langPick} onChange={(e) => setLangPick(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `Авто — по каналу (${LANGS.find((x) => x[0] === autoLang(target || chans[0]))?.[1]})` : l}</option>)}
               </select>
+              <label className="label-x">Источник звука</label>
+              <div className="grid grid-cols-2 gap-1">
+                {[["tab", "Звук вкладки (ИИ)"], ["mic", "Микрофон / кабель"]].map(([k, l]) => (
+                  <button key={k} data-testid={`listen-mode-${k}`} onClick={() => switchMode(k)}
+                    className={`h-8 text-[11px] border ${mode === k ? "bg-white text-black border-white" : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"}`}>{l}</button>
+                ))}
+              </div>
+              <div data-testid="listen-mode-hint" className="text-[11px] text-zinc-400 leading-snug">
+                {mode === "tab"
+                  ? <>Звук идёт прямо в программу, без микрофона. После «Начать» выберите вкладку с эфиром (можно эту) и включите «Поделиться звуком вкладки». Распознаёт ИИ: ≈ $0.36 за час эфира с баланса ключа. Прослушано: {Math.round(tab.secs / 60)} мин (≈ ${(tab.secs / 60 * 0.006).toFixed(2)}).</>
+                  : <>Бесплатно, распознаёт Chrome. Чтобы звук шёл не через колонки, установите виртуальный кабель: Windows — VB-CABLE (vb-audio.com/Cable): вывод звука Chrome → «CABLE Input», микрофон сайта → «CABLE Output». Mac — BlackHole (existential.audio/blackhole): Multi-Output = колонки + BlackHole, микрофон → BlackHole.</>}
+              </div>
               {r.on
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
                 : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
               {r.err && <div data-testid="listen-error" className="text-[#FF9500]">{r.err}</div>}
               <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (target?.live ? "on" : "wait") : "off"} />
-                {r.on ? (target?.live ? `Слушаю: ${target.title}` : "Микрофон включён, жду эфир") : "Выключено"}</div>
+                {r.on ? (target?.live ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
               <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
                 {chans.length === 0 && <span className="text-zinc-500">Включите «голос» у YouTube-каналов на панели.</span>}
                 {chans.map((c) => (

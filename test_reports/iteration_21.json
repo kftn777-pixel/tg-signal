@@ -1,0 +1,23 @@
+{
+  "summary": "Tested the Telegram alerts for the volatility danger zone. Backend: 7/7 pytest pass for volatility.check_zones, with threshold, indicators, engine.send_tg and hub.po_for monkeypatched and a throwaway TEST_zone_* user. Covered: entering the zone (EUR/USD name, channel, strategy, value, threshold); the message ending with the filter off and with it on; no resend on the same value; the 5-minute cooldown; hysteresis at 0.028 keeping the zone; 0.026 leaving it; keys that are not ready or have no threshold; grouping per asset (two EURUSD keys in one message, GBPUSD_otc in its own 'GBP/USD OTC' message); and the db.vol_zones state. zone_loop is in the server.py startup tasks and the logs show no 'zone loop' warnings. Frontend: the dashboard and volatility-panel load, but the panel does NOT have the requested text explaining the Telegram notifications.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [{"component": "VolatilityPanel", "issue": "No text explains the Telegram danger-zone and back-to-normal alerts. The panel contains no 'Telegram' or 'уведом' text at all.", "selector": "[data-testid='volatility-panel']", "priority": "MEDIUM"}],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter21_vol_zones.py", "/app/test_reports/pytest/iter21.xml"],
+  "action_items": ["Add a paragraph to VolatilityPanel.jsx explaining that a Telegram message (to Saved Messages / Избранное) is sent when a trained pair enters the danger zone and when it returns to normal. This happens even when the filter switch is off. Give it a data-testid such as vol-tg-note."],
+  "critical_code_review_comments": [
+    "check_zones calls indicators() once per key, so several keys on the same asset fetch candles again. Cache the result per asset inside the loop.",
+    "cur[t['indicator']] raises KeyError (or a TypeError on None) if that indicator is missing. If it raises, the exception aborts the whole loop and no further keys or users are checked that minute. Use .get and skip when it is missing.",
+    "zone_loop handles all users inside one try block, so one user's failure skips everyone after them. Move the try/except inside the per-user loop.",
+    "A vol_zones doc that stays in_zone=True after its key stops being trained, or after its trades are older than 30 days, never gets a 'back to normal' message. This is minor."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter21_vol_zones.py"],
+  "success_rate": {"backend": "100%", "frontend": "50% (dashboard/panel load OK; Telegram explanation text missing)"},
+  "seed_data_creation": "TEST_zone_<hex> user with 4 virtual trades, its settings doc and vol_zones docs. All removed in the fixture teardown; verified 0 left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/test_iter21_vol_zones.py with the default pytest.ini (xdist loadscope keeps the tests in order). The live backend zone_loop may also pick up the test user while the tests run. That is harmless because the real send_tg does nothing for unauthorized users."
+}

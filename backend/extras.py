@@ -1,7 +1,9 @@
 import uuid
 import asyncio
 from typing import List, Optional, Annotated
-from fastapi import APIRouter, HTTPException, Depends
+import io
+import os
+from fastapi import Form, File, UploadFile, APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from datetime import timedelta
 from db import db, iso, now, get_settings, update_settings, get_config
@@ -138,6 +140,36 @@ async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Для канала выключен «голос»")
     st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True))
     return {"detections": st["detections"], "learned": st["learned"]}
+
+
+WHISPER_JUNK = ("продолжение следует", "субтитры", "спасибо за просмотр", "редактор субтитров", "thank you for watching", "amara.org", "dimatorzok")
+
+
+@router.post("/youtube/voice/audio")
+async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), file: UploadFile = File(...), u: dict = Depends(get_current_user)):
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+    ch = await _my_yt(u["user_id"], channel_id)
+    if not ch.get("voice"):
+        raise HTTPException(400, "Для канала выключен «голос»")
+    data = await file.read()
+    if len(data) > 3_000_000:
+        raise HTTPException(413, "Слишком большой кусок аудио")
+    if len(data) < 2000:
+        return {"text": "", "detections": 0}
+    buf = io.BytesIO(data)
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+    buf.name = f"chunk.{ext if ext in ('webm', 'mp3', 'wav', 'm4a', 'mp4', 'ogg') else 'webm'}"
+    stt = OpenAISpeechToText(api_key=os.environ["EMERGENT_LLM_KEY"])
+    try:
+        r = await stt.transcribe(file=buf, model="whisper-1", response_format="json", language=lang.split("-")[0],
+                                 prompt="Трейдинг, бинарные опционы: пара, покупка, продажа, вверх, вниз, перекрытие, минута, OTC. Trading: buy, sell, call, put, up, down.")
+    except Exception as e:
+        raise HTTPException(502, f"Распознавание не удалось: {str(e)[:120]}")
+    text = (r.text or "").strip()
+    if not text or any(j in text.lower() for j in WHISPER_JUNK):
+        return {"text": "", "detections": 0}
+    st = await voice.ingest(u["user_id"], channel_id, text, ch.get("learn", True))
+    return {"text": text, "detections": st["detections"], "learned": st["learned"]}
 
 
 @router.get("/youtube/dialect")
