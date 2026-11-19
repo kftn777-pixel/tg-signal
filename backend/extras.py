@@ -2,6 +2,7 @@ import uuid
 import asyncio
 from typing import List, Optional, Annotated
 import io
+import re
 import os
 from fastapi import Form, File, UploadFile, APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
@@ -142,7 +143,23 @@ async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
     return {"detections": st["detections"], "learned": st["learned"]}
 
 
-WHISPER_JUNK = ("продолжение следует", "субтитры", "спасибо за просмотр", "редактор субтитров", "thank you for watching", "amara.org", "dimatorzok")
+WHISPER_JUNK = re.compile(r"^(продолжение следует|субтитры (сделал|создавал|подогнал)|спасибо за просмотр|редактор субтитров|thank you for watching|thanks for watching)|amara\.org|dimatorzok", re.I)
+WHISPER_PROMPT = "Прямой эфир трейдера на русском или английском, валютные пары: евро доллар, фунт доллар, OTC."
+
+
+def _seg(x, k):
+    return x.get(k) if isinstance(x, dict) else getattr(x, k, None)
+
+
+def clean_transcript(r) -> str:
+    segs = _seg(r, "segments") or []
+    parts = [(_seg(x, "text") or "").strip() for x in segs
+             if (_seg(x, "no_speech_prob") or 0) < 0.6 and (_seg(x, "avg_logprob") or 0) > -1.0] if segs else [(_seg(r, "text") or "").strip()]
+    text = " ".join(p for p in parts if p).strip()
+    low = re.sub(r"[^\w ]", "", text.lower())
+    if not low or WHISPER_JUNK.search(text) or low in re.sub(r"[^\w ]", "", WHISPER_PROMPT.lower()) or len(set(low.replace(" ", ""))) <= 2:
+        return ""
+    return text
 
 
 @router.post("/youtube/voice/audio")
@@ -161,15 +178,16 @@ async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), fi
     buf.name = f"chunk.{ext if ext in ('webm', 'mp3', 'wav', 'm4a', 'mp4', 'ogg') else 'webm'}"
     stt = OpenAISpeechToText(api_key=os.environ["EMERGENT_LLM_KEY"])
     try:
-        r = await stt.transcribe(file=buf, model="whisper-1", response_format="json", language=lang.split("-")[0],
-                                 prompt="Трейдинг, бинарные опционы: пара, покупка, продажа, вверх, вниз, перекрытие, минута, OTC. Trading: buy, sell, call, put, up, down.")
+        r = await stt.transcribe(file=buf, model="whisper-1", response_format="verbose_json", language=lang.split("-")[0],
+                                 prompt=WHISPER_PROMPT, timestamp_granularities=["segment"])
     except Exception as e:
-        raise HTTPException(502, f"Распознавание не удалось: {str(e)[:120]}")
-    text = (r.text or "").strip()
-    if not text or any(j in text.lower() for j in WHISPER_JUNK):
+        raise HTTPException(422, f"Распознавание не удалось: {str(e)[:120]}")
+    text = clean_transcript(r)
+    if not text:
         return {"text": "", "detections": 0}
+    before = voice.browser_state(u["user_id"], channel_id).get("detections", 0)
     st = await voice.ingest(u["user_id"], channel_id, text, ch.get("learn", True))
-    return {"text": text, "detections": st["detections"], "learned": st["learned"]}
+    return {"text": text, "detections": st["detections"] - before, "total_detections": st["detections"], "learned": st["learned"]}
 
 
 @router.get("/youtube/dialect")

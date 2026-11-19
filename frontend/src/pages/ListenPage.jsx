@@ -132,7 +132,7 @@ export default function ListenPage() {
                 <iframe data-testid="listen-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media"
                   src={`https://www.youtube.com/embed/${target.video_id}?autoplay=1`} />
                 <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-                  <span className="flex-1">Если видео не играет (встраивание запрещено или Chrome заблокировал звук) — нажмите ▶ или откройте эфир на YouTube в соседней вкладке: бот слышит через микрофон.</span>
+                  <span className="flex-1">Если видео не играет (встраивание запрещено или Chrome заблокировал звук) — нажмите ▶ или откройте эфир на YouTube в соседней вкладке{mode === "tab" ? " и выберите её при захвате звука." : ": бот слышит через микрофон / кабель."}</span>
                   <a data-testid="listen-open-youtube" href={`https://www.youtube.com/watch?v=${target.video_id}`} target="_blank" rel="noreferrer" className="border border-zinc-700 px-2 py-1 hover:bg-zinc-800 whitespace-nowrap">Открыть на YouTube</a>
                 </div>
               </div>
@@ -171,7 +171,7 @@ export default function ListenPage() {
               </div>
               <div data-testid="listen-mode-hint" className="text-[11px] text-zinc-400 leading-snug">
                 {mode === "tab"
-                  ? <>Звук идёт прямо в программу, без микрофона. После «Начать» выберите вкладку с эфиром (можно эту) и включите «Поделиться звуком вкладки». Распознаёт ИИ: ≈ $0.36 за час эфира с баланса ключа. Прослушано: {Math.round(tab.secs / 60)} мин (≈ ${(tab.secs / 60 * 0.006).toFixed(2)}).</>
+                  ? <>Звук идёт прямо в программу, без микрофона. После «Начать» выберите вкладку с эфиром (можно эту) и включите «Поделиться звуком вкладки». Распознаёт ИИ: ≈ $0.36 за час эфира с баланса ключа. Прослушано: {String(Math.floor(tab.secs / 60)).padStart(2, "0")}:{String(tab.secs % 60).padStart(2, "0")} (≈ ${(tab.secs / 60 * 0.006).toFixed(2)}).</>
                   : <>Бесплатно, распознаёт Chrome. Чтобы звук шёл не через колонки, установите виртуальный кабель: Windows — VB-CABLE (vb-audio.com/Cable): вывод звука Chrome → «CABLE Input», микрофон сайта → «CABLE Output». Mac — BlackHole (existential.audio/blackhole): Multi-Output = колонки + BlackHole, микрофон → BlackHole.</>}
               </div>
               {r.on
@@ -193,10 +193,10 @@ export default function ListenPage() {
           </Panel>
           <Panel testId="listen-help" title="Как это работает">
             <ul className="text-[11px] text-zinc-400 leading-relaxed list-disc pl-4 flex flex-col gap-1">
-              <li>YouTube не отдаёт звук нашему серверу, поэтому слушает ваш браузер Chrome. Распознавание бесплатное.</li>
+              <li>YouTube не отдаёт звук нашему серверу, поэтому эфир слушает ваш браузер Chrome: путь «звук → субтитры → сигналы» идёт через эту вкладку.</li>
               <li>Оставьте эту вкладку открытой. Когда у канала начнётся эфир, бот сам откроет его здесь.</li>
-              <li>Chrome слышит через микрофон: включите звук колонок или выберите «Стерео микшер» (Windows) / BlackHole (Mac) как микрофон — так точнее.</li>
-              <li>Бот распознаёт команды трейдера («работаем по евро доллар», «открываю покупку», «перекрываемся») и ставит по сессии канала. Словарь трейдера дополняется сам.</li>
+              {mode === "tab" ? <li>Режим «Звук вкладки»: микрофон не нужен, звук эфира сразу идёт на ИИ-распознавание (платно, ≈ $0.36/час).</li> : <li>Режим «Микрофон / кабель»: бесплатно, Chrome слышит через микрофон — лучше через виртуальный кабель, чем через колонки.</li>}
+                            <li>Бот распознаёт команды трейдера («работаем по евро доллар», «открываю покупку», «перекрываемся») и ставит по сессии канала. Словарь трейдера дополняется сам.</li>
             </ul>
           </Panel>
         </div>

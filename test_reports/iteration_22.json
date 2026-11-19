@@ -1,0 +1,41 @@
+{
+  "summary": "Tested POST /api/youtube/voice/audio (tab audio -> Whisper -> voice parser -> signals) and the /listen source switch. Backend: 7/7 checks pass (401 when not logged in, 404 for unknown channel, 400 when voice is off (checked by turning voicetest1's channel voice off and back on), tiny file -> empty result, >3MB -> 413, missing file -> 422, /tmp/v.mp3 -> 'Так работаем по евро-доллар. Открываю покупку на одну минуту.' with a voice EURUSD call signal saved as executing/done). Frontend: the mode switch saves to localStorage and stays after reload; the hint text is correct for each mode; with a stubbed getDisplayMedia the status shows 'Слушаю: Al Jazeera English' and multipart POSTs are sent every ~6s; stop works and no more uploads go out after it. /stats and the dashboard load with no page errors. CRITICAL bug found: when the audio has no speech, Whisper sends back its own prompt ('Trading, buy, sell, call, put, up, down.'). That text is not in the junk list, so the parser opens a real SELL trade. It happened in my run, and the same text also shows up in another user's live signal.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/youtube/voice/audio", "issue": "Whisper prompt echo makes fake trades. On a chunk with no speech (an oscillator tone in the test), Whisper returned the prompt text 'Trading, buy, sell, call, put, up, down.'. This is not filtered by WHISPER_JUNK, and voice.ingest created signal b3d84484-bcf7-4004-a8b9-17a0e265f83c (EURUSD put, status executing) for voicetest1. Another user (user_d867dfde2593, channel Rolan Best Strategy, signal 84448ae7-...) got a GBPUSD put whose transcript ends with the same prompt text, so this happens in real use too. Suggested fixes: remove the prompt, or keep it free of trading command words (no buy/sell/call/put/up/down/покупка/продажа); drop transcripts that match the prompt or are mostly made of it; also drop text that is one repeated character (Whisper returned 'OOOOOOOOOOOOOOOOOOOOOOOOO!'); and/or check the verbose_json no_speech_prob / avg_logprob values.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/youtube/voice/audio", "issue": "Bad or undecodable audio makes the endpoint raise HTTPException(502). Cloudflare replaces 502 responses with its HTML 'Bad gateway' page, so the client never sees the JSON detail. Use 422 (or 400) for audio that cannot be decoded."},
+      {"endpoint": "POST /api/youtube/voice/audio", "issue": "The 'detections' field in the response is the listener's running total (lst.state['detections']), not the number found in this chunk. The 'OOOO!' chunk returned detections:2. Return the per-chunk count, or rename the field to total_detections."},
+      {"endpoint": "WHISPER_JUNK", "issue": "Junk is matched as a substring, so a real phrase containing 'субтитры' would also be thrown away. Consider an exact match or a match at the start or end."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ListenPage hint", "issue": "'Прослушано: N мин' uses Math.round(secs/60), so it shows 0 мин for the first ~30s and after short sessions. Show the time as mm:ss.", "selector": "[data-testid='listen-mode-hint']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/listen 'Как это работает' panel and the note under the iframe", "issues": ["The text is out of date and contradicts tab mode: it says 'Распознавание бесплатное', 'Chrome слышит через микрофон' and 'бот слышит через микрофон'. Make the text depend on the selected mode."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter22_voice_audio.py", "/app/test_reports/pytest/iter22.xml"],
+  "action_items": [
+    "CRITICAL: stop Whisper prompt echo and hallucinations from creating trades. Remove trading words from the prompt or the prompt itself, filter transcripts that match the prompt or repeat one character, and consider no_speech_prob filtering.",
+    "Return 422 instead of 502 when audio cannot be decoded.",
+    "Return per-chunk detections from /voice/audio.",
+    "Update the ListenPage help and iframe notes for tab mode; show listened time in mm:ss."
+  ],
+  "critical_code_review_comments": [
+    "extras.voice_audio: the transcription prompt includes the exact command words the parser acts on, which invites prompt echo on silence (confirmed in testing).",
+    "ListenPage chunk.current swallows every error silently. A Whisper 502 or 413 gives the user no feedback (no listen-error and no count of failed uploads).",
+    "In headless Chromium, getDisplayMedia without a stub actually returned a stream (no error), so the graceful listen-error path for denied access was not reached. NotAllowedError handling was only checked by reading the code."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter22_voice_audio.py"],
+  "success_rate": {"backend": "100% of the listed endpoint checks (7/7), but 1 critical bug found (Whisper prompt echo creates fake signals)", "frontend": "100% of the listed flows; 2 minor content issues"},
+  "seed_data_creation": "No seed data. Test runs created voice signals for voicetest1 on channel yt:UCfiwzLy-8yKzIbsmZTzxDgw: an EURUSD call from v.mp3 (expected) and an EURUSD put b3d84484-bcf7-4004-a8b9-17a0e265f83c (false, from prompt echo). These were left in place. The channel's voice flag was turned off and back on (restored to True). Whisper was called about 4 times.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "voicetest1 has one YT channel (Al Jazeera, live, voice on, lang auto -> en). To stub tab audio, override navigator.mediaDevices.getDisplayMedia with an AudioContext oscillator plus a canvas captureStream. A tone makes Whisper return junk or the prompt, which is good for retesting the hallucination fix. To turn voice off: PUT /api/youtube/channels {channels:[{id,url,voice:false}]}; other fields are kept.",
+  "rca of the issue": "Whisper has a known failure mode: on silent or non-speech audio it repeats the 'prompt' parameter. voice_audio passes a prompt that ends with 'Trading: buy, sell, call, put, up, down.' The echoed text passes the WHISPER_JUNK filter and goes into voice.ingest, which reads 'sell'/'put' as a command and opens a trade on the channel's current session pair. Reproduce: in tab mode, stream a pure tone or silence for 2-3 chunks and check db.signals for origin 'voice' with transcript 'Trading, buy, sell, call, put, up, down.'."
+}
