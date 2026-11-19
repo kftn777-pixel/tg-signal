@@ -20,22 +20,29 @@ SYSTEM = """Ты — парсер торговых сигналов бинарн
 - is_signal=false для рекламы, отчётов, итогов (WIN/LOSS/плюс/минус), приветствий, и если нет пары ИЛИ направления."""
 
 
-_UNITS = [
-    (r"(?<![\w:])(\d{1,3})\s*(?:секунд[а-я]*|сек\.?|sec(?:onds?)?|s|с)(?![\w])", 1),
-    (r"(?<![\w:])(\d{1,3})\s*(?:минут[а-я]*|мин\.?|min(?:utes?)?|m|м)(?![\w])", 60),
-    (r"(?<![\w:])(\d{1,2})\s*(?:час(?:а|ов)?|ч|hours?|h)(?![\w])", 3600),
-    (r"(?<![\w])[SsСс](\d{1,3})(?![\w:])", 1),
-    (r"(?<![\w])[MmМм](\d{1,3})(?![\w:])", 60),
-    (r"(?<![\w])[HhНн](\d{1,2})(?![\w:])", 3600),
+_NUM = r"(?<![\w.,:])(\d{1,3})"
+_TOKEN = re.compile(r"(?<![\w])([SsСсMmМмHhНн])(\d{1,3})(?![\w:.,])")
+_TOKEN_MULT = {"s": 1, "с": 1, "m": 60, "м": 60, "h": 3600, "н": 3600}
+_LOOSE = [
+    (re.compile(_NUM + r"\s*(?:час(?:а|ов)?|ч|hours?|h)(?![\w])", re.I), 3600),
+    (re.compile(_NUM + r"\s*(?:минут[а-я]*|мин\.?|min(?:utes?)?|m|м)(?![\w])", re.I), 60),
+    (re.compile(_NUM + r"\s*(?:секунд[а-я]*|сек\.?|sec(?:onds?)?|s|с)(?![\w])", re.I), 1),
 ]
+_DELAY = re.compile(r"(через|вход|in|after|за)\s*$", re.I)
 
 
 def expiry_from_text(text: str):
-    for pat, mult in _UNITS:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m and int(m.group(1)) > 0:
-            return int(m.group(1)) * mult
-    return None
+    m = _TOKEN.search(text)
+    if m and int(m.group(2)) > 0:
+        return int(m.group(2)) * _TOKEN_MULT[m.group(1).lower()]
+    total = 0
+    for rx, mult in _LOOSE:
+        for mm in rx.finditer(text):
+            if _DELAY.search(text[:mm.start()]):
+                continue
+            total += int(mm.group(1)) * mult
+            break
+    return total or None
 
 
 def _extract_json(text: str) -> dict:
@@ -53,9 +60,8 @@ async def parse_signal(text: str) -> dict:
     data = _extract_json(raw)
     if data.get("is_overlap"):
         m = data.get("multiplier")
-        exp = expiry_from_text(text) or data.get("expiry_seconds")
         return {"is_signal": False, "is_overlap": True, "multiplier": float(m) if m else None,
-                "expiry_seconds": int(exp) if exp else None}
+                "expiry_seconds": expiry_from_text(text)}
     if not data.get("is_signal") or not data.get("asset") or data.get("direction") not in ("call", "put"):
         return {"is_signal": False}
     asset = str(data["asset"]).upper().replace("/", "").replace(" ", "").replace("_OTC", "")

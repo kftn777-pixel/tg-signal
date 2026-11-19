@@ -139,7 +139,12 @@ async def overlap_amount(uid: str, p: dict, kind: str, strategy, balance: float)
     q = {"user_id": uid, "signal_id": p["overlap"]["prev_signal_id"], "kind": kind}
     if strategy:
         q["strategy"] = strategy
-    prev = await db.trades.find_one(q, {"_id": 0})
+    prev = None
+    for _ in range(15):
+        prev = await db.trades.find_one(q, {"_id": 0})
+        if prev:
+            break
+        await asyncio.sleep(1)
     if not prev:
         return None
     return round(min(prev["amount"] * p["overlap"]["multiplier"], balance), 2)

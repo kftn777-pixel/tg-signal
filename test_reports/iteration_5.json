@@ -1,0 +1,31 @@
+{
+  "summary": "Tested expiry priority and 'перекрытие' with a fresh TEST user (test_exp_f0d79d@example.com, default_expiry set to 45 so the default is easy to tell apart). Unit tests for expiry_from_text: 19/19 pass. API, POST /api/signals/test: 'ETH/USD ⬆️ ВВЕРХ 3 мин'->180; 'EUR/USD OTC M5 PUT'->300 with po_asset EURUSD_otc; '30 сек вниз BTC/USD'->30; 'GBP/JPY вверх'->45 (settings default). 'Перекрытие x2 на 2 минуты'->multiplier 2, expiry 120, prev_signal_id = the GBPJPY signal. Virtual trades: fixed 10->20, percent 20->40, martingale 5->10, all overlap:true, expiry 120. 'Перекрытие' with no multiplier uses settings mg_multiplier 2.2 (10->22, 20->44, 5->11) and inherits 60s. Martingale step: a base loss raised the step 0->1; overlap losses and draws left it unchanged; the ETH loss raised it to 2. This is correct. An overlap win (reset to 0) did not happen in this random run; the code path was only reviewed. BUG (intermittent): 'Перекрытие x3' with no expiry got expiry_seconds=60 instead of the inherited 120. The regex returned None, so parse_signal fell back to the LLM, which made up 60. Calling parse_signal again directly gave None 3 times out of 3. UI: feed rows show 180с/300с/30с/45с/120с/60с; the ПЕРЕКРЫТИЕ ×2 / ×3 / ×2.2 badges render; the bot panel shows the 'Экспирация по умолч., сек' label; channel stats count 5 manual signals with overlaps excluded. Regression: admin login, /api/status (telegram authorized), /api/stats/channels and /api/settings return 200, read-only. Admin settings and auto-trade were not touched.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "signal_parser.parse_signal (overlap branch)", "issue": "exp = expiry_from_text(text) or data.get('expiry_seconds'). When the overlap text has no time, the LLM sometimes makes up an expiry (60 for 'Перекрытие x3', seen 1 time in 4). That replaces the previous signal's expiry, so it breaks the rule that an overlap without a time inherits the previous expiry. Fix: in the overlap branch use only expiry_from_text(text), or accept the LLM value only when the text contains a digit followed by a time unit.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "signal_parser.expiry_from_text", "issue": "The seconds pattern is checked first and the first match wins. Wrong results: 'EURUSD 2 мин 30 сек' -> 30 (expected 150); 'EURUSD M1 вход через 30 сек' -> 30 (expected 60, since 30 sec is the entry delay); 'EURUSD 1.5 мин' -> 300 (expected 90; the decimal is not handled); 'Цена 1.08 м' -> 480. Suggest summing compound durations, rejecting a number that follows '.' or ',', and preferring an M/S/H token over a loose 'N сек' after words like 'через'/'вход'."},
+      {"endpoint": "engine.process_signal overlap", "issue": "An overlap record's parsed data copies is_signal:true, so the next 'Перекрытие' chains off the previous overlap. Example: x2 then x3 gives 10->20->60, i.e. base ×6, and inherits the overlap's expiry. This is probably intended for chained martingale, but please confirm. Also, an overlap sent within about 1 second of the signal finds no source trade, because trades are inserted only after the price fetch, and returns 'нет исходных ставок'."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_expiry_unit.py", "/app/backend/tests/test_expiry_overlap.py", "/app/test_reports/pytest/pytest_iter5.xml"],
+  "action_items": [
+    "In parse_signal's overlap branch, don't fall back to the LLM expiry_seconds (or validate it against the text), so an overlap without a time always inherits the previous signal's expiry",
+    "Optional: make expiry_from_text handle compound durations ('2 мин 30 сек'), decimals ('1.5 мин') and entry delays ('через 30 сек')"
+  ],
+  "critical_code_review_comments": [
+    "The non-overlap branch has the same fallback risk: if the LLM makes up expiry_seconds for a signal with no time, settings default_expiry is skipped. It was not seen in testing ('GBP/JPY вверх' -> 45), but the same guard would make it deterministic.",
+    "run_virtual: if the user's data is deleted while trades are open, find_one_and_update returns None and acc['balance'] raises in the background task. Low impact.",
+    "The overlap win reset (virtual mg_step=0 and real_mg_step=0) looks correct in the code, but no overlap win happened in this random run."
+  ],
+  "updated_files": ["/app/backend/tests/test_expiry_unit.py", "/app/backend/tests/test_expiry_overlap.py"],
+  "success_rate": {"backend": "93% (25/27 on first run; 1 failure was a wrong count in my test, now fixed; 1 real intermittent bug)", "frontend": "100%"},
+  "test_credentials": "Admin from /app/memory/test_credentials.md works (read-only checks only)",
+  "seed_data_creation": "Created TEST user test_exp_f0d79d@example.com (user_0247ff922035) with 8 signals and 24 virtual trades. Everything was deleted by user_id after all its trades had closed. Admin data was not modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_expiry_overlap.py registers its own TEST user but does not delete it; clean up in Mongo by user_id (trades, signals, virtual_accounts, settings {_id: uid}, users). test_overlap_x3_no_expiry fails intermittently until the LLM fallback in the overlap branch is removed. Run with -n 0. Never toggle admin auto-trade or change admin settings.",
+  "rca of the issue": "'Перекрытие x3' -> expiry 60: expiry_from_text returned None, and parse_signal then used data.get('expiry_seconds') from gpt-5.4-mini. The model sometimes returns 60 (the system prompt's 'M1 -> 60' example acts as a default). process_signal then overrides the previous signal's expiry whenever parsed.expiry_seconds is truthy. Fix: return only the regex value for overlaps."
+}
