@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
+from prices import CRYPTO
 from db import db, get_settings, update_settings, now, iso, STRATEGIES
 from signal_parser import parse_signal
 from session_parser import parse_session, parse_report
@@ -80,6 +81,15 @@ def channel_meta(s: dict, chat_id):
 
 MAX_DELAY = 20
 MAX_DELAY_VOICE = 45
+FX = {"EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNH", "SGD", "HKD", "NOK", "SEK", "TRY", "ZAR", "MXN", "PLN",
+      "RUB", "INR", "BRL", "AED", "SAR", "QAR", "KES", "EGP", "MAD", "NGN", "UAH", "THB", "IDR", "MYR", "PHP", "VND", "LBP",
+      "JOD", "OMR", "BHD", "TND", "DZD", "CLP", "COP", "ARS", "HUF", "CZK", "DKK", "BDT", "PKR", "YER", "XAU", "XAG"}
+COMMOD = {"XAUUSD", "XAGUSD", "UKBRENT", "USCRUDE", "XNGUSD", "XPTUSD", "XPDUSD"}
+
+
+def known_asset(a) -> bool:
+    a = str(a or "").upper().replace("/", "").replace("_OTC", "").replace(" OTC", "").lstrip("#")
+    return (len(a) == 6 and a[:3] in FX and a[3:] in FX) or a in COMMOD or any(a == c + q for c in CRYPTO for q in ("USD", "USDT", ""))
 
 
 def linked_ids(s: dict, chat_id) -> list:
@@ -145,6 +155,10 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
             note = f"Опоздание {int(delay)} сек (> {max_delay}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed=parsed, note=note)
             return {**sig, "status": "skipped", "note": note}
+    if sig["source"] == "youtube" and parsed.get("is_signal") and not known_asset(parsed.get("asset")):
+        note = f"Неизвестный актив «{parsed.get('asset')}» — не сигнал"
+        await set_signal(sig["id"], status="ignored", parsed={**parsed, "is_signal": False}, note=note)
+        return {**sig, "status": "ignored", "note": note}
     if sig["source"] == "youtube" and parsed.get("is_signal"):
         dup = await db.signals.find_one({"user_id": uid, "channel_id": chat_id, "id": {"$ne": sig["id"]},
                                          "parsed.asset": parsed["asset"], "parsed.direction": parsed["direction"],
