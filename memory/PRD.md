@@ -20,7 +20,11 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Statistics tab /stats (/api/stats/overview, /api/stats/detail): profit curve, daily WR, hours, pairs, overlap series, trader accuracy.
 - Ratings "Моя точность" (own data). Daily separate Telegram mismatch report.
 
+## Implemented (2026-11-19, iteration 18)
+- Volatility filter (volatility.py): every trade stores Bollinger width (20,2) + ATR14 % on 1m candles (PO candles, Yahoo fallback; OTC needs PO). Per key pair+channel+strategy learns a danger level (WR drop + negative profit), active after 50 trades. Toggle settings.vol_filter blocks REAL bets only; virtual always recorded with vol_blocked flag; walk-forward "with vs without" for virtual, flag-based for real. Backfill 7 days from Yahoo. Dashboard VolatilityPanel. NOWPayments keys connected (invoice + IPN verified in preview).
+
 ## Backlog
+- P1: English UI + Telegram notifications (user asked, postponed after volatility filter).
 - P1: Live test of /listen with the user during a real stream.
 - P2: On-screen text (OCR) — user postponed (paid).
 - P2: NOWPayments keys; draw handling in price fallback.

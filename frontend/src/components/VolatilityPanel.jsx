@@ -37,7 +37,7 @@ function Row({ k, i, min }) {
         <div className="w-16 h-1.5 bg-zinc-900"><div className="h-full bg-sky-500" style={{ width: `${Math.min(100, (k.learn.n / min) * 100)}%` }} /></div>
         {k.learn.n}/{min}
       </td>
-      <td className="px-2 py-1.5">{th ? <span title={`WR выше порога ${th.wr_above}% / ниже ${th.wr_below}%`}>{IND[th.indicator]} ≥ {th.value.toFixed(4)}% <span className="text-zinc-500">({fmt(th.wr_above, 0)}% vs {fmt(th.wr_below, 0)}%)</span></span> : <span className="text-zinc-500">{k.learn.n < 20 ? "мало данных" : "опасной зоны нет"}</span>}</td>
+      <td className="px-2 py-1.5">{th && !k.learn.ready && <span className="text-[9px] border border-sky-500/40 text-sky-400 px-1 mr-1">обучение</span>}{th ? <span title={`WR выше порога ${th.wr_above}% / ниже ${th.wr_below}%`}>{IND[th.indicator]} ≥ {th.value.toFixed(4)}% <span className="text-zinc-500">({fmt(th.wr_above, 0)}% vs {fmt(th.wr_below, 0)}%)</span></span> : <span className="text-zinc-500">{k.learn.n < 20 ? "мало данных" : "опасной зоны нет"}</span>}</td>
       <td className="px-2 py-1.5 font-mono text-zinc-300">{k.last_vol ? k.last_vol.bbw.toFixed(4) : "—"}</td>
       <td className="px-2 py-1.5">{k.blocked_now ? <span className="text-[#FF9500]">пауза</span> : <span className="text-zinc-500">норма</span>}</td>
       <td className={`px-2 py-1.5 font-mono text-right ${pnl(k.eval.gain)}`}>{k.eval.gain >= 0 ? "+" : ""}{fmt(k.eval.gain)}</td>
@@ -55,14 +55,14 @@ export default function VolatilityPanel({ settings, refresh }) {
   return (
     <Panel testId="volatility-panel" title="Фильтр волатильности" icon={Activity}>
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
           <Switch data-testid="vol-filter-switch" checked={!!settings?.vol_filter} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
-          <span className="flex-1">Не ставить реально, когда волатильность пары в зоне, где обычно начинаются серии проигрышей</span>
+          <span className="flex-1 min-w-[200px]">Не ставить реально, когда волатильность пары в зоне, где обычно начинаются серии проигрышей</span>
           <Button data-testid="vol-backfill-btn" onClick={backfill} disabled={busy} className={`${btnGhost} h-7 text-[11px]`}>{busy ? "..." : "Заполнить историю 7 дн."}</Button>
         </div>
         <p className="text-[11px] text-zinc-400 leading-snug">
           На каждой сделке бот записывает ширину канала Боллинджера (20, 2) и ATR (14) на минутных свечах. Для каждой связки «пара + канал + стратегия» он ищет уровень, выше которого винрейт заметно падает и сделки уходят в минус.
-          Блокировка начинается после {d?.min_trades || 50} сделок. Виртуальные сделки идут всегда, поэтому видно, сколько фильтр сэкономил бы или упустил (оценка без подглядывания в будущее).
+          Блокировка начинается после {d?.min_trades || 50} сделок; уровень считается по всей истории связки, а таблица и выгода — за 90 дней. Для реальных сделок выгода считается по тем ставкам, которые фильтр пометил как опасные. Виртуальные сделки идут всегда, поэтому видно, сколько фильтр сэкономил бы или упустил (оценка без подглядывания в будущее).
         </p>
         {d && <Totals d={d} />}
         {d?.real_skipped > 0 && <div data-testid="vol-real-skipped" className="text-[11px] text-[#FF9500]">Пропущено реальных ставок фильтром: {d.real_skipped}</div>}

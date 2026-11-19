@@ -1,0 +1,41 @@
+{
+  "summary": "Iter18: volatility filter. Backend 15/15 pytest pass (tests/test_iter18_volatility.py). Unit tests: compute gives the right bbw/atr and 0 on flat candles. learn gives no threshold under 20 rows, can propose one from 20 to 49 rows but ready=false so blocked_by is false, and becomes ready at 50. A threshold is only chosen when trades above it lose money and WR is at least 5 points lower; there is none when high volatility is profitable. Rows without vol and draws are ignored. walk_forward: nothing is blocked under 50 trades, gain = profit_with - profit_without, and learn is only called on past prefixes (first call uses 50 rows, so no lookahead). run_real was tested with monkeypatched PO, threshold and db: with vol_filter on it returns 'волатильность EURUSD выше порога серии проигрышей — пропуск' and sets vol_skip=True on the signal. API: PUT/GET settings vol_filter persists, GET /api/volatility has the full schema (min_trades 50, totals virtual/pocket, real_skipped), days=3 gives 422, unauthenticated gives 401, and backfill returns {checked, filled}. Live check: POST /signals/test 'EUR/USD вверх 1 мин' stored vol {bbw 0.02239, atr 0.00314, src yahoo} on all 3 virtual trades with vol_blocked=false. 'EUR/USD OTC' stored vol=null, as expected without PO. Frontend: volatility-panel renders, totals and 6 rows show (1/50, 'мало данных', BBW, 'норма', +0,00), the switch toggles and keeps its state after a reload (put back to off), and the backfill button works. On mobile there is no page-level horizontal overflow; the table scrolls inside the panel.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/volatility", "issue": "The pocket-key 'eval' (walk_forward) learns thresholds from the pocket trades themselves, but run_real blocks using the threshold learned from VIRTUAL trades of the same key. So the 'Реальные с фильтром' estimate does not reflect what the live filter actually does."},
+      {"endpoint": "GET /api/volatility", "issue": "learn/threshold uses all-time virtual history, but eval/rows are limited to `days`. The 'days' window does not affect the threshold shown in the table."},
+      {"endpoint": "volatility.walk_forward performance", "issue": "It calls learn() every 10 trades, and each call is O(n*14 thresholds*n). For keys with thousands of trades (the admin account) overview could take seconds, run for up to 60 keys, every 60 s from the dashboard. Consider caching or incremental computation."},
+      {"endpoint": "POST /api/volatility/backfill", "issue": "Builds the timestamp list `[x[0] for x in sr]` inside the per-row loop (O(rows*candles)). Precompute it per asset. It also runs synchronously with no limit and can take a long time on large histories."},
+      {"endpoint": "GET /api/volatility", "issue": "Sort is by n only, so ties come back in a different order on each load and the rows jump around every 60 s refresh. Add a secondary sort (asset, strategy, kind)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VolatilityPanel Row", "issue": "When 20<=n<50, a proposed threshold is shown as the danger level with no hint that it is not active yet (still learning). Consider showing 'обучение' for !learn.ready.", "selector": "[data-testid^='vol-row-']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard volatility panel (mobile 390px)", "issues": ["The switch label wraps to 5 lines next to the backfill button. Consider stacking the button under the label on mobile."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter18_volatility.py", "/app/backend/tests/iter18_signal_vol_check.py", "/app/test_reports/pytest/iter18.xml"],
+  "action_items": [
+    "Optional: make the pocket eval in /api/volatility use the virtual-learned threshold, the same one run_real uses",
+    "Optional: add a secondary sort key in the overview aggregation to get a stable row order",
+    "Optional: performance of walk_forward/backfill for large histories",
+    "Optional: show 'обучение' for keys that are not ready yet"
+  ],
+  "critical_code_review_comments": [
+    "run_real computes vb even when vol_filter is off and stores it as vol_blocked on pocket trades. Good, it lets you count flagged trades.",
+    "threshold cache is 10 min per process, and backfill clears it. Fine.",
+    "indicators() caches a None result for 30 s per asset after a failure. Acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter18_volatility.py", "/app/backend/tests/iter18_signal_vol_check.py"],
+  "success_rate": {"backend": "100% (15/15 + live vol check)", "frontend": "100%"},
+  "seed_data_creation": "As voicetest1: created 2 manual test signals (EUR/USD вверх, EUR/USD OTC вниз), giving 6 virtual trades. Left in place because removing them would make the virtual balances inconsistent. vol_filter was toggled and put back to false. Backfill ran for voicetest1 only. Admin not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest tests/test_iter18_volatility.py -n 0` from /app/backend. The run_real test monkeypatches engine.po_for/db/set_signal/guards. Run iter18_signal_vol_check.py manually for a live vol check (needs the forex market open for Yahoo).",
+  "rca of the issue": ""
+}

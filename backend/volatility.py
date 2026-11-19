@@ -93,11 +93,11 @@ def blocked_by(th: dict, vol) -> bool:
 
 
 def walk_forward(rows: list) -> dict:
-    rows = [r for r in rows if r.get("vol") and r.get("result") in ("win", "loss", "draw")]
+    rows = [r for r in rows if r.get("vol") and r.get("result") in ("win", "loss", "draw")][-2000:]
     total = round(sum(r.get("profit") or 0 for r in rows), 2)
     blocked, th = [], None
     for i in range(MIN_TRADES, len(rows)):
-        if th is None or (i - MIN_TRADES) % 10 == 0:
+        if th is None or (i - MIN_TRADES) % 25 == 0:
             th = learn(rows[:i])
         if blocked_by(th, rows[i]["vol"]):
             blocked.append(rows[i])
@@ -141,12 +141,13 @@ async def backfill(u: dict = Depends(get_current_user)):
                 log.warning("backfill %s: %s", a, e)
     import bisect
     from datetime import datetime
+    stamps = {a: [x[0] for x in sr] for a, sr in series.items()}
     for r in rows:
         sr = series.get(r["asset"])
         if not sr:
             continue
         ts = datetime.fromisoformat(r["opened_at"]).timestamp()
-        i = bisect.bisect_right([x[0] for x in sr], ts)
+        i = bisect.bisect_right(stamps[r["asset"]], ts)
         win = sr[max(0, i - 40):i]
         if len(win) < 21 or ts - win[-1][0] > 180:
             continue
@@ -154,18 +155,34 @@ async def backfill(u: dict = Depends(get_current_user)):
         await db.trades.update_one({"id": r["id"]}, {"$set": {"vol": v}})
         done += 1
     _thr_cache.clear()
+    _ov_cache.pop(uid, None)
     return {"checked": len(rows), "filled": done}
+
+
+def flag_eval(rows: list) -> dict:
+    rows = [r for r in rows if r.get("result") in ("win", "loss", "draw")]
+    total = round(sum(r.get("profit") or 0 for r in rows), 2)
+    fl = [r for r in rows if r.get("vol_blocked")]
+    bp = round(sum(r.get("profit") or 0 for r in fl), 2)
+    return {"trades": len(rows), "profit_without": total, "profit_with": round(total - bp, 2), "blocked": len(fl),
+            "blocked_wr": _wr([r for r in fl if r["result"] != "draw"]), "gain": round(-bp, 2)}
+
+
+_ov_cache: dict = {}
 
 
 @router.get("/volatility")
 async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_current_user)):
     uid = u["user_id"]
+    hit = _ov_cache.get(uid)
+    if hit and hit[1] == days and time.time() - hit[0] < 120:
+        return hit[2]
     since = iso(now() - timedelta(days=days))
     keys = await db.trades.aggregate([
         {"$match": {"user_id": uid, "status": "closed", "vol": {"$ne": None}, "opened_at": {"$gte": since}}},
         {"$group": {"_id": {"asset": "$asset", "channel_id": "$channel_id", "strategy": "$strategy", "kind": "$kind"},
                     "channel": {"$last": "$channel"}, "n": {"$sum": 1}, "last_vol": {"$last": "$vol"}}},
-        {"$sort": {"n": -1}}, {"$limit": 60}]).to_list(60)
+        {"$sort": {"n": -1, "_id.asset": 1, "_id.strategy": 1, "_id.kind": 1}}, {"$limit": 60}]).to_list(60)
     out = []
     for k in keys:
         i = k["_id"]
@@ -173,9 +190,11 @@ async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_cu
         th = await threshold(uid, i["asset"], i["channel_id"], i["strategy"])
         real_flag = [r for r in rows if r.get("vol_blocked")]
         out.append({"asset": i["asset"], "channel_id": i["channel_id"], "channel": k["channel"], "strategy": i["strategy"], "kind": i["kind"],
-                    "learn": th, "eval": walk_forward(rows), "last_vol": k["last_vol"], "blocked_now": blocked_by(th, k["last_vol"]),
+                    "learn": th, "eval": flag_eval(rows) if i["kind"] == "pocket" else walk_forward(rows), "last_vol": k["last_vol"], "blocked_now": blocked_by(th, k["last_vol"]),
                     "flagged": len(real_flag), "flagged_profit": round(sum(r.get("profit") or 0 for r in real_flag), 2)})
     skipped = await db.signals.count_documents({"user_id": uid, "vol_skip": True, "received_at": {"$gte": since}})
     tot = {kind: {"without": round(sum(x["eval"]["profit_without"] for x in out if x["kind"] == kind), 2),
                   "with": round(sum(x["eval"]["profit_with"] for x in out if x["kind"] == kind), 2)} for kind in ("virtual", "pocket")}
-    return {"keys": out, "min_trades": MIN_TRADES, "real_skipped": skipped, "totals": tot}
+    res = {"keys": out, "min_trades": MIN_TRADES, "real_skipped": skipped, "totals": tot}
+    _ov_cache[uid] = (time.time(), days, res)
+    return res
