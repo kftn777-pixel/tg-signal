@@ -46,7 +46,24 @@ async def grant(order_id: str, extra: dict) -> bool:
     start = max(_parse_dt(u.get("sub_until")) or now(), now())
     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"sub_until": iso(start + timedelta(days=order["days"]))}})
     log.info("subscription granted %s +%s days", u["email"], order["days"])
+    await reward_referrer(u)
     return True
+
+
+async def reward_referrer(u: dict) -> None:
+    if not u.get("referred_by") or u.get("ref_rewarded"):
+        return
+    res = await db.users.update_one({"user_id": u["user_id"], "ref_rewarded": {"$ne": True}}, {"$set": {"ref_rewarded": True}})
+    if not res.modified_count:
+        return
+    days = int((await get_config()).get("referral_days", 7))
+    r = await db.users.find_one({"user_id": u["referred_by"]}, {"_id": 0})
+    if not r:
+        return
+    start = max(_parse_dt(r.get("sub_until")) or now(), now())
+    await db.users.update_one({"user_id": r["user_id"]}, {"$set": {"sub_until": iso(start + timedelta(days=days))},
+                                                          "$inc": {"ref_days_earned": days}})
+    log.info("referral reward %s +%s days", r["email"], days)
 
 
 class CheckoutIn(BaseModel):
@@ -170,6 +187,15 @@ async def reconcile(order: dict) -> None:
             await db.orders.update_one({"order_id": order["order_id"], "status": "pending"}, {"$set": {"status": "expired"}})
     except Exception as e:
         log.warning("reconcile %s: %s", order["order_id"], e)
+
+
+@router.get("/referrals")
+async def referrals(u: dict = Depends(get_current_user)):
+    cfg = await get_config()
+    friends = await db.users.find({"referred_by": u["user_id"]}, {"_id": 0, "email": 1, "created_at": 1, "ref_rewarded": 1}).to_list(1000)
+    masked = [{"email": f["email"][:2] + "***@" + f["email"].split("@")[-1], "created_at": f["created_at"], "paid": bool(f.get("ref_rewarded"))} for f in friends]
+    return {"ref_code": u.get("ref_code"), "reward_days": int(cfg.get("referral_days", 7)), "friends": masked,
+            "days_earned": u.get("ref_days_earned", 0)}
 
 
 @router.get("/billing/orders")

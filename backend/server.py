@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from db import db, client, get_settings, update_settings, ensure_virtual_accounts, get_config, now, iso, STRATEGIES
-from auth import router as auth_router, get_current_user, require_admin, seed_admin, public_user, _parse_dt
+from auth import router as auth_router, get_current_user, require_admin, seed_admin, public_user, _parse_dt, ensure_ref_codes
+from reports import report_loop
 from billing import router as billing_router, poller, methods, cryptopay_secret
 from hub import tg_for, po_for, set_message_handler, all_managers
 import engine
@@ -58,6 +59,10 @@ class SettingsIn(BaseModel):
     max_overlaps: Optional[int] = Field(None, ge=0, le=10)
     notify_pocket: Optional[bool] = None
     notify_virtual: Optional[bool] = None
+    auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
+    auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
+    daily_report: Optional[bool] = None
+    report_hour: Optional[int] = Field(None, ge=0, le=23)
     default_expiry: Optional[int] = Field(None, ge=5)
     signal_tz: Optional[str] = None
     virtual_start_balance: Optional[float] = Field(None, ge=1)
@@ -116,6 +121,7 @@ class ConfigIn(BaseModel):
     plans: Optional[Dict[str, PlanIn]] = None
     trial_days: Optional[int] = Field(None, ge=0, le=60)
     trc20_wallet: Optional[str] = None
+    referral_days: Optional[int] = Field(None, ge=0, le=90)
 
 
 class ExtendIn(BaseModel):
@@ -397,6 +403,22 @@ async def virtual_reset(u: dict = Depends(get_current_user)):
 
 
 # Admin
+@api.post("/reports/send-now")
+async def report_now(u: dict = Depends(get_current_user)):
+    from reports import build_report
+    tg = tg_for(uid_of(u))
+    if not tg.authorized:
+        raise HTTPException(400, "Telegram не подключен")
+    s = await get_settings(uid_of(u))
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+    local = datetime.now(ZoneInfo(s["signal_tz"]))
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("UTC")).isoformat()
+    text = await build_report(uid_of(u), s, start)
+    await tg.client.send_message("me", text)
+    return {"ok": True, "text": text}
+
+
 @admin.get("/config")
 async def admin_config():
     cfg = await get_config()
@@ -506,11 +528,12 @@ async def startup():
     await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
     admin_uid = await seed_admin()
     await migrate_legacy(admin_uid)
+    await ensure_ref_codes()
     async for x in db.users.find({}, {"user_id": 1}):
         await ensure_virtual_accounts(x["user_id"])
     await engine.cleanup_interrupted()
     app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller()),
-                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out))]
+                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop())]
 
 
 @app.on_event("shutdown")

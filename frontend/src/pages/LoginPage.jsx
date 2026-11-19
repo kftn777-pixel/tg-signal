@@ -15,7 +15,9 @@ function googleLogin() {
 
 export default function LoginPage() {
   const { user, setUser } = useAuth();
-  const [mode, setMode] = useState("login");
+  const refParam = new URLSearchParams(window.location.search).get("ref");
+  if (refParam) localStorage.setItem("ref_code", refParam);
+  const [mode, setMode] = useState(new URLSearchParams(window.location.search).get("ref") ? "register" : "login");
   const [f, setF] = useState({ email: "", password: "", name: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +29,8 @@ export default function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const { data } = await api.post(mode === "login" ? "/auth/login" : "/auth/register", f);
+      const body = mode === "login" ? f : { ...f, ref: localStorage.getItem("ref_code") || "" };
+      const { data } = await api.post(mode === "login" ? "/auth/login" : "/auth/register", body);
       setUser(data);
     } catch (err) {
       setError(errMsg(err));

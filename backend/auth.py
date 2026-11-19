@@ -80,11 +80,13 @@ async def require_admin(u: dict = Depends(get_current_user)) -> dict:
     return u
 
 
-async def create_user(email: str, name: str, password_hash=None, picture=None, role="user") -> dict:
+async def create_user(email: str, name: str, password_hash=None, picture=None, role="user", ref: str = "") -> dict:
     cfg = await get_config()
+    referrer = await db.users.find_one({"ref_code": ref.strip().lower()}, {"_id": 0, "user_id": 1}) if ref else None
     u = {"user_id": f"user_{uuid.uuid4().hex[:12]}", "email": email, "name": name, "picture": picture,
          "password_hash": password_hash, "role": role, "created_at": iso(),
-         "trial_until": iso(now() + timedelta(days=cfg["trial_days"])), "sub_until": None}
+         "trial_until": iso(now() + timedelta(days=cfg["trial_days"])), "sub_until": None,
+         "ref_code": uuid.uuid4().hex[:8], "referred_by": referrer["user_id"] if referrer else None, "ref_rewarded": False}
     await db.users.insert_one(dict(u))
     await ensure_virtual_accounts(u["user_id"])
     return u
@@ -94,6 +96,7 @@ class RegisterIn(BaseModel):
     email: str = Field(min_length=3)
     password: str = Field(min_length=6)
     name: str = ""
+    ref: str = ""
 
 
 class LoginIn(BaseModel):
@@ -103,6 +106,7 @@ class LoginIn(BaseModel):
 
 class SessionIn(BaseModel):
     session_id: str
+    ref: str = ""
 
 
 class ChangeIn(BaseModel):
@@ -115,7 +119,7 @@ async def register(body: RegisterIn, response: Response):
     email = body.email.strip().lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(400, "Этот e-mail уже зарегистрирован")
-    u = await create_user(email, body.name or email.split("@")[0], hash_password(body.password))
+    u = await create_user(email, body.name or email.split("@")[0], hash_password(body.password), ref=body.ref)
     set_auth_cookies(response, u["user_id"])
     return public_user(u)
 
@@ -147,7 +151,7 @@ async def google_session(body: SessionIn, response: Response):
     email = data["email"].lower()
     u = await db.users.find_one({"email": email}, {"_id": 0})
     if not u:
-        u = await create_user(email, data.get("name", ""), picture=data.get("picture"))
+        u = await create_user(email, data.get("name", ""), picture=data.get("picture"), ref=body.ref)
     else:
         await db.users.update_one({"email": email}, {"$set": {"picture": data.get("picture"), "name": u.get("name") or data.get("name", "")}})
     await db.user_sessions.insert_one({"user_id": u["user_id"], "session_token": data["session_token"],
@@ -187,6 +191,11 @@ async def change_password(body: ChangeIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Текущий пароль неверный")
     await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": hash_password(body.new_password)}})
     return {"ok": True}
+
+
+async def ensure_ref_codes() -> None:
+    async for x in db.users.find({"ref_code": {"$exists": False}}, {"user_id": 1}):
+        await db.users.update_one({"user_id": x["user_id"]}, {"$set": {"ref_code": uuid.uuid4().hex[:8]}})
 
 
 async def seed_admin() -> str:

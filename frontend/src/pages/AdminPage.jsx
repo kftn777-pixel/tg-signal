@@ -10,12 +10,12 @@ import { Panel, Field, inputCls, btnPrimary, btnGhost } from "@/components/kit";
 
 function ConfigPanel({ cfg, reload }) {
   const [f, setF] = useState(null);
-  useEffect(() => { if (cfg && !f) setF({ plans: cfg.plans, trial_days: cfg.trial_days, trc20_wallet: cfg.trc20_wallet }); }, [cfg, f]);
+  useEffect(() => { if (cfg && !f) setF({ plans: cfg.plans, trial_days: cfg.trial_days, trc20_wallet: cfg.trc20_wallet, referral_days: cfg.referral_days ?? 7 }); }, [cfg, f]);
   if (!f) return null;
   const setPlan = (k, field, v) => setF({ ...f, plans: { ...f.plans, [k]: { ...f.plans[k], [field]: v } } });
   const save = async () => {
     const plans = Object.fromEntries(Object.entries(f.plans).map(([k, p]) => [k, { title: p.title, days: Number(p.days), price: Number(p.price) }]));
-    await call(() => api.put("/admin/config", { plans, trial_days: Number(f.trial_days), trc20_wallet: f.trc20_wallet.trim() }), "Сохранено");
+    await call(() => api.put("/admin/config", { plans, trial_days: Number(f.trial_days), trc20_wallet: f.trc20_wallet.trim(), referral_days: Number(f.referral_days) }), "Сохранено");
     reload();
   };
   const webhook = `${window.location.origin}${cfg.cryptopay_webhook_path}`;
@@ -35,6 +35,7 @@ function ConfigPanel({ cfg, reload }) {
             <Field label="Кошелёк USDT TRC20"><Input data-testid="admin-trc20-wallet" className={inputCls} value={f.trc20_wallet} onChange={(e) => setF({ ...f, trc20_wallet: e.target.value })} placeholder="T..." /></Field>
           </div>
         </div>
+        <Field label="Бонус за приглашённого друга (дней)"><Input data-testid="admin-referral-days" type="number" className={inputCls} value={f.referral_days} onChange={(e) => setF({ ...f, referral_days: e.target.value })} /></Field>
         <Button data-testid="admin-save-config" onClick={save} className={btnPrimary}>Сохранить</Button>
         <div className="border border-zinc-800 p-2 text-[11px] flex flex-col gap-1" data-testid="admin-methods">
           {Object.entries(cfg.methods).map(([k, v]) => (

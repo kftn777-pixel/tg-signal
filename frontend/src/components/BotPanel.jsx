@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, call, STRATEGY_LABELS } from "@/lib/api";
 import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 
-const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps"];
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour"];
 
 function Num({ k, label, f, set }) {
   return (
@@ -31,7 +31,7 @@ export default function BotPanel({ status, settings, refresh }) {
     refresh();
   };
   const save = async () => {
-    const body = { strategy: f.strategy, signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual };
+    const body = { strategy: f.strategy, signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
     if (r) setF(r);
@@ -69,19 +69,26 @@ export default function BotPanel({ status, settings, refresh }) {
           <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
           <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />
           <Num k="max_overlaps" label="Перекрытий подряд" f={f} set={set} />
+          <Num k="auto_disable_wr" label="Автовыкл. канала при WR < %" f={f} set={set} />
+          <Num k="auto_disable_min" label="…по последним N сигналам" f={f} set={set} />
           <Field label="Часовой пояс сигналов">
             <Input data-testid="setting-signal_tz" className={inputCls} value={f.signal_tz || ""} onChange={(e) => set("signal_tz", e.target.value)} />
           </Field>
         </div>
         <div className="flex flex-col gap-1.5 border border-zinc-800 p-2">
           <div className="label-x">Уведомления в «Избранное» Telegram</div>
-          {[["notify_pocket", "Итог каждой сделки Pocket Option"], ["notify_virtual", "Итог виртуальных сделок"]].map(([k, l]) => (
+          {[["notify_pocket", "Итог каждой сделки Pocket Option"], ["notify_virtual", "Итог виртуальных сделок"], ["daily_report", "Ежедневный отчёт по каналам"]].map(([k, l]) => (
             <label key={k} className="flex items-center justify-between text-xs">
               <span>{l}</span>
               <Switch data-testid={`setting-${k}`} checked={!!f[k]} onCheckedChange={(v) => set(k, v)} className="scale-75 data-[state=checked]:bg-[#00E676]" />
             </label>
           ))}
         </div>
+        <div className="grid grid-cols-2 gap-2 items-end">
+          <Num k="report_hour" label="Час отчёта (0–23)" f={f} set={set} />
+          <Button data-testid="report-now-btn" onClick={() => call(() => api.post("/reports/send-now"), "Отчёт отправлен в «Избранное»")} className="h-8 rounded-sm border border-zinc-800 bg-transparent text-zinc-200 hover:bg-zinc-800 text-xs">Отчёт сейчас</Button>
+        </div>
+        <p className="text-[10px] text-zinc-500 -mt-1">Автовыключение: 0 — выключено. Канал перестаёт делать реальные ставки, вы получите уведомление.</p>
         <Button data-testid="save-settings-btn" onClick={save} className={btnPrimary}><Save size={13} className="mr-1" /> Сохранить</Button>
       </div>
     </Panel>

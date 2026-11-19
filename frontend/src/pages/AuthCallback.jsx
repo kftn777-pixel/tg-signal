@@ -14,7 +14,7 @@ export default function AuthCallback() {
     done.current = true;
     const sid = new URLSearchParams(location.hash.slice(1)).get("session_id");
     api
-      .post("/auth/google-session", { session_id: sid })
+      .post("/auth/google-session", { session_id: sid, ref: localStorage.getItem("ref_code") || "" })
       .then(({ data }) => {
         setUser(data);
         navigate("/", { replace: true });

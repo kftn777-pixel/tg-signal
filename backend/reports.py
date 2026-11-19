@@ -1,0 +1,65 @@
+import asyncio
+import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from db import db, update_settings, DEFAULT_SETTINGS
+from engine import send_tg
+from hub import tg_for
+from optimizer import channel_outcomes, optimize, to_preset
+
+log = logging.getLogger("reports")
+
+
+def _wr(rows):
+    d = [r for r in rows if r["result"] in ("win", "loss")]
+    return (sum(1 for r in d if r["result"] == "win") / len(d) * 100) if d else 0.0
+
+
+async def build_report(uid: str, s: dict, day_start_iso: str) -> str:
+    lines = [f"📊 Отчёт за {day_start_iso[:10]}"]
+    rows = await db.trades.find({"user_id": uid, "status": "closed", "opened_at": {"$gte": day_start_iso}}, {"_id": 0}).to_list(20000)
+    po = [r for r in rows if r["kind"] == "pocket"]
+    lines.append(f"Pocket Option: {len(po)} сд · WR {_wr(po):.1f}% · {sum(r['profit'] or 0 for r in po):+.2f}")
+    for ch in s.get("tg_channels", []) + s.get("yt_channels", []):
+        v = [r for r in rows if r.get("channel_id") == ch["id"] and r["kind"] == "virtual" and r["strategy"] == "fixed" and not r.get("overlap")]
+        p = [r for r in po if r.get("channel_id") == ch["id"]]
+        line = f"\n• {ch['title']}{'' if ch.get('real', True) else ' (PO выкл)'}\n  демо: {len(v)} сиг · WR {_wr(v):.1f}% · {sum(r['profit'] or 0 for r in v):+.2f}"
+        if p:
+            line += f"\n  PO: {len(p)} сд · WR {_wr(p):.1f}% · {sum(r['profit'] or 0 for r in p):+.2f}"
+        outs, payout, overlaps = await channel_outcomes(ch["id"])
+        if len([o for o in outs if o[1] in ("win", "loss")]) >= 5:
+            best = await asyncio.to_thread(optimize, outs, payout)
+            if best:
+                _, prm, res = best
+                pr = to_preset(prm, overlaps > 0)
+                line += (f"\n  совет: ставка {pr['percent']}% · ×{prm['mult']} · шагов {prm['steps']} · стоп −{prm['stop']}% · пауза {prm['streak']} LOSS"
+                         f" → прогноз {res['roi']:+.2f}%, просадка {res['max_dd']:.1f}%")
+                if res["profit"] < 0:
+                    line += "\n  ⚠️ на истории убыточен — стоит выключить ставки"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+async def tick() -> None:
+    async for s in db.settings.find({"daily_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}}):
+        uid = s["_id"]
+        s = {**DEFAULT_SETTINGS, **s}
+        local = datetime.now(ZoneInfo(s["signal_tz"]))
+        today = local.date().isoformat()
+        if local.hour != s["report_hour"] or s.get("last_report_date") == today or not tg_for(uid).authorized:
+            continue
+        await update_settings(uid, {"last_report_date": today})
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("UTC")).isoformat()
+        try:
+            await send_tg(uid, await build_report(uid, s, start))
+        except Exception as e:
+            log.warning("report %s: %s", uid, e)
+
+
+async def report_loop() -> None:
+    while True:
+        try:
+            await tick()
+        except Exception as e:
+            log.warning("report loop: %s", e)
+        await asyncio.sleep(60)

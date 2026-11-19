@@ -28,6 +28,26 @@ function Trc20Box({ order }) {
   );
 }
 
+function Referral() {
+  const [r, setR] = useState(null);
+  useEffect(() => { api.get("/referrals").then((x) => setR(x.data)).catch(() => {}); }, []);
+  if (!r) return null;
+  const link = `${window.location.origin}/login?ref=${r.ref_code}`;
+  return (
+    <Panel testId="referral-panel" title="Пригласи друга" icon={CreditCard}>
+      <p className="text-xs text-zinc-300 mb-2">За каждого друга, который оплатит подписку, вы получаете <b>+{r.reward_days} дн.</b> подписки.</p>
+      <div className="flex items-center gap-2 border border-zinc-800 p-2">
+        <span data-testid="referral-link" className="font-mono text-xs break-all flex-1">{link}</span>
+        <button data-testid="referral-copy" onClick={() => { navigator.clipboard.writeText(link); toast.success("Ссылка скопирована"); }} className="text-zinc-400 hover:text-white"><Copy size={14} /></button>
+      </div>
+      <div className="text-[11px] text-zinc-400 mt-2" data-testid="referral-stats">Приглашено: {r.friends.length} · оплатили: {r.friends.filter((x) => x.paid).length} · заработано дней: {r.days_earned}</div>
+      <div className="mt-1 flex flex-col text-[11px] font-mono">
+        {r.friends.map((x, i) => <span key={i} className={x.paid ? "text-[#00E676]" : "text-zinc-500"}>{x.email} · {x.paid ? "оплатил" : "без оплаты"}</span>)}
+      </div>
+    </Panel>
+  );
+}
+
 export default function BillingPage() {
   const { check, user } = useAuth();
   const [info, setInfo] = useState(null);
@@ -104,6 +124,7 @@ export default function BillingPage() {
             </div>
           )}
         </Panel>
+        <Referral />
         <Panel testId="orders-panel" title="Мои платежи">
           <div className="-m-3 divide-y divide-zinc-800">
             {orders.length === 0 && <div className="p-4 text-xs text-zinc-500 font-mono">[ НЕТ ПЛАТЕЖЕЙ ]</div>}
