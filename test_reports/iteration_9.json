@@ -1,0 +1,55 @@
+{
+  "summary": "Iteration 9: tested YouTube live-chat channels, delay skip and dedupe in the engine, ratings and recommended list, support chat and feedback, the $50 000 virtual start, admin RBAC and the nav links. Backend pytest: 18/18 passed. The engine unit check passed. All requested UI flows passed in Playwright (desktop, plus a mobile check of /ratings). One CRITICAL logic bug was found in yt_monitor.find_live: it reports channels as live when they are not and picks video IDs from OTHER channels. Three minor bugs were also found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "yt_monitor.find_live (background monitor)", "issue": "A channel that is not live gets a false live status, and the bot may read another channel's chat. For Batman Trader (UCXV0YpJMiuswWDMeXnDXwQg, not live), GET /channel/<id>/live returns a non-watch page: canonical='undefined', no '\"isLiveNow\":true', but '\"isLive\":true' appears for other recommended streams. The fallback regex '\"videoId\":\"...\"' then picks a random video. Over 4 consecutive calls it returned h6KnW-ahzbU, lk0OMfaIUp8, OCSbzArwB10 and 8LRQIDAzyv8, all from OTHER channels. One of them (lk0OMfaIUp8, a live XAUUSD stream from UC1rtGtgCyWQYYXGa5yyiJkw) has a readable chat. Effects: the UI shows 'В ЭФИРЕ' for a channel that is not live; most cycles fail with 'Чат эфира недоступен'; when a foreign live stream is picked, the bot trades on a stranger's chat (moderator messages, or all messages with chat_all) under this channel's name.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "engine.process_signal dedupe", "issue": "Verified by unit test: a signal that was skipped for delay (>20s) counts as a duplicate. The next fresh identical asset+direction signal within 60s gets 'ignored' (Повтор) and is never traded. The dup query should exclude status skipped/ignored/error (e.g. status in executing/waiting/done)."},
+      {"endpoint": "extras.register_channel / GET /api/ratings", "issue": "The registry stores link.strip().lower(). YouTube video IDs and t.me/+invite hashes are case-sensitive. Verified: resolve_channel('https://www.youtube.com/watch?v=xqe-oib_kcy') fails with 'Не удалось определить YouTube-канал'. As a result the rating-add '+' button fails for YT channels added via a watch link, and for TG invite links. The registry link is also overwritten by whoever added the channel last (@handle vs URL), which breaks the recommended↔stats match. Fix: store the original link plus a normalized key, or use the canonical channel URL for YT."},
+      {"endpoint": "POST /api/support/messages, /api/admin/support/{uid}", "issue": "A message of only spaces ('   ') passes min_length=1, returns 200 and is stored with empty text after strip. Validate after strip."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "YouTube row status", "issue": "The status dot and label show В ЭФИРЕ even when error='Чат эфира недоступен', because live stays True when poll_chat raises. Caused by the critical find_live bug.", "affected_selectors": ["[data-testid^='yt-channel-']"]}
+    ],
+    "design_issues": [
+      {"screen": "YouTube panel", "issues": ["yt-add-btn has no loading/disabled state while the channel resolves (2-5s), so a double-click sends duplicate requests"]},
+      {"screen": "/ratings mobile", "issues": ["The text says 'смотрите реальный рейтинг справа', but on mobile the rating is below. The rating table needs horizontal scroll (WR/ROI hidden at 390px)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter9_youtube_ratings_support.py", "/app/backend/tests/unit_iter9_delay_dedupe.py", "/app/test_reports/pytest/pytest_iter9.xml"],
+  "action_items": [
+    "CRITICAL: fix yt_monitor.find_live. Require '\"isLiveNow\":true' AND a canonical watch?v= link (drop the generic '\"isLive\":true' and first-'videoId' fallbacks). Before polling the chat, check that the video's videoDetails.channelId equals the monitored UC id. Set live=False when poll_chat fails or the check fails.",
+    "Dedupe in process_signal: ignore prior signals with status skipped/ignored/error",
+    "Do not lowercase stored links in channel_registry (keep the original and match on a normalized key); the rating '+' button should use the canonical channel URL",
+    "Reject whitespace-only support messages",
+    "Add a busy state to yt-add-btn"
+  ],
+  "critical_code_review_comments": [
+    "yt_monitor: monitors are shared across users, and chat_all is OR'ed across followers. If any one user turns on 'весь чат', every follower gets signals from all chat messages, not just staff. Make chat_all a per-user filter in fan_out.",
+    "yt_monitor.sync is only called on save and at startup. If a user's settings are deleted, the monitor keeps running until the next sync.",
+    "RecommendedEditor parses on '|' — a note that contains '|' gets truncated silently.",
+    "Admin recommended was stored in app_config.recommended during the test and restored to an identical list of 6 items (before the test it may only have existed as DEFAULT_CONFIG)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter9_youtube_ratings_support.py", "/app/backend/tests/unit_iter9_delay_dedupe.py"],
+  "success_rate": {"backend": "100% API tests (18/18); 1 critical + 3 minor logic bugs found by code review and manual probes", "frontend": "100% of requested flows passed"},
+  "verified_ok": [
+    "New user: 3 virtual cards show $50 000,00; reset brings all back to 50000",
+    "@LofiGirl -> 'Lofi Girl'; watch?v=XQe-oIb_KCY -> 'Batman Trader'; invalid link -> 400 with Russian toast 'Не удалось определить YouTube-канал по ссылке'",
+    "yt-real, yt-chatall and yt-mult persist across reload and in the GET API; mult>20 gives 422; remove works",
+    "Unit: captured_at=now-30 -> skipped 'Опоздание 32 сек (> 20) — пропущено'; fresh -> executing; repeat within 60s -> ignored",
+    "/ratings: 6 seeded YT items; recommended-add-0 adds Batman Trader to the YouTube panel; the rating table shows 2 TG channels with WR/ROI",
+    "Admin recommended edit+save shows on /ratings (recommended-6) and was restored to the original 6",
+    "Support: user message -> admin thread with unread badge -> admin reply -> user sees it within 5s; unread counters work; feedback with stars appears in admin-feedback",
+    "Regular user gets 403 on admin threads/feedback/recommended/reply; unauthenticated users get 401",
+    "nav-ratings and nav-support are present"
+  ],
+  "seed_data_creation": "Created test_iter9_79e73460@example.com and test_ui9_2e9326@example.com. Both, with their support messages, feedback, signals, trades, settings and virtual accounts, were deleted by user_id. channel_registry entries for Lofi Girl and Batman Trader remain (shared registry, harmless). No admin Telegram/PO/channels/settings were touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the pytest with -n 0 (classes share a module user). The browser tool may run a script twice; duplicate support messages seen at 13:04/13:06 came from tool retries, not the app. To reproduce the critical bug: call yt_monitor.find_live('https://www.youtube.com/channel/UCXV0YpJMiuswWDMeXnDXwQg') several times and check each returned videoId's channelId on its watch page.",
+  "rca of the issue": "find_live: when a channel is not live, YouTube serves /live as a generic page (canonical 'undefined') that contains other streams' '\"isLive\":true' and many unrelated videoIds. The 'isLive' check and the first-videoId fallback both accept this page, so the result is random foreign videos. Mitigation: strict isLiveNow + canonical watch URL + videoDetails.channelId == monitored UC id."
+}

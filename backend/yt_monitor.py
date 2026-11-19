@@ -43,13 +43,18 @@ async def resolve_channel(link: str) -> dict:
 
 
 async def find_live(channel_url: str):
+    cid = channel_url.rstrip("/").split("/")[-1]
     async with _client() as c:
         r = await c.get(channel_url.rstrip("/") + "/live")
-    if '"isLiveNow":true' not in r.text and '"isLive":true' not in r.text:
+    m = re.search(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"', r.text)
+    i = r.text.find('"videoDetails":{')
+    if not m or i < 0:
         return None
-    m = re.search(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"', r.text) or \
-        re.search(r'"videoId":"([\w-]{11})"', r.text)
-    return m.group(1) if m else None
+    block = r.text[i:i + 20000]
+    owner = re.search(r'"channelId":"(UC[\w-]{22})"', block)
+    if '"isLive":true' not in block or not owner or owner.group(1) != cid:
+        return None
+    return m.group(1)
 
 
 class ChatMonitor:
@@ -65,7 +70,10 @@ class ChatMonitor:
                 vid = await find_live(self.url)
                 self.state.update(live=bool(vid), video_id=vid, checked_at=iso(), error=None)
                 if vid:
-                    await self.poll_chat(vid)
+                    try:
+                        await self.poll_chat(vid)
+                    finally:
+                        self.state["live"] = False
             except asyncio.CancelledError:
                 return
             except Exception as e:

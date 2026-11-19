@@ -21,7 +21,7 @@ export default function RatingsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5">
           <Panel testId="recommended-panel" title="Рекомендованные каналы" icon={Star}>
-            <p className="text-[11px] text-zinc-400 mb-2">Список ведёт администратор. Рекомендация ≠ гарантия — смотрите реальный рейтинг справа.</p>
+            <p className="text-[11px] text-zinc-400 mb-2">Список ведёт администратор. Рекомендация ≠ гарантия — смотрите реальный рейтинг каналов.</p>
             <div className="-mx-3 -mb-3 divide-y divide-zinc-800">
               {data.recommended.length === 0 && <div className="p-4 text-xs text-zinc-500 font-mono">[ ПУСТО ]</div>}
               {data.recommended.map((r, i) => (

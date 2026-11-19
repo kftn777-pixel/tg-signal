@@ -31,6 +31,8 @@ class YtItem(BaseModel):
     real: bool = True
     mult: float = Field(1.0, gt=0, le=20)
     chat_all: bool = False
+    preset: Optional[dict] = None
+    preset_enabled: bool = False
 
 
 class YtListIn(BaseModel):

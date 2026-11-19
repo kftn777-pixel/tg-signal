@@ -18,6 +18,7 @@ from hub import tg_for, po_for, set_message_handler, all_managers
 import engine
 import yt_monitor
 from extras import router as extras_router, register_channel
+from optimizer import router as optimizer_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -81,6 +82,8 @@ class ChannelItem(BaseModel):
     title: str = ""
     real: bool = True
     mult: float = Field(1.0, gt=0, le=20)
+    preset: Optional[dict] = None
+    preset_enabled: bool = False
 
 
 class ChannelsIn(BaseModel):
@@ -249,7 +252,8 @@ async def _save_channels(uid: str, channels: list) -> list:
 
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
-    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult} for c in body.channels]
+    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult,
+              "preset": c.preset, "preset_enabled": c.preset_enabled} for c in body.channels]
     for c in chans:
         await register_channel(c["id"], c["title"], "telegram")
     return {"channels": await _save_channels(uid_of(u), chans)}
@@ -449,6 +453,7 @@ app.include_router(billing_router)
 app.include_router(api)
 app.include_router(admin)
 app.include_router(extras_router)
+app.include_router(optimizer_router)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])

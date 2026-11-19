@@ -9,6 +9,7 @@ import SignalFeed from "@/components/SignalFeed";
 import TradesTable from "@/components/TradesTable";
 import ChannelStats from "@/components/ChannelStats";
 import YouTubePanel from "@/components/YouTubePanel";
+import OptimizerPanel from "@/components/OptimizerPanel";
 
 function useDashboard() {
   const [data, setData] = useState({ status: null, settings: null, signals: [], trades: [], stats: null, channels: [] });
@@ -45,6 +46,7 @@ export default function Dashboard() {
         <main className="md:col-span-8 lg:col-span-9 flex flex-col gap-4">
           <VirtualDemo stats={stats} refresh={refresh} />
           <ChannelStats rows={channels} />
+          <OptimizerPanel />
           <SignalFeed signals={signals} refresh={refresh} />
         </main>
         <div className="col-span-full">

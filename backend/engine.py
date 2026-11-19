@@ -19,7 +19,8 @@ def calc_amount(strategy: str, s: dict, balance: float, mg_step: int) -> float:
     elif strategy == "percent":
         a = balance * s["percent"] / 100
     else:
-        a = s["mg_base"] * (s["mg_multiplier"] ** mg_step)
+        base = balance * s["mg_base_pct"] / 100 if s.get("mg_base_pct") else s["mg_base"]
+        a = base * (s["mg_multiplier"] ** mg_step)
     return round(min(max(1.0, a), balance), 2)
 
 
@@ -63,6 +64,12 @@ async def wait_entry(entry_time, tz: str):
     return None
 
 
+def effective(s: dict, ch) -> dict:
+    if ch and ch.get("preset_enabled") and ch.get("preset"):
+        return {**s, **ch["preset"]}
+    return s
+
+
 def channel_meta(s: dict, chat_id):
     for c in s["tg_channels"] + s.get("yt_channels", []):
         if c["id"] == chat_id:
@@ -76,6 +83,7 @@ MAX_DELAY = 20
 async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) -> dict:
     s = await get_settings(uid)
     ch = channel_meta(s, chat_id)
+    s = effective(s, ch)
     title = ch["title"] if ch else ("Ручной тест" if chat_id is None else str(chat_id))
     sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": title, "channel_id": chat_id,
            "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
@@ -98,6 +106,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) ->
     if sig["source"] == "youtube" and parsed.get("is_signal"):
         dup = await db.signals.find_one({"user_id": uid, "channel_id": chat_id, "id": {"$ne": sig["id"]},
                                          "parsed.asset": parsed["asset"], "parsed.direction": parsed["direction"],
+                                         "status": {"$in": ["executing", "waiting", "done"]},
                                          "received_at": {"$gte": iso(now() - timedelta(seconds=60))}})
         if dup:
             await set_signal(sig["id"], status="ignored", parsed=parsed, note="Повтор сигнала за 60 сек")
@@ -135,7 +144,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) ->
 
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
-    s = await get_settings(uid)
+    s = effective(await get_settings(uid), ch)
     skip = await wait_entry(p.get("entry_time"), s["signal_tz"])
     if skip:
         await set_signal(sig_id, status="skipped", note=skip)
@@ -234,6 +243,21 @@ async def daily_guard(uid: str, s: dict):
     return None
 
 
+async def channel_guard(uid: str, chan_id, s: dict, balance: float):
+    if chan_id is None or not (s.get("max_loss_streak") or s.get("daily_stop_pct")):
+        return None
+    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = await db.trades.find({"user_id": uid, "kind": "pocket", "channel_id": chan_id, "status": "closed",
+                                 "opened_at": {"$gte": iso(start)}}, {"_id": 0, "result": 1, "profit": 1}).sort("opened_at", -1).to_list(500)
+    n = s.get("max_loss_streak")
+    if n and len(rows) >= n and all(r["result"] == "loss" for r in rows[:n]):
+        return f"канал на паузе до завтра: {n} проигрышей подряд"
+    pct = s.get("daily_stop_pct")
+    if pct and sum(r["profit"] or 0 for r in rows) <= -balance * pct / 100:
+        return f"канал на паузе до завтра: убыток за день ≥ {pct}% депозита"
+    return None
+
+
 async def run_real(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
     po = po_for(uid)
@@ -246,7 +270,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
         return "Pocket Option: нужна подписка"
     if not po.connected:
         return "Pocket Option: не подключен"
-    guard = await daily_guard(uid, s)
+    guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance())
     if guard:
         return f"Pocket Option: {guard}"
     if p.get("overlap"):
