@@ -146,7 +146,7 @@ export default function ListenPage() {
             {r.interim && <div data-testid="listen-interim" className="text-xs text-zinc-400 italic mb-1">… {r.interim}</div>}
             <div className="flex flex-col gap-1 max-h-72 overflow-y-auto scroll-thin text-xs">
               {log.length === 0 && <span className="text-zinc-500 font-mono">[ ПОКА ТИШИНА ]</span>}
-              {log.map((x, i) => <div key={i} className="border-b border-zinc-900 pb-1"><span className="font-mono text-zinc-500 mr-2">{x.t}</span>{x.text}</div>)}
+              {log.map((x, i) => <div key={i} className="border-b border-zinc-900 pb-1"><span className="font-mono text-zinc-500 mr-2">{x.t}</span><span data-no-i18n>{x.text}</span></div>)}
             </div>
           </Panel>
         </div>

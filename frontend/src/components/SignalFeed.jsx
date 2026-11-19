@@ -34,7 +34,7 @@ function SignalRow({ s }) {
         )}
         <span data-testid={`signal-status-${s.id}`} className={`ml-auto text-[10px] uppercase tracking-wider font-semibold ${cls}`}>{label}</span>
       </div>
-      <p className="text-[11px] text-zinc-400 mt-1 whitespace-pre-line line-clamp-2">{s.text}</p>
+      <p data-no-i18n className="text-[11px] text-zinc-400 mt-1 whitespace-pre-line line-clamp-2">{s.text}</p>
       {s.note && <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{s.note}</p>}
     </div>
   );

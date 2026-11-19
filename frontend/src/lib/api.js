@@ -51,11 +51,13 @@ export const STRATEGY_LABELS = {
 
 export const STRATEGY_COLORS = { fixed: "#3B82F6", percent: "#A855F7", martingale: "#F59E0B" };
 
+import { locale } from "@/lib/i18n";
+
 export const fmt = (n, d = 2) =>
-  n === null || n === undefined ? "—" : Number(n).toLocaleString("ru-RU", { minimumFractionDigits: d, maximumFractionDigits: d });
+  n === null || n === undefined ? "—" : Number(n).toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
 
 export const fmtTime = (iso) =>
-  iso ? new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+  iso ? new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
 
 export const fmtDate = (iso) =>
-  iso ? new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  iso ? new Date(iso).toLocaleString(locale(), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";

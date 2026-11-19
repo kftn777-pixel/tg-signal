@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, Trophy, MessageCircle, BarChart3, Mic } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
+import LangSwitch from "@/components/LangSwitch";
 
 function AccessBadge({ u }) {
   if (!u) return null;
@@ -44,6 +45,7 @@ export default function TopBar({ status }) {
             AUTO {status.auto_trade ? "ON" : "OFF"}
           </span>
         )}
+        <LangSwitch />
         <AccessBadge u={user} />
         <NavLink to="/" icon={LayoutDashboard} label="Панель" testId="nav-dashboard" />
         <NavLink to="/stats" icon={BarChart3} label="Статистика" testId="nav-stats" />

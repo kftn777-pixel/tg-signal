@@ -20,7 +20,7 @@ export function ChatBox({ messages, onSend, mine, testPrefix }) {
         {messages.length === 0 && <div className="m-auto text-xs text-zinc-500 font-mono">[ НЕТ СООБЩЕНИЙ ]</div>}
         {messages.map((m) => (
           <div key={m.id} className={`max-w-[80%] px-2 py-1.5 text-xs whitespace-pre-wrap ${m.sender === mine ? "self-end bg-white text-black" : "self-start bg-zinc-800 text-zinc-100"}`}>
-            {m.text}
+            <span data-no-i18n>{m.text}</span>
             <div className={`text-[9px] mt-0.5 ${m.sender === mine ? "text-zinc-500" : "text-zinc-400"}`}>{m.sender === "admin" ? "Поддержка · " : ""}{fmtDate(m.created_at)}</div>
           </div>
         ))}

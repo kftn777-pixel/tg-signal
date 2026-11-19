@@ -50,7 +50,7 @@ def access_info(u: dict) -> dict:
 
 def public_user(u: dict) -> dict:
     return {"user_id": u["user_id"], "email": u["email"], "name": u.get("name", ""), "role": u.get("role", "user"),
-            "picture": u.get("picture"), "has_password": bool(u.get("password_hash")), **access_info(u)}
+            "picture": u.get("picture"), "has_password": bool(u.get("password_hash")), "lang": u.get("lang"), **access_info(u)}
 
 
 async def get_current_user(request: Request) -> dict:
@@ -176,6 +176,16 @@ async def refresh(request: Request, response: Response):
 @router.get("/me")
 async def me(u: dict = Depends(get_current_user)):
     return public_user(u)
+
+
+class LangIn(BaseModel):
+    lang: str = Field(pattern="^(ru|en)$")
+
+
+@router.put("/lang")
+async def set_lang(body: LangIn, u: dict = Depends(get_current_user)):
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"lang": body.lang}})
+    return public_user({**u, "lang": body.lang})
 
 
 @router.post("/logout")

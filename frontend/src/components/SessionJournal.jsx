@@ -27,7 +27,7 @@ function Event({ e }) {
         {trade && e.profit != null && <span className={`font-mono ${pnl(e.profit)}`}>{e.profit > 0 ? "+" : ""}{fmt(e.profit)}</span>}
         <TraderTag t={e.trader_result} />
       </div>
-      <div className="text-zinc-500 truncate">{e.text}{e.note && !trade ? ` — ${e.note}` : ""}</div>
+      <div className="text-zinc-500 truncate"><span data-no-i18n>{e.text}</span>{e.note && !trade ? ` — ${e.note}` : ""}</div>
     </div>
   );
 }

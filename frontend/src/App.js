@@ -22,9 +22,10 @@ function Protected({ children, admin }) {
 
 function AppRouter() {
   const location = useLocation();
+  const { lang } = useAuth();
   if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
-    <Routes>
+    <Routes key={lang}>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Protected><Dashboard /></Protected>} />
       <Route path="/billing" element={<Protected><BillingPage /></Protected>} />

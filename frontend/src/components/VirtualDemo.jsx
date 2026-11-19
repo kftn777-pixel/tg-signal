@@ -1,3 +1,4 @@
+import { tr } from "@/lib/i18n";
 import { FlaskConical, RotateCcw } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,7 @@ function StratCard({ k, d, start }) {
 export default function VirtualDemo({ stats, refresh }) {
   const start = stats?.start_balance ?? 50000;
   const reset = async () => {
-    if (!window.confirm("Сбросить виртуальные счета и историю?")) return;
+    if (!window.confirm(tr("Сбросить виртуальные счета и историю?"))) return;
     await call(() => api.post("/virtual/reset"), "Виртуальные счета сброшены");
     refresh();
   };

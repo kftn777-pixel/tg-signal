@@ -53,7 +53,7 @@ export function FeedbackList() {
         {items.map((f) => (
           <div key={f.id} className="px-3 py-2 text-xs">
             <div className="flex gap-2"><span className="text-[#F5A623]">{"★".repeat(f.rating)}</span><span className="text-zinc-400">{f.email}</span><span className="ml-auto text-zinc-500 font-mono">{fmtDate(f.created_at)}</span></div>
-            {f.text && <div className="mt-0.5 text-zinc-200 whitespace-pre-wrap">{f.text}</div>}
+            {f.text && <div data-no-i18n className="mt-0.5 text-zinc-200 whitespace-pre-wrap">{f.text}</div>}
           </div>
         ))}
       </div>

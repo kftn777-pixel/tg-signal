@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import LangSwitch from "@/components/LangSwitch";
 import { Field, inputCls, btnPrimary, btnGhost } from "@/components/kit";
 
 function googleLogin() {
@@ -49,6 +50,7 @@ export default function LoginPage() {
             <h1 className="text-xl font-bold tracking-tighter leading-none">SIGNAL//TRADER</h1>
             <p className="text-[11px] text-zinc-400">Telegram-сигналы → Pocket Option</p>
           </div>
+          <div className="ml-auto"><LangSwitch /></div>
         </div>
         <div className="grid grid-cols-2 border border-zinc-800 mb-4">
           {[["login", "Вход"], ["register", "Регистрация"]].map(([k, l]) => (

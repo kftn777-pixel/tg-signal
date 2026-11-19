@@ -560,7 +560,9 @@ async def send_tg(uid: str, text: str) -> None:
     if not tg.authorized:
         return
     try:
-        await tg.client.send_message("me", text)
+        from i18n import tr
+        u = await db.users.find_one({"user_id": uid}, {"lang": 1}) or {}
+        await tg.client.send_message("me", tr(text, u.get("lang", "ru")))
     except Exception as e:
         log.warning("notify failed %s: %s", uid, e)
 

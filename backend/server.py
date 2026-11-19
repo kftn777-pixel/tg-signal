@@ -466,9 +466,11 @@ async def report_now(u: dict = Depends(get_current_user)):
     from datetime import datetime
     local = datetime.now(ZoneInfo(s["signal_tz"]))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("UTC")).isoformat()
+    from engine import send_tg
+    from i18n import tr
     text = await build_report(uid_of(u), s, start)
-    await tg.client.send_message("me", text)
-    return {"ok": True, "text": text}
+    await send_tg(uid_of(u), text)
+    return {"ok": True, "text": tr(text, u.get("lang", "ru"))}
 
 
 @admin.get("/config")

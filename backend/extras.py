@@ -311,13 +311,9 @@ class FeedbackIn(BaseModel):
 
 
 async def _notify_admins(text: str) -> None:
+    from engine import send_tg
     async for a in db.users.find({"role": "admin"}, {"user_id": 1}):
-        tg = tg_for(a["user_id"])
-        if tg.authorized:
-            try:
-                await tg.client.send_message("me", text)
-            except Exception:
-                pass
+        await send_tg(a["user_id"], text)
 
 
 async def _add_msg(uid: str, sender: str, text: str) -> dict:
