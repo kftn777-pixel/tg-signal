@@ -13,7 +13,14 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Channel schedule: always / auto (activity hours + live session) / custom hours; gates REAL bets only.
 - Fixes: PUT channel lists keep unsent fields (auto_disabled_at); deterministic quick_parse; find_live fixed for new YouTube page format; resolve_channel picks correct channel id.
 
+## Implemented (2026-11-19, iteration 15-17)
+- Root cause "YouTube channels don't bet": trader signals are spoken, chat = viewers; server blocked from YouTube audio/captions (403). Server-side voice removed.
+- Browser listening: /listen page (Chrome Web Speech API, free), auto-opens live stream of voice channels, POST /api/youtube/voice/ingest. Per-channel language (auto-detected from chat/title, EN/RU/UK/ES/PT/HI), English voice phrases.
+- Unknown-asset guard for YouTube signals (engine.known_asset).
+- Statistics tab /stats (/api/stats/overview, /api/stats/detail): profit curve, daily WR, hours, pairs, overlap series, trader accuracy.
+- Ratings "Моя точность" (own data). Daily separate Telegram mismatch report.
+
 ## Backlog
-- P1: Verify voice capture with real cookies on a live stream (may need PO-token provider if 403 persists).
-- P1: On-screen text (OCR) from streams.
+- P1: Live test of /listen with the user during a real stream.
+- P2: On-screen text (OCR) — user postponed (paid).
 - P2: NOWPayments keys; draw handling in price fallback.

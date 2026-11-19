@@ -44,7 +44,7 @@ function Daily({ d }) {
       <div className="h-48"><ResponsiveContainer><AreaChart data={[{ date: "старт", cum: 0 }, ...d.daily]}>
         <CartesianGrid stroke="#18181b" /><XAxis dataKey="date" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis tick={{ fontSize: 10, fill: "#71717a" }} />
         <Tooltip {...tip} /><ReferenceLine y={0} stroke="#3f3f46" />
-        <Area type="monotone" dataKey="cum" name="Итого" stroke={G} fill={G} fillOpacity={0.12} />
+        <Area type="monotone" dataKey="cum" name="Итого" stroke={(d.daily.at(-1)?.cum ?? 0) >= 0 ? G : R} fill={(d.daily.at(-1)?.cum ?? 0) >= 0 ? G : R} fillOpacity={0.12} />
       </AreaChart></ResponsiveContainer></div>
       <div className="h-28"><ResponsiveContainer><BarChart data={d.daily}>
         <XAxis dataKey="date" hide /><YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#71717a" }} /><Tooltip {...tip} /><ReferenceLine y={50} stroke="#3f3f46" strokeDasharray="3 3" />

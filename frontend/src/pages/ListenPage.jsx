@@ -100,7 +100,7 @@ export default function ListenPage() {
               </select>
               <label className="label-x">Язык трейдера</label>
               <select data-testid="listen-lang-select" value={langPick} onChange={(e) => setLangPick(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
-                {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `Авто — по каналу (${LANGS.find((x) => x[0] === lang)?.[1]})` : l}</option>)}
+                {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `Авто — по каналу (${LANGS.find((x) => x[0] === autoLang(target || chans[0]))?.[1]})` : l}</option>)}
               </select>
               {r.on
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>

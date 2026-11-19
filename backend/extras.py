@@ -68,12 +68,15 @@ async def _guess_lang(c: dict) -> str:
     hit = _lang_cache.get(c["id"])
     if hit and hit[0] > now() - timedelta(minutes=30):
         return hit[1]
-    rows = await db.signals.find({"channel_id": c["id"]}, {"_id": 0, "text": 1}).sort("received_at", -1).limit(80).to_list(80)
-    text = " ".join(r["text"] for r in rows) + " " + (c.get("title") or "")
+    rows = await db.signals.find({"channel_id": c["id"], "source": "youtube", "origin": {"$ne": "voice"}, "parsed.report": {"$exists": False},
+                                  "parsed.session": {"$exists": False}}, {"_id": 0, "text": 1}).sort("received_at", -1).limit(80).to_list(80)
+    title = c.get("title") or ""
+    text = " ".join(r["text"] for r in rows) + (" " + title) * 5
     cyr = sum(1 for ch in text if "а" <= ch.lower() <= "я" or ch.lower() == "ё")
     lat = sum(1 for ch in text if "a" <= ch.lower() <= "z")
     lang = "ru-RU" if cyr >= max(lat * 0.4, 1) else "en-US"
-    _lang_cache[c["id"]] = (now(), lang)
+    if rows:
+        _lang_cache[c["id"]] = (now(), lang)
     return lang
 
 

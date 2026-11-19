@@ -1,0 +1,39 @@
+{
+  "summary": "Iter17: per-channel trader language and English voice phrases. Backend: 22/22 pytest pass. PUT lang accepts all 7 values, 'xx' gives 422, other fields are kept, and leaving lang out of a PUT keeps the stored value. GET returns lang_auto. All 5 English phrases from the briefing give the expected detection, and Russian still works. /voice/check returns 404. The mismatch report shows 'ждут результата 1'. Frontend tested with a mocked SpeechRecognition. yt-lang select shows 'авто: Русский/English' and the choice survives a reload. /listen auto label follows the selected channel (A auto gives Русский, B gives English, A set to en-US gives English). Changing language while listening restarts the recognizer with the new lang (en-US -> ru-RU -> es-ES). A fatal 'not-allowed' error stops the retry (only 1 start), shows listen-error and brings back the start button. listen-open-youtube shows under the iframe. /stats renders with id suffixes on duplicate titles (zxDgw / 318Bg) and the Daily curve starts from a 'старт' 0 point. Found 1 real bug (wrong lang_auto) and 1 risk (English false positives).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/youtube/channels (extras._guess_lang)", "issue": "lang_auto for 'Al Jazeera English' (yt:UCfiwzLy-8yKzIbsmZTzxDgw) is 'ru-RU'. _guess_lang reads every row in db.signals for the channel, including app-made rows: voice-origin signals stored as Russian canonical text ('открыл покупку 1 мин') and result/report messages ('Минус', 'С первого раза'). Once the voice feature has fired on an English channel, the guess flips to Russian and the recognizer listens in the wrong language. Fix: only use chat-origin signals (exclude origin=='voice' and result/report messages), give the title more weight, and do not cache an empty result.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "voice.BUILTIN English words", "issue": "Common English words fire trades. 'open the chart and look how it goes up' -> open call. \"the price is green today, let's go see\" -> open call. \"i'm in the kitchen, it went down\" -> open put. Words like open, place, taking, let's go, i'm in, green, red, up, down are too generic for live-stream talk. Consider requiring an entry word next to a direction word or within a short span, a pair or expiry in context, or dropping green/red/place/taking/open."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ListenPage listen-lang-select", "issue": "The 'Авто — по каналу (X)' label uses the effective `lang`. When the user picks a manual language (e.g. Español), the Auto option reads 'Авто — по каналу (Español)' instead of the channel's language. Use autoLang(target || chans[0]) for the label.", "selector": "[data-testid='listen-lang-select']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/stats Daily curve", "issues": ["The cumulative curve is filled green even when the result is negative (-1.00). Use red, or a fill that depends on the sign."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter17_lang_english_voice.py", "/app/test_reports/pytest/iter17.xml"],
+  "action_items": [
+    "Fix _guess_lang: ignore voice-origin and result/report signals (only real chat text plus the title)",
+    "Tighten English BUILTIN matching to cut false-positive trades from generic words (open/green/red/up/down/i'm in/let's go)",
+    "ListenPage: the Auto option label should show the channel's auto language, not the manually chosen one",
+    "Optional: on /stats, colour the cumulative curve by sign"
+  ],
+  "critical_code_review_comments": [
+    "extras._guess_lang: the 30-min in-memory cache is per process and keyed only by channel id, so a wrong guess sticks for 30 min. The Cyrillic check skips Ukrainian letters (і, ї, є), which is fine for ru/en but means uk-UA is never auto-picked.",
+    "yt_put merges old and new via model_dump(exclude_unset=True): good, lang is kept when left out (verified).",
+    "ListenPage lang-change effect restarts by calling start() from the current render closure: verified it picks up the new lang."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter17_lang_english_voice.py"],
+  "success_rate": {"backend": "100% (22/22) plus 1 heuristic bug found by inspecting data", "frontend": "95%"},
+  "seed_data_creation": "None. Temporarily set voice=True, real=False on both YT channels of voicetest1 for the UI test, then restored voice=False, real=True. Both channels now have lang='auto' (before the run the field was absent, which means the same thing). No signals created: voice/parse was called with execute=false and the listen UI used a mocked SpeechRecognition that sends nothing.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest tests/test_iter17_lang_english_voice.py -n 0`. The FP probe tests only print results. After _guess_lang is fixed, yt:UCfiwzLy-8yKzIbsmZTzxDgw ('Al Jazeera English') should give lang_auto en-US; add an assert for it. For the UI, mock window.webkitSpeechRecognition with add_init_script (see the iteration 17 approach). The admin account was not used.",
+  "rca of the issue": "lang_auto wrong: db.signals for the YT channel holds 7 rows, all Russian text written by the app itself (voice detections rendered as 'открыл покупку 1 мин', results 'Минус', 'С первого раза'). Cyrillic count >= 0.4 x Latin count, so it returns ru-RU. Reproduce: GET /api/youtube/channels as voicetest1 and look at lang_auto for yt:UCfiwzLy-8yKzIbsmZTzxDgw."
+}
