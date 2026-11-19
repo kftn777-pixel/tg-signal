@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 12 tested the session-signal pipeline: session_parser, handle_session, session_trade, run_plan, parse_mode, /telegram/analyze, /telegram/history and YouTube merge_with, backend and UI. 12 of 13 pytest tests passed. Parser unit tests passed on all 6 example messages. Live API flow passed: 'BTC/USD' started a session. The open message for the current MSK minute (T1) traded BTCUSD call with 60s expiry. At T2 the plan fired by itself ('[план T2] вниз · перекрытие', put overlap, depth 1, note 'Авто по плану канала'). Repeating the trader's T2 message returned 'уже исполнено по плану'. 'Зафиксировал убыток' reset step to 0. An open message before any pair gave 'пара ещё не объявлена'. Overlap depth chained and stopped at max_overlaps=1, and the stop message reset the count. parse_mode 'session' persisted and an invalid value returned 422. A session-mode channel ignored unrecognized text without calling AI. analyze and history returned 400 'Telegram не подключен' for a user without Telegram. A pair sent from a YouTube channel with merge_with landed in the Telegram channel's session. UI: the test user's yt-merge select lists their TG channels, the choice survives a reload and can be cleared. The analyze button and mode select are hidden when Telegram is not connected. Admin analyze was clicked once (read-only) for GOODTRADE: 278 messages, 54.7% session messages, all type counts with examples, recommended mode 'Сессии'. The dialog closes with Escape. tg-analyze-apply was not clicked and the admin's mode stayed 'session'. The one failure is the AI regression test: 'EUR/USD вверх 3 мин' is randomly ignored. This is an older issue in signal_parser, not caused by this change.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/signals/test (AI path, signal_parser.parse_signal)", "issue": "Same input gives different results. 'EUR/USD вверх 3 мин' returned executing once and ignored once in 2 runs through the API. In 5 direct LLM calls, 2 returned is_signal:false while still giving asset EURUSD and direction call. parse_signal drops the signal whenever is_signal is false, so real signals in auto/ai mode are lost about 40% of the time.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "engine.handle_session / run_plan", "issue": "run_plan only checks gen and does not check sess.executed. If the trader's own open message for the plan minute arrives before the plan task fires, the plan still runs (gen does not change on a plain open message). Result: two trades in the same minute. run_plan should skip when executed[HHMM] is already set."},
+      {"endpoint": "engine.handle_session (stop)", "issue": "A stop resets step but keeps last_signal_id. A later 'открыли перекрытие' with no new open in between becomes an overlap of a trade from an already-closed series."},
+      {"endpoint": "engine.session_trade", "issue": "The executed map is only cleared when a pair is announced. On another day, a session with no new pair message would ignore the same HH:MM and direction as 'уже исполнено'. Store the date with each key, or clear entries older than a few minutes."},
+      {"endpoint": "engine.run_plan", "issue": "The win/loss decision compares last_open_price to the price at plan time. If the open message arrived in the middle of a minute, this measures less than the 60s expiry, so the plan's direction can disagree with the real trade result. This is a limitation of the design."},
+      {"endpoint": "session_parser OPEN", "issue": "Messages like 'В 16:10 перекрытие покупка, если...' (no 'открыли') are classified as 'plan' and do not trade on their own. Messages without 'В' before the time ('16:16 открыли продажу') do not capture the time, so the current minute is used. Both are fine when messages arrive in real time; worth knowing."},
+      {"endpoint": "PUT /api/telegram/channels", "issue": "ChannelItem rebuilds each channel and drops extra fields such as auto_disabled_at on every save. Older issue."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter12_session_signals.py", "/app/test_reports/pytest/iter12.xml"],
+  "action_items": [
+    "Make AI parsing stable: in parse_signal, when asset and direction are present, decide is_signal with your own rule (or use temperature 0, or a stricter prompt) instead of trusting the model's is_signal",
+    "In run_plan, skip when sess.executed already has the plan minute (avoids a double trade when the trader's message comes before the plan fires)",
+    "On a stop, clear last_signal_id (or start a new series) so a later 'перекрытие' does not overlap a trade from a closed series",
+    "Add the date to the executed map keys, or prune old entries"
+  ],
+  "critical_code_review_comments": [
+    "server.tg_analyze imports inside the function and the loop (Counter, ZoneInfo, datetime); move them to module level",
+    "handle_session reads the session and then increments gen in a separate call. Two messages arriving at once could race; acceptable for one channel per user",
+    "run_plan ignores plans more than 180s away. Fine for 1-minute sessions; document it"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter12_session_signals.py"],
+  "success_rate": {"backend": "92% (12/13; the failure is the flaky LLM regression)", "frontend": "100%"},
+  "seed_data_creation": "Fresh TEST users created through register; all were deleted with their signals, trades, virtual_accounts, channel_sessions and settings. channel_registry entries -100555, -100777, -100888 were deleted. Admin data was not changed (analyze is read-only; apply was not clicked).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "flaky_tests": ["TestModesAndMisc::test_ai_regression: fails about 40% of the time (LLM returns is_signal:false)"],
+  "context_for_next_testing_agent": "Run with: cd /app/backend && python -m pytest tests/test_iter12_session_signals.py -n 0 -v. It takes about 3 minutes: the plan test waits for the next MSK minute, and teardown sleeps 70s so 60s trades finish before cleanup. Admin channel GOODTRADE id -1003659359280 is already in parse_mode 'session'. Admin YouTube 'Alex Goodtrade' is already merged with GOODTRADE. Do not change either. The test user's YouTube add for UC2UCTPGIigZZSuH8jWHYVQQ resolves fine."
+}

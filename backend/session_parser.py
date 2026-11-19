@@ -4,7 +4,8 @@ DIR = {"покуп": "call", "куп": "call", "продаж": "put", "прод�
 T = r"(\d{1,2})[ :.](\d{2})"
 
 PAIR = re.compile(r"^\s*([A-Z]{3})\s*/\s*([A-Z]{3})\s*(OTC|ОТС)?\s*$", re.I)
-OPEN = re.compile(r"(?:^|\b)(?:в\s*" + T + r"\s*)?,?\s*открыл[аи]?\s+(перекрыти[еяй]\s+)?(покупк[уаи]|продаж[уаи])", re.I)
+OPEN = re.compile(r"(?:^|\b)(?:в?\s*" + T + r"\s*)?,?\s*открыл[аи]?\s+(перекрыти[еяй]\s+)?(покупк[уаи]|продаж[уаи])", re.I)
+OPEN_OV = re.compile(r"^\s*в?\s*" + T + r"\s*,?\s*(перекрыти[еяй])\s+(покупк[уаи]|продаж[уаи])", re.I)
 WIN = re.compile(r"если\s+сделка\s+(?:зайд[её]т|заходит)\s*,?\s*(?:то\s+)?в\s*" + T + r"\s*(?:ещ[её]\s+раз\s+)?(?:будем\s+)?(купим|куплю|покупать|продадим|продам|продавать)(\s+ещ[её]\s+раз)?", re.I)
 LOSS = re.compile(r"если\s+сделка\s+не\s+(?:зайд[её]т|заходит)\s*,?\s*(?:то\s+)?в\s*" + T + r"\s*перекрыти[еяй]\s*(покупк[аи]|продаж[аи])", re.I)
 LOSS_STOP = re.compile(r"если\s+сделка\s+не\s+(?:зайд[её]т|заходит)[^.]*?(зафиксир|понаблюда)", re.I)
@@ -23,7 +24,7 @@ def parse_session(text: str):
     if m:
         return {"type": "pair", "asset": (m.group(1) + m.group(2)).upper(), "otc": bool(m.group(3))}
     out = {}
-    o = OPEN.search(t)
+    o = OPEN.search(t) or OPEN_OV.search(t)
     if o:
         out.update(type="open", direction=_dir(o.group(4)), overlap=bool(o.group(3)),
                    time=f"{int(o.group(1)):02d}:{o.group(2)}" if o.group(1) else None)

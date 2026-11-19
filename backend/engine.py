@@ -163,7 +163,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
                                                             "last_signal_id": None, "executed": {}, "gen": 0}}, upsert=True)
         note = f"Сессия: пара {sp['asset']}{' OTC' if sp['otc'] else ''}"
     elif sp["type"] == "stop":
-        await db.channel_sessions.update_one(key, {"$set": {"step": 0}, "$inc": {"gen": 1}})
+        await db.channel_sessions.update_one(key, {"$set": {"step": 0, "last_signal_id": None}, "$inc": {"gen": 1}})
         note = "Сессия: фиксация/стоп — серия сброшена"
     if note:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note=note)
@@ -173,9 +173,10 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: пара ещё не объявлена")
         return {**sig, "status": "ignored"}
     minute = sp.get("time") or msk_now(s).strftime("%H:%M")
+    mkey = msk_now(s).strftime("%Y%m%d") + minute.replace(":", "")
     result = {**sig, "status": "ignored"}
     if sp["type"] == "open":
-        if (sess.get("executed") or {}).get(minute.replace(":", "")) == sp["direction"]:
+        if (sess.get("executed") or {}).get(mkey) == sp["direction"]:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
         else:
             result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch)
@@ -202,7 +203,7 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch) 
     price, _ = await prices.get_price(po_for(uid), p["po_asset"], p["asset"])
     await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": price,
                                                         "last_direction": direction, "last_minute": minute,
-                                                        f"executed.{minute.replace(':', '')}": direction}})
+                                                        f"executed.{msk_now(s).strftime('%Y%m%d')}{minute.replace(':', '')}": direction}})
     await set_signal(sig["id"], status="executing", parsed=p)
     asyncio.create_task(execute(uid, sig["id"], p, ch))
     return {**sig, "status": "executing", "parsed": p}
@@ -221,6 +222,8 @@ async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
     await asyncio.sleep(max(0, wait) + 0.5)
     sess = await db.channel_sessions.find_one(key, {"_id": 0})
     if not sess or sess.get("gen") != gen or not sess.get("last_open_price"):
+        return
+    if (sess.get("executed") or {}).get(msk_now(s).strftime("%Y%m%d") + plan_t.replace(":", "")):
         return
     po_asset = sess["asset"] + ("_otc" if sess["otc"] else "")
     now_p, _ = await prices.get_price(po_for(uid), po_asset, sess["asset"])

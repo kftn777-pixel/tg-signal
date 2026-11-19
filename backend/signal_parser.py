@@ -31,6 +31,9 @@ _LOOSE = [
 _DELAY = re.compile(r"(через|вход|in|after|за)\s*$", re.I)
 
 
+DIR_WORD = re.compile(r"(вверх|вниз|выше|ниже|\bcall\b|\bput\b|\bup\b|\bdown\b|\bbuy\b|\bsell\b|покупк|продаж|🔼|🔽|⬆|⬇|📈|📉)", re.I)
+
+
 def expiry_from_text(text: str):
     m = _TOKEN.search(text)
     if m and int(m.group(2)) > 0:
@@ -62,7 +65,8 @@ async def parse_signal(text: str) -> dict:
         m = data.get("multiplier")
         return {"is_signal": False, "is_overlap": True, "multiplier": float(m) if m else None,
                 "expiry_seconds": expiry_from_text(text)}
-    if not data.get("is_signal") or not data.get("asset") or data.get("direction") not in ("call", "put"):
+    has_core = data.get("asset") and data.get("direction") in ("call", "put")
+    if not has_core or not (data.get("is_signal") or expiry_from_text(text) or DIR_WORD.search(text)):
         return {"is_signal": False}
     asset = str(data["asset"]).upper().replace("/", "").replace(" ", "").replace("_OTC", "")
     return {
