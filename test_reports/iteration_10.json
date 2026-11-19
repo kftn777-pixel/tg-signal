@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 10: history optimizer. Unit tests (simulate / optimize / to_preset / max_loss_streak, engine.effective, calc_amount with mg_base_pct) and API tests (GET /api/optimizer, POST /api/optimizer/apply, saving the channel list again through PUT /api/telegram/channels, 404, 'too little history') all pass: 20/20. UI: optimizer-panel shows all 8 recommendation fields. The 'Мало истории' text shows for a channel with 0 history. The toggle switches on and off, survives a page reload, and shows a toast. The 'Обновить по новой истории' and 'Пересчитать' buttons work. Regression check: find_live never returned a foreign stream (returned videoId 6f2IH5e-VoI belongs to UCXV0YpJMiuswWDMeXnDXwQg). However, it returns None about half the time for channels that really are live, because YouTube sometimes serves a page with canonical 'undefined'. The dashboard loads.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "yt_monitor.find_live", "issue": "Flaky: YouTube alternates between two /live HTML variants. Roughly 50% of responses have <link rel=canonical href=\"undefined\">, no isLive:true and no channelId in videoDetails, so find_live returns None even for a channel that is live 24/7 (Lofi Girl UCSJ4gkVC6NrvII8umztf0Ow failed 3/3 in one run; UCXV0YpJMiuswWDMeXnDXwQg failed 1/3). Result: detection can be delayed by 60s or more, and live status flaps. Fix: retry 2-3 times within find_live, or fall back to the videoId inside videoDetails / ytInitialPlayerResponse when canonical is 'undefined'."},
+      {"endpoint": "engine.process_signal overlap", "issue": "In overlap mode the multiplier written in the signal text (parsed.multiplier) takes priority over preset mg_multiplier. So the 'Множитель' recommended for a channel in overlap mode is ignored whenever the channel writes x2 etc. The optimizer also simulates every loss as a martingale step, while real overlaps only happen when the channel sends them, so the forecast can differ from reality."},
+      {"endpoint": "optimizer.simulate", "issue": "The daily stop is measured against the starting balance START ($50k), not the balance at the start of the day. channel_guard in live trading measures it against the current balance. A small mismatch in semantics."},
+      {"endpoint": "GET /api/optimizer", "issue": "Overfitting on short history: with 12 trades it recommended stake 5% + martingale x2.5 (base stake 12.5% on the step) + stop at 5% per day, and the forecast was based on 9 trades. Consider a minimum sample (e.g. ≥30) for aggressive stakes, or a cap on stake %."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "OptimizerPanel with the preset switched on", "issue": "The row always shows the current recommendation, not the preset that is actually saved and switched on (r.preset). After new history arrives, the displayed values differ from what is applied until the user clicks 'Обновить'. Show the saved preset when preset_enabled is on, or mark the difference.", "affected_selectors": ["optimizer-row-<id>"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter10_optimizer.py", "/app/test_reports/pytest/iter10.xml"],
+  "action_items": [
+    "Make yt_monitor.find_live robust to YouTube's 'canonical undefined' page variant (retry or fallback parsing)",
+    "Decide whether preset mg_multiplier should override the multiplier from the overlap text when the channel preset is on",
+    "Optional: show the saved preset in OptimizerPanel when it is switched on; require a larger history sample before recommending aggressive stakes"
+  ],
+  "critical_code_review_comments": [
+    "channel_outcomes pulls trades from every user without a user_id filter. This is intended (shared history) and is deduped by opened_at[:18]+asset+direction. Note that one user's virtual trades from a different strategy setup all count.",
+    "The optimizer grid has 5*5*5*4*5 = 2500 combinations per channel and runs synchronously in the request for every channel, and the UI polls every 60s. With large histories (up to 20k rows) this blocks the event loop. Consider caching or run_in_executor.",
+    "PUT /api/telegram/channels registers ids in the global channel_registry, so test or temporary channels stay in the ratings."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter10_optimizer.py"],
+  "success_rate": {"backend": "100% (20/20)", "frontend": "100%"},
+  "seed_data_creation": "Two TEST users (test_iter10_*, test_iter10ui_*), 24 synthetic virtual trades for channel -100777, and channel_registry entries -100777/-100778. All deleted by id afterwards (users, settings by _id, virtual_accounts, trades, registry). Admin data was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: REACT_APP_BACKEND_URL=... pytest tests/test_iter10_optimizer.py -n 0. The settings collection is keyed by _id=user_id, not user_id. To reproduce find_live flakiness: fetch <channel>/live several times and look at the canonical link (undefined vs watch?v=)."
+}

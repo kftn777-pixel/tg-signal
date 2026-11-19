@@ -8,19 +8,23 @@ import { Panel, btnGhost } from "@/components/kit";
 const STRAT = { percent: "% депозита", martingale: "Мартингейл", fixed: "Фикс." };
 
 function Rec({ r }) {
-  const p = r.recommendation.preset;
+  const applied = r.preset_enabled && r.preset;
+  const p = applied ? r.preset : r.recommendation.preset;
   const res = r.recommendation.result;
   const pos = res.profit >= 0;
+  const changed = applied && JSON.stringify(r.preset) !== JSON.stringify(r.recommendation.preset);
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 text-[11px] font-mono">
       <span>Стратегия: <b className="text-zinc-100">{STRAT[p.strategy]}</b></span>
       <span>Ставка: <b className="text-zinc-100">{p.percent}%</b> депо</span>
-      <span>Множитель: <b className="text-zinc-100">×{r.recommendation.params.mult}</b></span>
+      <span>Множитель: <b className="text-zinc-100">×{p.strategy === "martingale" || p.max_overlaps > 0 ? p.mg_multiplier : 1}</b></span>
       <span>{p.strategy === "martingale" ? "Шагов" : "Перекрытий"}: <b className="text-zinc-100">{p.strategy === "martingale" ? p.mg_max_steps : p.max_overlaps}</b></span>
       <span>Стоп-день: <b className="text-zinc-100">−{p.daily_stop_pct}%</b></span>
       <span>Пауза после: <b className="text-zinc-100">{p.max_loss_streak}</b> LOSS подряд</span>
       <span>Прогноз: <b className={pos ? "text-[#00E676]" : "text-[#FF3B30]"}>{pos ? "+" : ""}{fmt(res.roi)}%</b></span>
       <span>Просадка: <b className="text-zinc-100">{fmt(res.max_dd)}%</b></span>
+      {applied && <span className="col-span-full text-[10px] text-[#00E676]">Показаны включённые настройки канала{changed ? " · по новой истории есть другой вариант — нажмите «Обновить»" : ""}</span>}
+      {r.short_history && <span className="col-span-full text-[10px] text-zinc-500">История меньше 30 сигналов — рискованные варианты (ставка &gt;2%, множитель &gt;2) не предлагаются.</span>}
     </div>
   );
 }

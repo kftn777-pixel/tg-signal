@@ -1,16 +1,12 @@
 # SIGNAL//TRADER — PRD
 ## Problem
-"создай web приложение которое читает сообщения из телеграмм канала и делает ставки по этим сигналам на Pocket option"
-Later: login (email+password & Google; admin kftn777@gmail.com), per-channel stats, "перекрытие" (repeat last channel bet × multiplier on PO + virtual), many channels, USDT subscription (other users use bot; week/month/3 months; NOWPayments + TRC20 wallet + CryptoBot; no sub = virtual demo only; 3-day trial).
+Web app reads Telegram channel signals and bets on Pocket Option. Later: auth (email+Google, admin kftn777@gmail.com), multi-tenant SaaS with USDT subscription (CryptoBot live, TRC20, NOWPayments pending keys), per-channel stats, перекрытие, many channels, expiry priority, overlap limit, Telegram notifications, per-channel multiplier, YouTube live sources, recommended channels + global rating, support chat + feedback, $50k virtual start, history optimizer with per-channel presets.
 ## Architecture
-FastAPI: server.py (user-scoped routes, admin), auth.py (JWT cookies access/refresh, Emergent Google session, brute force by email, admin seed), billing.py (plans from app_config, checkout, NOWPayments IPN, CryptoPay webhook+getInvoices reconcile, TRC20 TronGrid unique-amount poller every 30s), engine.py (per-user signal pipeline, overlap, access gate), hub.py (per-user Telegram/PocketOption managers), tg_client.py (Telethon code+QR login, friendly errors, add channel by link), po_client.py, prices.py, signal_parser.py (gpt-5.4-mini).
-Mongo: users, settings(_id=user_id), signals, trades, virtual_accounts, orders, app_config, login_attempts, user_sessions.
-React: /login, / dashboard, /billing, /admin.
-## Implemented
-- 2026-06 MVP single-user (iteration_1)
-- 2026-06 multi-tenant + auth + subscription + channel stats + overlap + multi-channel + Telegram QR login (iteration_2: backend 18/19 -> lockout fixed, frontend 100%)
-## Pending / Notes
-- NOWPayments & CryptoBot keys not set yet (NOWPAYMENTS_API_KEY, NOWPAYMENTS_IPN_SECRET, CRYPTO_PAY_TOKEN) -> methods show "не настроено". TRC20 needs wallet in admin.
-- Real PO trading & real Telegram login untested (no creds).
+backend: server.py, auth.py, billing.py, engine.py, signal_parser.py, tg_client.py, po_client.py, prices.py, hub.py, yt_monitor.py (YouTube live chat via youtubei), extras.py (youtube endpoints, ratings, recommended, support chat, feedback), optimizer.py (grid search per channel, presets). frontend pages: Login, Dashboard, Billing, Admin, Ratings, Support.
+## Status (2026-11)
+- Iterations 1-10 all passing.
+- YouTube: only live CHAT works. Voice & on-screen text NOT possible: YouTube returns 403 on media segments from server IP (needs PO token provider).
+- NOWPayments keys not provided.
 ## Backlog
-P1: Telegram notifications of trade results; referral program; per-channel bet multiplier. P2: CSV export, password reset by email.
+- YouTube voice/screen via PO-token provider (bgutil) — heavy.
+- Daily Telegram report; auto-disable channel by WR; referral program.

@@ -43,6 +43,15 @@ async def resolve_channel(link: str) -> dict:
 
 
 async def find_live(channel_url: str):
+    for _ in range(3):
+        vid = await _find_live_once(channel_url)
+        if vid:
+            return vid
+        await asyncio.sleep(2)
+    return None
+
+
+async def _find_live_once(channel_url: str):
     cid = channel_url.rstrip("/").split("/")[-1]
     async with _client() as c:
         r = await c.get(channel_url.rstrip("/") + "/live")

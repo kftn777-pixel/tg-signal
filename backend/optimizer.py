@@ -20,9 +20,10 @@ GRID = {
 
 def simulate(outs: list, payout: float, pct: float, mult: float, steps: int, stop: float, streak_lim: int) -> dict:
     bal, peak, dd, step, streak, day, day_pnl, halted, n = START, START, 0.0, 0, 0, None, 0.0, False, 0
+    day_start = START
     for d, res in outs:
         if d != day:
-            day, day_pnl, halted, streak = d, 0.0, False, 0
+            day, day_pnl, halted, streak, day_start = d, 0.0, False, 0, bal
         if halted or bal < 1:
             continue
         stake = min(bal, bal * pct / 100 * (mult ** step if mult > 1 else 1))
@@ -38,7 +39,7 @@ def simulate(outs: list, payout: float, pct: float, mult: float, steps: int, sto
         day_pnl += pnl
         peak = max(peak, bal)
         dd = max(dd, (peak - bal) / peak * 100)
-        if streak >= streak_lim or day_pnl <= -START * stop / 100:
+        if streak >= streak_lim or day_pnl <= -day_start * stop / 100:
             halted = True
     return {"profit": round(bal - START, 2), "roi": round((bal - START) / START * 100, 2), "max_dd": round(dd, 2), "trades": n}
 
@@ -53,8 +54,11 @@ def max_loss_streak(outs: list) -> int:
 
 def optimize(outs: list, payout: float):
     best = None
+    short = len(outs) < 30
     for pct, mult, steps, stop, streak in product(*GRID.values()):
         if mult == 1.0 and steps:
+            continue
+        if short and (pct > 2 or mult > 2.0 or steps > 2):
             continue
         r = simulate(outs, payout, pct, mult, steps, stop, streak)
         if r["max_dd"] > 35:
@@ -103,7 +107,7 @@ async def recommendations(u: dict = Depends(get_current_user)):
         item = {"channel_id": ch["id"], "title": ch["title"], "kind": "youtube" if str(ch["id"]).startswith("yt:") else "telegram",
                 "history": len(outs), "winrate": round(wins / len(decided) * 100, 1) if decided else 0.0,
                 "max_loss_streak": max_loss_streak(outs), "payout": round(payout * 100), "preset": ch.get("preset"),
-                "preset_enabled": bool(ch.get("preset_enabled")), "recommendation": None}
+                "preset_enabled": bool(ch.get("preset_enabled")), "recommendation": None, "short_history": len(outs) < 30}
         if len(decided) >= 5:
             best = optimize(outs, payout)
             if best:
