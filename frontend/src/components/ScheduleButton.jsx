@@ -16,7 +16,7 @@ function HourGrid({ act, mode, hours, toggle }) {
         return (
           <button key={h} data-testid={`schedule-hour-${h}`} disabled={mode !== "custom"} onClick={() => toggle(h)}
             className={`relative h-10 border text-[10px] font-mono flex flex-col justify-end items-center overflow-hidden transition-colors ${on ? (mode === "custom" ? "border-[#00E676] bg-[#00E676]/25 text-white font-semibold" : "border-[#00E676]/60 text-white") : "border-zinc-800 text-zinc-500"} ${mode === "custom" ? "hover:border-zinc-400" : ""}`}>
-            <span className="absolute bottom-0 left-0 right-0 bg-[#00E676]/20" style={{ height: `${(n / max) * 100}%` }} />
+            <span className="absolute bottom-0 left-0 right-0 bg-sky-500/20" style={{ height: `${(n / max) * 100}%` }} />
             <span className="relative">{h}</span>
           </button>
         );

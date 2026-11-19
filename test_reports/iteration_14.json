@@ -1,0 +1,32 @@
+{
+  "summary": "Retest of the iteration 13 fixes. All fixes are verified working. Backend: new tests/test_iter14_dialect_per_user.py passed 9/9. Iteration 13 regression passed 21/22; the one failure is flaky (virtual trade not closed within 68s because the external market price fetch failed for GBPUSD), not a regression. Dialect rules are now per user: two TEST users added @aljazeeraenglish (yt:UCNye-wNBqNL5ZzHSJj3l8Bg). User A's rule 'покупаю' -> 'вход вниз' gives A put and B call. B's GET does not show A's rule. B's DELETE of A's rule returns 404 and the rule stays in the DB. If B adds the same phrase, it creates a separate document. After A deletes the rule, A gets call again. /channels/activity returns 400 for 'abc', '12x' and '' and 200 for yt: and numeric ids. In /compare, bot 'draw' counts as pending (match null, not in mismatches) and 'loss' as mismatched. With parse_mode 'ai' on a YT channel, voice execute with 'работаем по евро доллар' then 'открываю покупку' created a session pair plus an executing EURUSD call trade, origin voice. quick_parse 'EUR/USD вверх 3 мин' gave EURUSD/call/180 every time. UI (1920x1080, seeded TEST user): the dashboard compiles and loads with no page errors. A trade with status error shows the ERR badge in the session journal. The cookies box shows with voice off when cookies exist; deleting cookies works and the box then hides. In custom mode, selected hours are filled (bg rgba(0,230,118,.25) plus a solid green border, bold text). While editing the mode, schedule-now shows 'Изменения вступят в силу после сохранения'. Saving persists after reload (label 'часы', hours [9,10,15], 'пауза — вне выбранных часов'). Dialect dialog add/test/delete works ('шортим' -> вход вниз; the test shows 'вход · вниз · 1 мин').",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "virtual trade close (prices.market_price)", "issue": "Flaky: the iteration 13 test_flow failed once because the GBPUSD market price failed at expiry, so the trade result was still None 68s after open. The trade depends on an external price source. Not a regression."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Schedule dialog", "issues": ["Minor: an unselected hour at max activity has a full-height bar (bg /20) and looks close to a selected hour (bg /25). The bright border and bold text still tell them apart. Consider a different color for the activity bars."]},
+      {"screen": "Session journal summary", "issues": ["Minor: a trade with status error is still counted in 'серий 1' in the session summary. Consider excluding errored trades."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter14_dialect_per_user.py", "/app/backend/tests/iter14_ui_seed.py", "/app/test_reports/pytest/iter14.xml"],
+  "action_items": [
+    "Optional: exclude error trades from the session summary series/trades counts",
+    "Optional: make the schedule activity bars a different color from the selected-hour fill"
+  ],
+  "critical_code_review_comments": [
+    "journal.activity caches per (cid, tz) and counts all users' signals on a shared channel. This is intended (channel-level activity), but the signals of one tenant affect another tenant's auto schedule.",
+    "VoiceListener._learn counts learned rules using only uids[0], so the 'learned' stat reflects only the first user."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter14_dialect_per_user.py", "/app/backend/tests/iter14_ui_seed.py"],
+  "success_rate": {"backend": "100% of the retested fixes (9/9); iteration 13 regression 21/22 (1 flaky, external price)", "frontend": "100%"},
+  "seed_data_creation": "TEST users registered via the API (test_*@example.com, test_ui_*@example.com) with the Al Jazeera YT channel, plus signals/trades/session_log inserted for the draw and ERR checks. All of it was deleted by user_id or inserted id. No admin or voicetest1 data was touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use tests/iter14_ui_seed.py seed|clean <uid> to create a TEST user with voice off, cookies, and an errored session trade. Active sessions in SessionJournal are expanded by default, so clicking the toggle collapses them. Run pytest with -p no:xdist -o addopts=''. Teardown sleeps 65-70s."
+}

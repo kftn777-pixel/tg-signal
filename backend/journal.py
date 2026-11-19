@@ -56,7 +56,7 @@ async def sessions(limit: int = Query(15, ge=1, le=100), channel_id: Optional[st
                         "overlap": (p.get("overlap") or {}).get("depth", 0), "result": v.get("result"), "profit": v.get("profit"),
                         "trade_status": v.get("status") or ("error" if sg["status"] == "error" else None),
                         "pocket_result": po.get("result"), "pocket_profit": po.get("profit"), "trader_result": sg.get("trader_result")})
-        tds = [e for e in evs if e["kind"] == "trade"]
+        tds = [e for e in evs if e["kind"] == "trade" and e["trade_status"] != "error"]
         last = evs[-1]["time"] if evs else lg["started_at"]
         ended, reason = lg.get("ended_at"), lg.get("end_reason")
         if not ended and datetime.fromisoformat(last) < now() - timedelta(minutes=IDLE_MIN):
