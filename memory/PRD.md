@@ -28,6 +28,10 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Asset aliases (GOLD->XAUUSD, OIL, BRENT, BTC...), OTC suffix normalization, Yahoo futures prices for commodities; YouTube viewer chat can't create trader reports (staff flag).
 - YouTube panel: "Почему нет сделок" line + live banner linking to /listen. TG channel picker: search (ё=е) + alphabetical index.
 
+## Implemented (2026-11-19, iteration 21-23)
+- Telegram alerts when a trained pair+channel+strategy enters/leaves the danger volatility zone (volatility.check_zones / zone_loop every 60 s, hysteresis 0.9, 5-min cooldown, db.vol_zones), sent even with filter off.
+- Direct tab audio: /listen "Звук вкладки (ИИ)" mode — getDisplayMedia audio -> 6 s webm chunks -> POST /api/youtube/voice/audio -> Whisper whisper-1 (Emergent key, verbose_json, no-speech/junk/prompt-echo filtering) -> voice parser -> signals. Free mode "Микрофон / кабель" with VB-CABLE/BlackHole instructions.
+
 ## Backlog
 - P1: English UI + Telegram notifications (user asked, postponed after volatility filter).
 - P1: Live test of /listen with the user during a real stream.

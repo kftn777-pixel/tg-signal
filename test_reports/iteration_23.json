@@ -1,0 +1,26 @@
+{
+  "summary": "Retest of the iteration 22 findings for POST /api/youtube/voice/audio and /listen. All fixes are confirmed: 18/18 pytest checks pass and the UI checks pass. Silence and a 440 Hz tone (6 s WAV each) went through real Whisper. Both returned {text:'',detections:0} and the user's signal count did not change. Undecodable random bytes (x.webm) now return 422 JSON instead of 502. /tmp/v.mp3 returned 'Так работаем по евро-доллар. Открываю покупку на одну минуту.' with detections 1 and total_detections 1, and created voice signal bd43f4b1-606f-4f20-8a33-22a573af4bd9 (EURUSD call, 60s, executing). Unit tests of clean_transcript passed with both dict and object segments: segments are dropped at no_speech>=0.6 or logprob<=-1.0, mixed segments keep only the good ones, prompt echo is dropped, the junk phrases are dropped, text of <=2 distinct characters is dropped, a real phrase containing 'субтитры' mid-sentence is kept, and the prompt has no command words. UI (with a stubbed getDisplayMedia): the tab-mode hint shows 'Прослушано: 00:06' after starting; 'Как это работает' and the note under the iframe change with the mode (tab: no microphone, ≈ $0.36/hour; mic: free, microphone/cable). No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "extras.clean_transcript", "issue": "The prompt-echo check is a substring check (`low in prompt_low`), so a chunk that only names the pair is thrown away: 'Евро доллар', 'фунт доллар' and 'OTC' all give ''. If the listener sets the asset from a separate chunk ('работаем по фунт доллар', then the direction later), short pair-only chunks are lost. Suggest an exact or near-full match against the prompt, e.g. len(low) >= 0.6*len(prompt), instead of any substring."},
+      {"endpoint": "extras.clean_transcript", "issue": "The <=2-distinct-characters rule drops the English one-word command 'Up' / 'Up!' (2 distinct letters), while 'Down' is kept. Suggest also requiring len(low) > 3, or a whitelist."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter23_whisper_noise.py", "/app/test_reports/pytest/iter23.xml"],
+  "action_items": [
+    "Optional: make the prompt-echo filter in clean_transcript a near-full match so short pair-only chunks ('Евро доллар', 'фунт доллар') survive.",
+    "Optional: do not drop 'Up' with the <=2-distinct-characters rule."
+  ],
+  "critical_code_review_comments": [
+    "voice_audio: catching every exception from stt.transcribe as 422 also turns Emergent key, budget or network failures into 422 'Распознавание не удалось'. Consider 503 for upstream or budget errors so the UI can tell them apart from bad audio.",
+    "The first bullet of 'Как это работает' still says 'звук → субтитры' and 'слушает ваш браузер Chrome' in both modes. It is still true, but it does not depend on the mode."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter23_whisper_noise.py"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100%"},
+  "seed_data_creation": "One voice signal bd43f4b1-606f-4f20-8a33-22a573af4bd9 was created for test user voicetest1 by the real-speech test. It was left in place, as in iteration 22.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with `pytest -n0`; pytest.ini adds xdist. The tests build silence/tone WAVs in Python because there is no ffmpeg. The real-speech test needs /tmp/v.mp3, and there is a ~40s cooldown between identical voice signals. 3 Whisper calls per run: silence, tone, speech. The undecodable test fails at the Whisper/litellm step."
+}

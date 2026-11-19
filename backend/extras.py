@@ -157,7 +157,10 @@ def clean_transcript(r) -> str:
              if (_seg(x, "no_speech_prob") or 0) < 0.6 and (_seg(x, "avg_logprob") or 0) > -1.0] if segs else [(_seg(r, "text") or "").strip()]
     text = " ".join(p for p in parts if p).strip()
     low = re.sub(r"[^\w ]", "", text.lower())
-    if not low or WHISPER_JUNK.search(text) or low in re.sub(r"[^\w ]", "", WHISPER_PROMPT.lower()) or len(set(low.replace(" ", ""))) <= 2:
+    pl = re.sub(r"[^\w ]", "", WHISPER_PROMPT.lower())
+    echo = len(low) >= 0.6 * len(pl) and low in pl
+    junk_chars = len(low.replace(" ", "")) > 4 and len(set(low.replace(" ", ""))) <= 2
+    if not low or WHISPER_JUNK.search(text) or echo or junk_chars:
         return ""
     return text
 
