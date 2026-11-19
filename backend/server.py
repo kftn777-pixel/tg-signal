@@ -267,7 +267,7 @@ async def _save_channels(uid: str, channels: list) -> list:
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
     old = {c["id"]: c for c in (await get_settings(uid_of(u)))["tg_channels"]}
-    chans = [{**old.get(c.id, {}), **c.model_dump(exclude_unset=True)} for c in body.channels]
+    chans = [{**c.model_dump(), **old.get(c.id, {}), **c.model_dump(exclude_unset=True)} for c in body.channels]
     for c in chans:
         c["title"] = c.get("title") or str(c["id"])
     for c in chans:

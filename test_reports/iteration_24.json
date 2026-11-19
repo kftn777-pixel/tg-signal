@@ -1,0 +1,38 @@
+{
+  "summary": "i18n (RU/EN) iteration. Backend: 11/11 pytest pass (PUT /api/auth/lang en/ru + GET /me persistence across fresh login, 422 for 'de'/''/'EN'/null, 401 unauth; backend tr() spec example exact match, RU passthrough, 12 notification templates (pocket/virtual/auto-disable/report/advice/mismatch/volatility/support/feedback) fully translated with no Cyrillic; PUT /telegram/channels merge keeps all existing fields on admin channels). Frontend (Playwright): login page RU/EN switch works both ways (Login/Sign up/Log in/Log in with Google/Create account); EN chosen on login page + register of a TEST_ user -> profile lang saved as 'en' (PUT /auth/lang) and ref_code removed from localStorage; TopBar nav fully English; all 7 pages (/, /stats, /listen, /ratings, /billing, /support, /admin) checked in EN for leftover Cyrillic; numbers en-US in EN (-1,847.00) and ru-RU in RU (-1 847,00); dates en-US (11/22/2026, 10:35 PM); profile lang 'en' restored on a fresh browser with localStorage 'ru'; schedule + dialect dialogs open and are translated; toast 'Link copied' translated; switching back to RU restores Russian nav/dialogs, no React/console errors. Admin lang reset to RU at the end (verified in DB). No Telegram messages sent, no resets.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "extras._notify_admins (support/feedback TG)", "issue": "tr() is applied to the whole message incl. user-written body.text and channel titles in other notifications, so user content in Telegram notifications can get partially translated for EN users (spec says user content should not be translated)."},
+      {"endpoint": "PUT /api/telegram/channels", "issue": "Merge uses model_dump(exclude_unset=True); for a NEW channel not in old list, default fields (real, mult, parse_mode, schedule, hours, preset_enabled) are not stored. Readers using c.get(..., default) are fine, but safer: {**c.model_dump(), **old.get(id,{}), **c.model_dump(exclude_unset=True)}."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "i18n.js skip()", "issue": "skip() excludes <textarea> entirely, so textarea placeholders are NOT translated in EN: 'Тестовый сигнал, например:\\nEUR/USD OTC ⬆️ ВВЕРХ 1 мин' (Dashboard test signal), 'Напишите сообщение...' and 'Что нравится, что улучшить?' (Support). Fix: still run doAttrs (placeholder) on textarea, skip only its text value.", "selector": "textarea[placeholder]", "priority": "MEDIUM"},
+      {"component": "Dictionary gaps (Dashboard)", "issue": "Partially translated strings: 'listening (вкладка браузера)' -> missing 'вкладка браузера'; 'In backtests, the channel is unprofitable with any settings — лучше turn off Pocket Option bets for it.' -> missing 'лучше' (add full sentence key).", "selector": "dashboard", "priority": "LOW"},
+      {"component": "Schedule dialog EN", "issue": "'59 signals over 2 day' - plural wrong ('за 2 дн.' -> should be '2 days').", "selector": "[data-testid=schedule-dialog]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin payments list (EN)", "issues": ["Admin-entered plan names 'Неделя'/'Месяц' are translated to Week/Month in payments list while shown as Russian in plan editor - inconsistent but acceptable."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter24_i18n.py", "/app/test_reports/pytest/iter24.xml"],
+  "action_items": [
+    "Translate textarea placeholders (i18n.js skip() blocks them): 'Тестовый сигнал, например:\\nEUR/USD OTC ⬆️ ВВЕРХ 1 мин', 'Напишите сообщение...', 'Что нравится, что улучшить?'",
+    "Add dictionary entries: 'вкладка браузера', full sentence with 'лучше выключить ставки Pocket Option по нему' (backtest unprofitable hint), plural for 'N дн.' -> 'N days'",
+    "Optional: don't run tr() over user-provided text (support message body, channel titles) in send_tg notifications"
+  ],
+  "critical_code_review_comments": [
+    "i18n.js restore() relies on Routes key={lang} remount; OK since remount happens, but Toaster/portals outside Routes are only restored via orig map - worked in test.",
+    "AuthContext.setUser: when profile lang is null and local lang is 'ru', nothing is saved - fine; when en, PUT fires without updating user state (minor).",
+    "send_tg does an extra DB read per message for lang - acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter24_i18n.py"],
+  "success_rate": {"backend": "100%", "frontend": "92% (core i18n works; textarea placeholders + few dictionary gaps)"},
+  "seed_data_creation": "Created TEST user test_i18n_1795127737@example.com via UI register; deleted afterwards (users + virtual_accounts by its user_id). voicetest1 lang toggled en->ru (left at ru).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin profile lang was 'en' at start of this iteration; set back to 'ru' at end. Leftover-Cyrillic detector JS: walk text nodes + placeholder/title attrs excluding [data-no-i18n]; window.__i18nMissing lists untranslated strings. Channel names (ВЗЛОМЩИК POCKET OPTION, GOODTRADE СИГНАЛЫ, Чингиз Шарипов, Ручной тест) and support message 'Привет' are user data."
+}

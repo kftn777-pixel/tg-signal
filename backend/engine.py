@@ -555,14 +555,14 @@ RES_RU = {"win": "✅ ВЫИГРЫШ", "loss": "❌ ПРОИГРЫШ", "draw": "
 STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
 
 
-async def send_tg(uid: str, text: str) -> None:
+async def send_tg(uid: str, text: str, translate: bool = True) -> None:
     tg = tg_for(uid)
     if not tg.authorized:
         return
     try:
         from i18n import tr
         u = await db.users.find_one({"user_id": uid}, {"lang": 1}) or {}
-        await tg.client.send_message("me", tr(text, u.get("lang", "ru")))
+        await tg.client.send_message("me", tr(text, u.get("lang", "ru") if translate else "ru"))
     except Exception as e:
         log.warning("notify failed %s: %s", uid, e)
 

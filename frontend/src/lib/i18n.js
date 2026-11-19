@@ -43,7 +43,7 @@ function doText(n) {
 }
 
 function doAttrs(el) {
-  if (skip(el)) return;
+  if (el.closest?.("[data-no-i18n]")) return;
   const o = orig.get(el) || {};
   for (const a of ATTRS) {
     const v = el.getAttribute?.(a);

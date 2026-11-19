@@ -32,8 +32,14 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Telegram alerts when a trained pair+channel+strategy enters/leaves the danger volatility zone (volatility.check_zones / zone_loop every 60 s, hysteresis 0.9, 5-min cooldown, db.vol_zones), sent even with filter off.
 - Direct tab audio: /listen "Звук вкладки (ИИ)" mode — getDisplayMedia audio -> 6 s webm chunks -> POST /api/youtube/voice/audio -> Whisper whisper-1 (Emergent key, verbose_json, no-speech/junk/prompt-echo filtering) -> voice parser -> signals. Free mode "Микрофон / кабель" with VB-CABLE/BlackHole instructions.
 
+## Implemented (2026-11-19, iteration 24)
+- RU/EN switch (header + login page), saved in profile (users.lang, PUT /api/auth/lang), localStorage before login.
+- Frontend i18n: lib/i18n.js DOM translator (MutationObserver on text/placeholder/title/aria-label, [data-no-i18n] skips user content), dictionary lib/i18n_en.json (copy of backend/i18n_en.json), en-US number/date format, Routes remount on change.
+- Telegram notifications translated in engine.send_tg via backend/i18n.py tr() per user lang (support/feedback admin alerts untranslated).
+- Dictionary tooling: scripts/i18n_extract.py + scripts/i18n_translate.py (LLM). After adding new Russian UI strings: run both, then cp backend/i18n_en.json frontend/src/lib/. window.__i18nMissing lists untranslated strings at runtime.
+- PUT /telegram/channels now stores defaults for new channels; ref_code cleanup verified.
+
 ## Backlog
-- P1: English UI + Telegram notifications (user asked, postponed after volatility filter).
-- P1: Live test of /listen with the user during a real stream.
+- P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
 - P2: NOWPayments keys; draw handling in price fallback.
