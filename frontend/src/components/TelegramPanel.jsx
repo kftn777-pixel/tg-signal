@@ -195,7 +195,10 @@ export default function TelegramPanel({ status, settings, refresh }) {
       ) : t.awaiting_code ? (
         <PendingView t={t} refresh={refresh} />
       ) : (
-        <LoginForm settings={settings} refresh={refresh} />
+        <>
+          {t.session_error && <p data-testid="tg-session-error" className="text-[11px] text-[#FF9500] border border-orange-500/40 p-2 mb-2">{t.session_error}</p>}
+          <LoginForm settings={settings} refresh={refresh} />
+        </>
       )}
     </Panel>
   );

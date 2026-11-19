@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Optional, List, Dict
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -138,7 +139,7 @@ async def status(u: dict = Depends(get_current_user)):
         with suppress(Exception):
             bal = await po.balance()
     return {
-        "telegram": {"authorized": tg.authorized, **tg.pending_info(),
+        "telegram": {"authorized": tg.authorized, **tg.pending_info(), "session_error": None if tg.authorized else (tg.error or s.get("tg_session_error") or None),
                      "user": (tg.me.first_name or tg.me.username) if tg.me else None, "channels": s["tg_channels"]},
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
@@ -226,7 +227,10 @@ async def tg_dialogs(u: dict = Depends(get_current_user)):
     tg = tg_for(uid_of(u))
     if not tg.authorized:
         raise HTTPException(400, "Telegram не подключен")
-    return await tg.dialogs()
+    try:
+        return await tg.guarded(tg.dialogs)
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось получить каналы: {e}")
 
 
 async def _save_channels(uid: str, channels: list) -> list:
@@ -248,7 +252,7 @@ async def tg_add_channel(body: LinkIn, u: dict = Depends(get_current_user)):
     if not tg.authorized:
         raise HTTPException(400, "Telegram не подключен")
     try:
-        ch = await tg.resolve(body.link)
+        ch = await tg.guarded(lambda: tg.resolve(body.link))
     except Exception as e:
         raise HTTPException(400, f"Канал не найден: {e}")
     s = await get_settings(uid)
@@ -421,6 +425,12 @@ async def admin_orders():
     return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).limit(300).to_list(300)
 
 
+@app.exception_handler(Exception)
+async def unhandled(request, exc):
+    logger.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"Внутренняя ошибка сервера: {exc}"})
+
+
 app.include_router(auth_router)
 app.include_router(billing_router)
 app.include_router(api)
@@ -459,7 +469,8 @@ async def autostart():
         tg_for(uid).channels = {c["id"] for c in s.get("tg_channels", [])}
         if s.get("tg_session") and s.get("tg_api_id"):
             try:
-                await tg_for(uid).start(s["tg_session"], s["tg_api_id"], s["tg_api_hash"])
+                m = tg_for(uid)
+                await m.guarded(lambda: m.start(s["tg_session"], s["tg_api_id"], s["tg_api_hash"]))
             except Exception as e:
                 logger.error("Telegram autostart %s: %s", uid, e)
         if s.get("po_autoconnect"):

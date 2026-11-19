@@ -3,6 +3,7 @@ import logging
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.errors import (
+    AuthKeyDuplicatedError, AuthKeyUnregisteredError, SessionRevokedError, UserDeactivatedError,
     SessionPasswordNeededError, PhoneCodeInvalidError, PhoneCodeExpiredError,
     PasswordHashInvalidError, FloodWaitError, PhoneNumberInvalidError, ApiIdInvalidError,
 )
@@ -19,7 +20,13 @@ CODE_TYPES = {
 }
 
 
+DEAD_SESSION = (AuthKeyDuplicatedError, AuthKeyUnregisteredError, SessionRevokedError, UserDeactivatedError)
+DEAD_MSG = "Telegram завершил сессию (она использовалась одновременно с другого IP или была отозвана). Войдите заново — желательно по QR-коду."
+
+
 def friendly(e: Exception) -> str:
+    if isinstance(e, DEAD_SESSION):
+        return DEAD_MSG
     if isinstance(e, PhoneCodeInvalidError):
         return "Неверный код. Введите самый последний код из чата «Telegram» (не пересылайте его никому) или войдите по QR-коду."
     if isinstance(e, PhoneCodeExpiredError):
@@ -43,6 +50,8 @@ class TelegramManager:
         self.channels = set()
         self.on_message = None
         self.on_session = None
+        self.error = None
+        self._watch = None
 
     @property
     def authorized(self) -> bool:
@@ -156,17 +165,56 @@ class TelegramManager:
 
     async def start(self, session: str, api_id: str, api_hash: str) -> bool:
         c = TelegramClient(StringSession(session), int(api_id), api_hash)
-        await c.connect()
-        if not await c.is_user_authorized():
+        try:
+            await c.connect()
+            if not await c.is_user_authorized():
+                await c.disconnect()
+                return False
+            await self._attach(c)
+        except Exception:
             await c.disconnect()
-            return False
-        await self._attach(c)
+            raise
         return True
 
     async def _attach(self, c) -> None:
-        self.client = c
+        if self.client and self.client is not c:
+            await self.stop()
+        self.client, self.error = c, None
         self.me = await c.get_me()
         c.add_event_handler(self._handler, events.NewMessage())
+        self._watch = asyncio.create_task(self._watchdog(c))
+
+    async def _watchdog(self, c) -> None:
+        while self.client is c:
+            await asyncio.sleep(60)
+            try:
+                await c.get_me()
+            except DEAD_SESSION as e:
+                await self.invalidate(e)
+                return
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                log.warning("tg watchdog: %s", e)
+
+    async def invalidate(self, e: Exception) -> None:
+        log.warning("Telegram session dead: %s", e)
+        c, self.client, self.me = self.client, None, None
+        self.error = DEAD_MSG
+        if c:
+            try:
+                await c.disconnect()
+            except Exception:
+                pass
+        if self.on_session:
+            await self.on_session("", DEAD_MSG)
+
+    async def guarded(self, coro_fn):
+        try:
+            return await coro_fn()
+        except DEAD_SESSION as e:
+            await self.invalidate(e)
+            raise RuntimeError(DEAD_MSG)
 
     async def _handler(self, event) -> None:
         if event.chat_id not in self.channels or not event.raw_text or not self.on_message:
@@ -192,6 +240,9 @@ class TelegramManager:
         return {"id": get_peer_id(ent), "title": getattr(ent, "title", None) or ref}
 
     async def stop(self) -> None:
+        if self._watch:
+            self._watch.cancel()
+            self._watch = None
         if self.client:
             await self.client.disconnect()
         self.client, self.me = None, None

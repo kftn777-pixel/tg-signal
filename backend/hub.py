@@ -19,8 +19,8 @@ def tg_for(uid: str) -> TelegramManager:
         async def on_msg(text, chat_id):
             await _handler(uid, text, chat_id)
 
-        async def on_session(session):
-            await update_settings(uid, {"tg_session": session})
+        async def on_session(session, error=""):
+            await update_settings(uid, {"tg_session": session, "tg_session_error": error})
 
         m.on_message, m.on_session = on_msg, on_session
         _tg[uid] = m
