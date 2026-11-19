@@ -1,0 +1,39 @@
+{
+  "summary": "Iter19: asset aliases for YouTube signals, the YouTube 'why no trades' line and live banner, and the alphabetical Telegram channel picker. Backend: 24/24 pytest passed. With parse_signal patched, YouTube GOLD -> executing with XAUUSD, 'GOLD OTC' -> XAUUSD with po_asset XAUUSD_otc, BRENT -> UKBRENT. BRAT is still rejected. quick_parse 'EUR/USD вверх 3 мин' still executes. YouTube UI as voicetest1: yt-why lines show the right reasons, yt-live-alert appears when 'голос' is turned on (href /listen) and disappears after voice/ingest within 15s. The voice toggle was restored to off afterwards. Telegram picker was tested with mocked /api/status (authorized) and /api/telegram/dialogs (30 mixed titles): search, letter buttons, letter scrolling, add/remove checkboxes and the empty state all work. Sorting is broken for titles that start with punctuation, emoji, '@' or a digit, and 'е' does not match 'ё' in search.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "engine.alias_asset / known_asset", "issue": "parse_signal removes spaces, so an AI answer like 'EURUSD OTC' becomes 'EURUSDOTC'. alias_asset returns it unchanged and known_asset('EURUSDOTC') is False, so a YouTube signal like that is rejected as 'Неизвестный актив'. Fix: in alias_asset, return the base without the OTC suffix when there is no alias (or strip OTC in known_asset)."},
+      {"endpoint": "prices.market_price (virtual trades)", "issue": "Virtual trade for XAUUSD gives 'Виртуально: нет цены для XAUUSD'. yahoo_symbol maps XAUUSD to XAUUSD=X, and UKBRENT/USCRUDE get no mapping at all. When Pocket Option is not connected, newly aliased commodity signals cannot be priced virtually. Suggested symbols: GC=F, SI=F, BZ=F, CL=F, NG=F."},
+      {"endpoint": "engine.parse_report on YouTube chat_all", "issue": "Not in scope, seen in admin data (read only): a viewer message 'Stop loss he is asking for 100$' was classified as 'Отчёт трейдера: минус'. Viewer chat can trigger trader-report matching."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TelegramPanel DialogPicker", "issue": "The list is sorted by the raw title, but headers and letters use letterOf, which strips leading non-letters. Titles like '«Сигналы» PRO', '@channel_x', '🔥Альфа сигналы' and '1xBet' end up at the top. Result: duplicate headers (А and C appear twice), the letter bar is out of order (С, C, А, #, Б…), and tg-letter-C / tg-letter-А jump to the misplaced item at the top instead of the real section. Fix: sort by the same stripped key (title with leading non-letters removed) and put '#' at one end.", "selector": "[data-testid=tg-dialogs-list], [data-testid^=tg-letter-]", "priority": "MEDIUM"},
+      {"component": "TelegramPanel DialogPicker search", "issue": "Searching 'ежик' does not find 'Ёжик трейд'. Normalize ё to е on both sides before includes().", "selector": "[data-testid=tg-dialogs-search]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "YouTube panel", "issues": ["The yt-why line (text-zinc-500, 10px, on a near-black background) is low contrast for a key diagnostic. Consider text-zinc-400 or an amber colour."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter19_asset_alias.py", "/app/test_reports/pytest/iter19.xml"],
+  "action_items": [
+    "DialogPicker: sort by the stripped key that letterOf uses, so headers are unique and the letter order is correct",
+    "DialogPicker: treat ё and е as the same letter in search",
+    "alias_asset: handle 'XXXYYYOTC' (no separator) by stripping OTC so FX pairs with OTC from the AI parser are not rejected",
+    "prices.yahoo_symbol: map XAUUSD, XAGUSD, UKBRENT, USCRUDE and XNGUSD to Yahoo futures symbols so virtual commodity trades get a price"
+  ],
+  "critical_code_review_comments": [
+    "engine.alias_asset: the replace('OTC','') chain also removes 'OTC' from inside words. Harmless for the current aliases, but fragile.",
+    "LiveAlert/whyNot rely on voice_state.status starting with 'слушаю', which comes from a backend string. Matching on a Russian UI string is brittle; use a boolean like listening:true from the backend.",
+    "browser_state stays 'listening' for 120s after the last ingest, so the banner can lag up to 2 minutes after the /listen tab is closed. Acceptable, but worth noting."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter19_asset_alias.py"],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "~85% (YouTube flows 100%; TG picker works except sorting of titles with leading symbols and ё search)"},
+  "seed_data_creation": "None kept. 4 TEST_ signals created by the unit tests for voicetest1 were deleted by id. A TEST_ voice ingest text was sent for voicetest1's Al Jazeera channel. Its voice toggle was turned on and then restored to off.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Telegram picker needs mocks: log in first, then page.route on /api/status (fetch the real response via page.request.get and set telegram.authorized=true with channels from state), /api/telegram/dialogs, and PUT /api/telegram/channels. Do not use route.fetch before login (it crashed the app because the status had no pocket field). Run pytest with -n 0. Admin production case: preview DB has 2x 'Неизвестный актив «GOLD»' for YouTube, and no voice ingest for admin. The alias fixes the GOLD case; voice still needs the /listen tab open, which could not be checked on production."
+}

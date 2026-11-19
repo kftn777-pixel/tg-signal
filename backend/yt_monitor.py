@@ -148,7 +148,7 @@ class ChatMonitor:
             return
         ts = int(it.get("timestampUsec", time.time() * 1e6)) / 1e6
         self.state["messages"] += 1
-        await self.on_message(self.cid, text, ts)
+        await self.on_message(self.cid, text, ts, any(s in badges for s in STAFF))
 
     def stop(self):
         self.task.cancel()
@@ -172,10 +172,10 @@ async def sync(on_message) -> None:
         monitors[cid].chat_all = w["chat_all"]
 
 
-async def fan_out(cid: str, text: str, ts: float) -> None:
+async def fan_out(cid: str, text: str, ts: float, staff: bool = True) -> None:
     from engine import process_signal
     async for s in db.settings.find({"yt_channels.id": cid}, {"_id": 1}):
-        asyncio.create_task(process_signal(s["_id"], text, cid, captured_at=ts))
+        asyncio.create_task(process_signal(s["_id"], text, cid, captured_at=ts, extra={"staff": staff}))
 
 
 def state(cid: str) -> dict:

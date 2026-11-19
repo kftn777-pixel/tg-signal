@@ -83,7 +83,7 @@ function Row({ c, save, list, tgChannels, settings }) {
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
       </div>
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}
-      {why && <div data-testid={`yt-why-${c.id}`} className="text-[10px] text-zinc-500 pl-3.5">Почему нет сделок: {why}</div>}
+      {why && <div data-testid={`yt-why-${c.id}`} className="text-[10px] text-[#F5A623]/90 pl-3.5">Почему нет сделок: {why}</div>}
       {c.voice && <VoiceLine c={c} />}
     </div>
   );

@@ -96,8 +96,8 @@ ALIASES = {"GOLD": "XAUUSD", "XAU": "XAUUSD", "ЗОЛОТО": "XAUUSD", "SILVER"
 
 
 def alias_asset(a):
-    base = str(a).upper().replace("_OTC", "").replace("OTC", "").replace("ОТС", "").replace("/", "").replace("-", "").strip().lstrip("#")
-    return ALIASES.get(base, a)
+    base = re.sub(r"[_\s]*(OTC|ОТС)$", "", str(a).upper().replace("/", "").replace("-", "").strip())
+    return ALIASES.get(base.lstrip("#"), base if base.lstrip("#").isalnum() else a)
 
 
 def known_asset(a) -> bool:
@@ -135,7 +135,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
            "received_at": iso(), "status": "parsing", "parsed": None, "note": "", **(extra or {})}
     await db.signals.insert_one(dict(sig))
     mode = (ch or {}).get("parse_mode", "auto")
-    rp = parse_report(text) if chat_id is not None else None
+    viewer = sig["source"] == "youtube" and sig.get("staff") is False
+    rp = parse_report(text) if chat_id is not None and not viewer else None
     prev = await attach_report(uid, sig, rp, s) if rp else None
     sp = parse_session(text) if mode != "ai" or sig.get("origin") == "voice" else None
     max_delay = MAX_DELAY_VOICE if sig.get("origin") == "voice" else MAX_DELAY

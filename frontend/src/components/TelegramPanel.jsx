@@ -173,16 +173,22 @@ function AnalyzeButton({ c, onApply }) {
   );
 }
 
+const sortKey = (t) => (t || "").trim().replace(/^[^\p{L}]+/u, "").replace(/ё/gi, "е");
 const letterOf = (t) => {
-  const ch = (t || "").trim().replace(/^[^\p{L}\p{N}]+/u, "").charAt(0).toUpperCase();
+  const ch = sortKey(t).charAt(0).toUpperCase();
   return /\p{L}/u.test(ch) ? ch : "#";
 };
+const norm = (t) => (t || "").toLowerCase().replace(/ё/g, "е");
 
 function DialogPicker({ dialogs, selected, toggle }) {
   const [q, setQ] = useState("");
   const listRef = useRef(null);
-  const sorted = [...dialogs].sort((a, b) => (a.title || "").localeCompare(b.title || "", "ru", { sensitivity: "base" }));
-  const shown = q.trim() ? sorted.filter((d) => (d.title || "").toLowerCase().includes(q.trim().toLowerCase())) : sorted;
+  const sorted = [...dialogs].sort((a, b) => {
+    const ka = sortKey(a.title), kb = sortKey(b.title);
+    if (!ka !== !kb) return ka ? -1 : 1;
+    return ka.localeCompare(kb, "ru", { sensitivity: "base" }) || (a.title || "").localeCompare(b.title || "");
+  });
+  const shown = q.trim() ? sorted.filter((d) => norm(d.title).includes(norm(q.trim()))) : sorted;
   const letters = [...new Set(sorted.map((d) => letterOf(d.title)))];
   const jump = (l) => listRef.current?.querySelector(`[data-letter="${l}"]`)?.scrollIntoView({ block: "start" });
   let prev = null;

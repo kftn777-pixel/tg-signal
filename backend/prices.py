@@ -6,7 +6,12 @@ log = logging.getLogger("prices")
 CRYPTO = {"BTC", "ETH", "LTC", "XRP", "SOL", "DOGE", "BNB", "ADA", "DOT", "TRX", "LINK", "AVAX", "MATIC", "TON", "BCH", "DASH"}
 
 
+FUTURES = {"XAUUSD": "GC=F", "XAGUSD": "SI=F", "UKBRENT": "BZ=F", "USCRUDE": "CL=F", "XNGUSD": "NG=F", "XPTUSD": "PL=F", "XPDUSD": "PA=F"}
+
+
 def yahoo_symbol(asset: str) -> str:
+    if asset in FUTURES:
+        return FUTURES[asset]
     if asset.startswith("#"):
         return asset[1:]
     base = asset[:-3]
