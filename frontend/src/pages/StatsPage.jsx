@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from "recharts";
-import { api, fmt } from "@/lib/api";
+import { api, fmt, fmtTime } from "@/lib/api";
 import TopBar from "@/components/TopBar";
 import { Panel } from "@/components/kit";
 
@@ -27,7 +27,7 @@ function ChannelList({ rows, sel, setSel }) {
           <button key={String(c.id)} data-testid={`stats-ch-${c.id}`} onClick={() => setSel(c.id)}
             className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${sel === c.id ? "bg-zinc-800" : "hover:bg-zinc-900"}`}>
             <span className={`text-[9px] font-mono px-1 border ${c.kind === "youtube" ? "border-red-500/40 text-red-400" : "border-sky-500/40 text-sky-400"}`}>{c.kind === "youtube" ? "YT" : "TG"}</span>
-            <span className="flex-1 truncate">{c.title}</span>
+            <span className="flex-1 truncate">{c.title}{rows.filter((x) => x.title === c.title).length > 1 && <span className="text-zinc-500"> · {String(c.id).slice(-5)}</span>}</span>
             <span className="font-mono text-zinc-400">{c.trades}</span>
             <span className="font-mono w-12 text-right" style={{ color: wrColor(c.wr) }}>{c.wr == null ? "—" : `${fmt(c.wr, 0)}%`}</span>
           </button>
@@ -41,14 +41,14 @@ function Daily({ d }) {
   return (
     <Panel testId="stats-daily" title="Кривая прибыли и винрейт по дням">
       <Explain>Линия — накопленный результат виртуальной фиксированной ставки (включая перекрытия). Столбики — винрейт за день: зелёный ≥ 60%, жёлтый 50–60%, красный ниже 50%.</Explain>
-      <div className="h-48"><ResponsiveContainer><AreaChart data={d.daily}>
+      <div className="h-48"><ResponsiveContainer><AreaChart data={[{ date: "старт", cum: 0 }, ...d.daily]}>
         <CartesianGrid stroke="#18181b" /><XAxis dataKey="date" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis tick={{ fontSize: 10, fill: "#71717a" }} />
         <Tooltip {...tip} /><ReferenceLine y={0} stroke="#3f3f46" />
         <Area type="monotone" dataKey="cum" name="Итого" stroke={G} fill={G} fillOpacity={0.12} />
       </AreaChart></ResponsiveContainer></div>
       <div className="h-28"><ResponsiveContainer><BarChart data={d.daily}>
         <XAxis dataKey="date" hide /><YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#71717a" }} /><Tooltip {...tip} /><ReferenceLine y={50} stroke="#3f3f46" strokeDasharray="3 3" />
-        <Bar dataKey="wr" name="WR %">{d.daily.map((x, i) => <Cell key={i} fill={wrColor(x.wr)} />)}</Bar>
+        <Bar dataKey="wr" name="WR %" minPointSize={3}>{d.daily.map((x, i) => <Cell key={i} fill={wrColor(x.wr)} />)}</Bar>
       </BarChart></ResponsiveContainer></div>
     </Panel>
   );
@@ -121,7 +121,7 @@ function Accuracy({ d }) {
           <Kpi label="Точность" value={a.match_rate == null ? "—" : `${fmt(a.match_rate, 0)}%`} cls={a.match_rate >= 80 ? "text-[#00E676]" : "text-[#F5A623]"} testId="stats-accuracy-rate" />
         </div>
       )}
-      {d.mismatches.map((m, i) => <div key={i} className="text-[11px] text-zinc-400 mt-1">✗ {m.time.slice(5, 16).replace("T", " ")} {m.asset}: трейдер — {m.trader === "win" ? "плюс" : "минус"}, рынок — {m.bot}</div>)}
+      {d.mismatches.map((m, i) => <div key={i} className="text-[11px] text-zinc-400 mt-1">✗ {fmtTime(m.time)} {m.asset}: трейдер — {m.trader === "win" ? "плюс" : "минус"}, рынок — {m.bot}</div>)}
     </Panel>
   );
 }

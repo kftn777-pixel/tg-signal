@@ -9,6 +9,9 @@ import { Panel, StatusDot, inputCls, btnGhost } from "@/components/kit";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { DialectDialog } from "@/components/DialectDialog";
 
+export const LANGS = [["auto", "язык: авто"], ["ru-RU", "Русский"], ["en-US", "English"], ["uk-UA", "Українська"], ["es-ES", "Español"], ["pt-BR", "Português"], ["hi-IN", "हिन्दी"]];
+export const autoLang = (c) => (c?.lang && c.lang !== "auto" ? c.lang : c?.lang_auto || "ru-RU");
+
 function VoiceLine({ c }) {
   const v = c.voice_state || {};
   const on = (v.status || "").startsWith("слушаю");
@@ -47,6 +50,12 @@ function Row({ c, save, list, tgChannels }) {
           <option value="">без связи с TG</option>
           {tgChannels.map((t) => <option key={t.id} value={t.id}>= {t.title}</option>)}
         </select>
+        {c.voice && (
+          <select data-testid={`yt-lang-${c.id}`} value={c.lang || "auto"} title="Язык трейдера для прослушивания" onChange={(e) => upd({ lang: e.target.value })}
+            className="h-5 bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-200">
+            {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `авто: ${LANGS.find((x) => x[0] === c.lang_auto)?.[1] || "—"}` : l}</option>)}
+          </select>
+        )}
         <ScheduleButton c={c} onSave={upd} />
         <DialectDialog c={c} onToggleLearn={(v) => upd({ learn: v })} />
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
@@ -88,7 +97,7 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null,
-    preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null, voice: !!c.voice, learn: c.learn !== false, schedule: c.schedule || "always", hours: c.hours || [] });
+    preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null, voice: !!c.voice, learn: c.learn !== false, lang: c.lang || "auto", schedule: c.schedule || "always", hours: c.hours || [] });
   const save = async (next) => { await call(() => api.put("/youtube/channels", { channels: next.map(strip) })); load(); };
   const add = async () => {
     const r = await call(() => api.post("/youtube/channels/add", { link }), "YouTube-канал добавлен");

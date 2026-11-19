@@ -4,12 +4,7 @@ import os
 import re
 import time
 import uuid
-import tempfile
 import logging
-from datetime import datetime
-from http.cookiejar import MozillaCookieJar
-from urllib.parse import urljoin
-import httpx
 from db import db, iso
 
 log = logging.getLogger("voice")
@@ -39,11 +34,22 @@ BUILTIN = [
     ("одну минуту", "1 мин"), ("одна минута", "1 мин"), ("на минуту", "1 мин"), ("две минуты", "2 мин"), ("три минуты", "3 мин"),
     ("пять минут", "5 мин"), ("тридцать секунд", "30 сек"), ("полминуты", "30 сек"),
     ("закончим", "стоп"), ("заканчиваем", "стоп"), ("фиксирую убыток", "стоп"),
+    ("euro dollar", "EUR/USD"), ("euro usd", "EUR/USD"), ("pound dollar", "GBP/USD"), ("cable", "GBP/USD"), ("dollar yen", "USD/JPY"),
+    ("euro yen", "EUR/JPY"), ("pound yen", "GBP/JPY"), ("euro pound", "EUR/GBP"), ("aussie", "AUD/USD"), ("aussie dollar", "AUD/USD"),
+    ("kiwi", "NZD/USD"), ("dollar cad", "USD/CAD"), ("dollar swissy", "USD/CHF"), ("bitcoin", "BTC/USD"), ("ethereum", "ETH/USD"), ("gold", "XAU/USD"),
+    ("up", "вверх"), ("higher", "вверх"), ("upside", "вверх"), ("green", "вверх"), ("down", "вниз"), ("lower", "вниз"), ("downside", "вниз"), ("red", "вниз"),
+    ("buy", "вход вверх"), ("buying", "вход вверх"), ("bought", "вход вверх"), ("sell", "вход вниз"), ("selling", "вход вниз"), ("sold", "вход вниз"),
+    ("enter", "вход"), ("entering", "вход"), ("entry", "вход"), ("i'm in", "вход"), ("im in", "вход"), ("taking", "вход"), ("let's go", "вход"),
+    ("lets go", "вход"), ("open", "вход"), ("opening", "вход"), ("place", "вход"),
+    ("martingale", "перекрытие"), ("double up", "перекрытие"), ("recovery", "перекрытие"), ("overlap", "перекрытие"),
+    ("trading on", "пара"), ("pair", "пара"), ("we trade", "пара"), ("switching to", "пара"), ("one minute", "1 мин"), ("1 minute", "1 мин"),
+    ("two minutes", "2 мин"), ("three minutes", "3 мин"), ("five minutes", "5 мин"), ("thirty seconds", "30 сек"), ("call", "вверх"),
 ]
-NUM_EXP = [(re.compile(r"(?<!\w)(\d{1,3}) ?(?:минут\w*|мин)(?!\w)"), "мин"), (re.compile(r"(?<!\w)(\d{1,3}) ?(?:секунд\w*|сек)(?!\w)"), "сек")]
+NUM_EXP = [(re.compile(r"(?<!\w)(\d{1,3}) ?(?:минут\w*|мин|minutes?|mins?)(?!\w)"), "мин"),
+           (re.compile(r"(?<!\w)(\d{1,3}) ?(?:секунд\w*|сек|seconds?|secs?)(?!\w)"), "сек")]
 _C = "eur|usd|gbp|jpy|aud|cad|chf|nzd|btc|eth|xau"
 CUR = re.compile(rf"(?<!\w)({_C}) ?/? ?({_C})(?!\w)")
-HINT = re.compile(r"(вверх|вниз|покуп|прода|перекр|открыва|открыл|заход|вход|ставл|минут|доллар|евро|фунт|колл|пут|отс)", re.I)
+HINT = re.compile(r"(вверх|вниз|покуп|прода|перекр|открыва|открыл|заход|вход|ставл|минут|доллар|евро|фунт|колл|пут|отс|buy|sell|call|put|minute|dollar|euro|pound|entry|enter|martingale)", re.I)
 
 
 def valid_meaning(m: str) -> bool:
@@ -151,62 +157,6 @@ async def learn(cid: str, uids: list, text: str):
             "expiry": int(exp) if isinstance(exp, (int, float)) and 5 <= exp <= 3600 else None}
 
 
-# Captions
-class CaptionError(Exception):
-    pass
-
-
-def _pick(info: dict):
-    subs = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat"}
-    for src in (subs, info.get("automatic_captions") or {}):
-        keys = list(src)
-        order = [k for k in keys if k.endswith("-orig")] + [k for k in keys if k.startswith("ru")] + keys
-        for k in order:
-            for f in src[k]:
-                if f.get("url") and (f.get("ext") == "vtt" or "m3u8" in (f.get("protocol") or "")):
-                    return k, f["url"]
-    return None
-
-
-def extract_captions(vid: str, cookies: str) -> dict:
-    import yt_dlp
-    path = None
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
-    if cookies:
-        fd, path = tempfile.mkstemp(suffix=".txt")
-        with os.fdopen(fd, "w") as fh:
-            fh.write(cookies if cookies.startswith("# ") else "# Netscape HTTP Cookie File\n" + cookies)
-        opts["cookiefile"] = path
-    jar = MozillaCookieJar()
-    try:
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-        if path:
-            jar.filename = path
-            jar.load(ignore_discard=True, ignore_expires=True)
-    except Exception as e:
-        msg = str(e)
-        if "Sign in" in msg or "bot" in msg:
-            raise CaptionError("YouTube требует вход: загрузите свежий файл cookies")
-        raise CaptionError(msg[:200])
-    finally:
-        if path:
-            os.unlink(path)
-    return {"is_live": info.get("is_live"), "pick": _pick(info), "jar": jar}
-
-
-def vtt_text(body: str) -> str:
-    out = []
-    for line in body.splitlines():
-        s = line.strip()
-        if not s or s.startswith(("WEBVTT", "X-TIMESTAMP", "NOTE", "Kind:", "Language:")) or "-->" in s or s.isdigit():
-            continue
-        s = re.sub(r"<[^>]+>", "", s).strip()
-        if s:
-            out.append(s)
-    return " ".join(out)
-
-
 def new_words(tail: list, text: str) -> list:
     w = text.split()
     for k in range(min(len(tail), len(w)), 0, -1):
@@ -215,67 +165,12 @@ def new_words(tail: list, text: str) -> list:
     return w
 
 
-def _ts(pdt):
-    try:
-        return datetime.fromisoformat(pdt.replace("Z", "+00:00")).timestamp()
-    except Exception:
-        return time.time()
-
-
-async def stream_captions(url: str, jar, on_text, stop) -> None:
-    seen, first = {}, True
-    async with httpx.AsyncClient(headers=UA, cookies=jar, timeout=20, follow_redirects=True) as c:
-        while not stop():
-            r = await c.get(url)
-            if r.status_code != 200:
-                raise CaptionError(f"YouTube отклонил субтитры ({r.status_code}): обновите cookies")
-            if not r.text.startswith("#EXTM3U"):
-                await on_text(time.time(), vtt_text(r.text))
-                return
-            segs, pdt, dur = [], None, 5
-            for line in r.text.splitlines():
-                if line.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
-                    pdt = line.split(":", 1)[1]
-                elif line.startswith("#EXT-X-TARGETDURATION:"):
-                    dur = int(line.split(":", 1)[1] or 5)
-                elif line and not line.startswith("#"):
-                    segs.append((urljoin(url, line), pdt))
-                    pdt = None
-            new = [s for s in segs if s[0] not in seen]
-            if first:
-                new, first = new[-2:], False
-            for u, p in new:
-                seen[u] = 1
-                rr = await c.get(u)
-                if rr.status_code == 403:
-                    raise CaptionError("YouTube блокирует субтитры (403): обновите cookies")
-                if rr.status_code == 200:
-                    await on_text(_ts(p) if p else time.time(), vtt_text(rr.text))
-            if len(seen) > 600:
-                seen = dict(list(seen.items())[-300:])
-            if "#EXT-X-ENDLIST" in r.text:
-                return
-            await asyncio.sleep(max(2, dur))
-
-
 class VoiceListener:
     def __init__(self, cid: str, on_detect):
         self.cid, self.on_detect = cid, on_detect
         self.buf, self.tail, self.cool, self.cut, self.last_ai = [], [], {}, {}, 0.0
         self.users = []
         self.state = {"status": "выкл", "error": None, "lang": None, "last_text": "", "detections": 0, "learned": 0}
-
-    async def run_once(self, vid: str, cookies: str, enabled) -> str:
-        self.state.update(status="подключение", error=None)
-        info = await asyncio.to_thread(extract_captions, vid, cookies)
-        if info["is_live"] is False:
-            return "ended"
-        if not info["pick"]:
-            raise CaptionError("У эфира нет субтитров (автосубтитры выключены)")
-        lang, url = info["pick"]
-        self.state.update(status="слушаю", lang=lang)
-        await stream_captions(url, info["jar"], self.feed, lambda: not enabled())
-        return "ended"
 
     async def feed(self, ts: float, text: str, dedupe: bool = True) -> None:
         words = new_words(self.tail, text) if dedupe else text.split()

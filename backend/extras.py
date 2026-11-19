@@ -4,7 +4,7 @@ from typing import List, Optional, Annotated
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from datetime import timedelta
-from db import db, iso, now, get_settings, update_settings, get_config, STRATEGIES
+from db import db, iso, now, get_settings, update_settings, get_config
 from auth import get_current_user, require_admin
 from hub import tg_for
 import yt_monitor
@@ -38,6 +38,7 @@ class YtItem(BaseModel):
     merge_with: Optional[int] = None
     voice: bool = False
     learn: bool = True
+    lang: str = Field("auto", pattern="^(auto|ru-RU|en-US|uk-UA|es-ES|pt-BR|hi-IN)$")
     parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
     schedule: str = Field("always", pattern="^(always|auto|custom)$")
     hours: List[Annotated[int, Field(ge=0, le=23)]] = []
@@ -56,7 +57,24 @@ async def _save_yt(uid: str, chans: list) -> list:
 @router.get("/youtube/channels")
 async def yt_list(u: dict = Depends(get_current_user)):
     s = await get_settings(u["user_id"])
-    return [{**c, **yt_monitor.state(c["id"]), "voice_state": voice.browser_state(u["user_id"], c["id"])} for c in s["yt_channels"]]
+    return [{**c, **yt_monitor.state(c["id"]), "voice_state": voice.browser_state(u["user_id"], c["id"]),
+             "lang_auto": await _guess_lang(c)} for c in s["yt_channels"]]
+
+
+_lang_cache: dict = {}
+
+
+async def _guess_lang(c: dict) -> str:
+    hit = _lang_cache.get(c["id"])
+    if hit and hit[0] > now() - timedelta(minutes=30):
+        return hit[1]
+    rows = await db.signals.find({"channel_id": c["id"]}, {"_id": 0, "text": 1}).sort("received_at", -1).limit(80).to_list(80)
+    text = " ".join(r["text"] for r in rows) + " " + (c.get("title") or "")
+    cyr = sum(1 for ch in text if "а" <= ch.lower() <= "я" or ch.lower() == "ё")
+    lat = sum(1 for ch in text if "a" <= ch.lower() <= "z")
+    lang = "ru-RU" if cyr >= max(lat * 0.4, 1) else "en-US"
+    _lang_cache[c["id"]] = (now(), lang)
+    return lang
 
 
 @router.post("/youtube/channels/add")
@@ -117,33 +135,6 @@ async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Для канала выключен «голос»")
     st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True))
     return {"detections": st["detections"], "learned": st["learned"]}
-
-
-class VoiceCheckIn(BaseModel):
-    channel_id: str
-
-
-@router.post("/youtube/voice/check")
-async def voice_check(body: VoiceCheckIn, u: dict = Depends(get_current_user)):
-    ch = await _my_yt(u["user_id"], body.channel_id)
-    vid = await yt_monitor.find_live(ch["url"])
-    if not vid:
-        return {"ok": False, "error": "Сейчас нет прямого эфира — проверка возможна только во время трансляции"}
-    s = await get_settings(u["user_id"])
-    texts = []
-    try:
-        info = await asyncio.to_thread(voice.extract_captions, vid, s.get("yt_cookies") or "")
-        if not info["pick"]:
-            return {"ok": False, "error": "У эфира нет субтитров"}
-
-        async def grab(ts, t):
-            texts.append(t)
-        await asyncio.wait_for(voice.stream_captions(info["pick"][1], info["jar"], grab, lambda: bool(texts)), 30)
-    except asyncio.TimeoutError:
-        pass
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:300]}
-    return {"ok": bool(texts), "lang": info["pick"][0], "sample": " ".join(texts)[:400], "error": None if texts else "Субтитры пока пустые"}
 
 
 @router.get("/youtube/dialect")

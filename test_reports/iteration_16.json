@@ -1,0 +1,43 @@
+{
+  "summary": "Tested backend and frontend for browser voice ingest, the Stats tab, ratings 'Моя точность' and the trader-mismatch report. Backend: 17/17 pytest pass (after I fixed a miscount in my own _series unit test). Ingest returns 400 when voice is off, 404 for a channel not in the user's list, 422 for empty text and 401 without login. With voice on, 'работаем по евро доллар' then 'открываю покупку на одну минуту' created a voice-origin pair signal (EUR/USD, 'Сессия: пара EURUSD') and a voice trade 'открыл покупку 1 мин', status executing, with open virtual EURUSD call trades. voice_state shows 'слушаю (вкладка браузера)' on that channel and 'ждёт вкладку «Слушать эфир»' on the other one. yt_monitor only polls chat now (backend log shows live_chat 200s, live/video_id fields present). /stats/overview, /stats/detail (TG, YT and 0-trade channels), channel_id 'abc' -> 400, old /stats/channels and /ratings my_accuracy all behave as specified. build_mismatch_report returns None for a user with no reports and the '⚖️ Сверка с трейдерами' text for admin (2 pending reports). Frontend: nav-stats and nav-listen work. /stats renders all panels and charts for the test user and for admin (read-only; 12 channels, 0-trade channels clicked without crash). Day filters 7/30/90 work. /listen shows listen-iframe for the live voice channel, and start/stop changes status (headless Chromium did not error). Ratings shows the МОЯ ТОЧНОСТЬ column ('100% (1)' / '—'). The YouTube panel shows yt-listen-link and no old check button. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "reports.build_mismatch_report", "issue": "Mismatch times use r['time'][11:16], which is UTC, not the user's signal_tz (Europe/Moscow). Pending reports are counted but not shown in the text, so a line can read 'совпало 0, расхождений 0 (—)'. The Stats page mismatch list also shows UTC times."},
+      {"endpoint": "POST /api/youtube/voice/check", "issue": "Still uses server-side extract_captions/stream_captions, which YouTube blocks with 403. It is dead code now that the UI uses the Listen page. Remove it or leave it unused."},
+      {"endpoint": "voice.BROWSER", "issue": "Listener state is in memory only. A backend restart resets voice_state detections and the 40 s cooldowns. In-flight voice trades get 'прервано перезапуском сервера' (I saw this once because editing my test file triggered a hot reload)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ListenPage useRecognizer", "issue": "On fatal errors ('not-allowed', 'service-not-allowed', 'audio-capture'), onerror sets err but want.current stays true. onend then calls r.start() again forever, so the page retries the denied mic in a tight loop and keeps showing 'Слушаю'. Set want.current=false (and setOn(false)) on fatal errors.", "selector": "[data-testid='listen-start-btn']", "priority": "MEDIUM"},
+      {"component": "ListenPage iframe", "issue": "The embed of the live Al Jazeera stream (FelGGahCbS8) showed 'Video unavailable / This content isn't available' in headless Chromium. This could be a headless limitation, or the channel may have embedding disabled. Many streams disable embedding, so add a fallback 'Открыть на YouTube' link or window.open. autoplay=1 with sound can also be blocked by Chrome when the tab opens the stream by itself; show a 'нажмите ▶' hint or use mute=0 after a user gesture.", "selector": "[data-testid='listen-iframe']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/stats Daily panel", "issues": ["With a single day of data the profit curve is only a dot and the Y axis shows odd values (-868…-872). Start cum from a 0 point or plot per-trade cumulative values.", "A day with WR 0% has no visible bar (height 0)."]},
+      {"screen": "/stats channel list", "issues": ["Two channels with the same title (Al Jazeera English ×2 for the test user) cannot be told apart. Consider showing a handle or short id."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter16_browser_voice_stats.py", "/app/test_reports/pytest/iter16.xml"],
+  "action_items": [
+    "ListenPage: stop the auto-restart loop on fatal SpeechRecognition errors (not-allowed, service-not-allowed, audio-capture).",
+    "ListenPage: add a fallback when the embed is unavailable or autoplay is blocked (open-on-YouTube link, play hint).",
+    "build_mismatch_report and Stats mismatches: format times in the user's signal_tz and show the pending count.",
+    "Optional: remove the obsolete /youtube/voice/check server-caption endpoint."
+  ],
+  "critical_code_review_comments": [
+    "voice.ingest feeds with dedupe=False and the buffer window is 15 s. If the browser sends overlapping final results, the same command can repeat, but the 40 s cooldown per (kind, asset, direction, overlap) mitigates this.",
+    "ListenPage.send drops transcripts when target is not live. The live status refreshes only every 15 s, so the first seconds of a new stream are ignored.",
+    "/voice/ingest has no rate limiting. A logged-in user could flood the AI learn path, though last_ai limits it to once per 30 s per listener.",
+    "journal._series groups overlaps by sequential order across the whole channel. Concurrent signals with overlaps could attach to the wrong parent series.",
+    "stats/detail does r['asset'].replace(...) without a None guard, so a trade without an asset would 500."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter16_browser_voice_stats.py"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% of requested selectors/flows; 2 medium UX robustness issues"},
+  "seed_data_creation": "None kept. The voice test signals (2), trades (3) and session_log (1) were deleted by id. The test user's YT channel settings were restored (voice off, real on). The test now cleans up its own signals and trades.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with `pytest tests/test_iter16_browser_voice_stats.py -n 0` (pytest.ini forces xdist; -p no:xdist errors). Editing files under /app/backend/tests triggers a uvicorn hot reload, which kills in-flight trades. The test temporarily sets voice=True and real=False on yt:UCfiwzLy-8yKzIbsmZTzxDgw and restores it afterwards. The admin account was used read-only for /stats.",
+  "rca of the issue": "Customer case (admin, 9 YT channels with voice and chat_all) was not modified. Voice now reaches the server only through /voice/ingest from the user's Chrome tab. The server-side caption loop is gone from yt_monitor (only chat polling is left), which matches the expected behaviour: viewer chat is ignored as 'Не сигнал'."
+}

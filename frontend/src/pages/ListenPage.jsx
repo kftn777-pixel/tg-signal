@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import TopBar from "@/components/TopBar";
 import { Panel, StatusDot, btnPrimary, btnGhost } from "@/components/kit";
+import { LANGS, autoLang } from "@/components/YouTubePanel";
 
 const SR = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
@@ -25,20 +26,29 @@ function useRecognizer(onFinal, lang) {
       }
       setInterim(tmp.trim());
     };
-    r.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") setErr(`Микрофон: ${e.error}`); };
+    r.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      const fatal = ["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error);
+      if (fatal) { want.current = false; setOn(false); }
+      setErr(fatal ? "Нет доступа к микрофону — разрешите микрофон для этого сайта в настройках Chrome" : `Микрофон: ${e.error}`);
+    };
     r.onend = () => { if (want.current) { try { r.start(); } catch { /* restarting */ } } else setOn(false); };
     rec.current = r; want.current = true; setErr(null);
     r.start(); setOn(true);
   };
   const stop = () => { want.current = false; rec.current?.stop(); setOn(false); };
   useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
+  useEffect(() => {
+    if (!want.current || !rec.current || rec.current.lang === lang) return;
+    want.current = false; rec.current.onend = null; rec.current.stop(); start();
+  }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
   return { on, interim, err, start, stop };
 }
 
 export default function ListenPage() {
   const [chans, setChans] = useState([]);
   const [pick, setPick] = useState("auto");
-  const [lang, setLang] = useState("ru-RU");
+  const [langPick, setLangPick] = useState("auto");
   const [log, setLog] = useState([]);
   const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice)); } catch { /* ignore */ } }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
@@ -49,6 +59,7 @@ export default function ListenPage() {
     setLog((l) => [{ t: new Date().toLocaleTimeString(), text, ch: target.title }, ...l].slice(0, 40));
     try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text }); } catch { /* ignore */ }
   };
+  const lang = langPick !== "auto" ? langPick : autoLang(target || chans[0]);
   const r = useRecognizer(send, lang);
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
@@ -57,8 +68,14 @@ export default function ListenPage() {
         <div className="lg:col-span-8 flex flex-col gap-4">
           <Panel testId="listen-player" title="Эфир" icon={Radio}>
             {target?.live && target.video_id ? (
-              <iframe data-testid="listen-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media"
-                src={`https://www.youtube.com/embed/${target.video_id}?autoplay=1`} />
+              <div className="flex flex-col gap-1">
+                <iframe data-testid="listen-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media"
+                  src={`https://www.youtube.com/embed/${target.video_id}?autoplay=1`} />
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                  <span className="flex-1">Если видео не играет (встраивание запрещено или Chrome заблокировал звук) — нажмите ▶ или откройте эфир на YouTube в соседней вкладке: бот слышит через микрофон.</span>
+                  <a data-testid="listen-open-youtube" href={`https://www.youtube.com/watch?v=${target.video_id}`} target="_blank" rel="noreferrer" className="border border-zinc-700 px-2 py-1 hover:bg-zinc-800 whitespace-nowrap">Открыть на YouTube</a>
+                </div>
+              </div>
             ) : (
               <div data-testid="listen-waiting" className="aspect-video grid place-items-center border border-zinc-800 text-xs text-zinc-500 font-mono">
                 [ ЖДУ ЭФИР {pick === "auto" ? "ЛЮБОГО КАНАЛА С ГОЛОСОМ" : target?.title} — ОТКРОЮ САМ ]
@@ -82,8 +99,8 @@ export default function ListenPage() {
                 {chans.map((c) => <option key={c.id} value={c.id}>{c.title}{c.live ? " · В ЭФИРЕ" : ""}</option>)}
               </select>
               <label className="label-x">Язык трейдера</label>
-              <select data-testid="listen-lang-select" value={lang} disabled={r.on} onChange={(e) => setLang(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
-                <option value="ru-RU">Русский</option><option value="en-US">English</option><option value="uk-UA">Українська</option>
+              <select data-testid="listen-lang-select" value={langPick} onChange={(e) => setLangPick(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
+                {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `Авто — по каналу (${LANGS.find((x) => x[0] === lang)?.[1]})` : l}</option>)}
               </select>
               {r.on
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
