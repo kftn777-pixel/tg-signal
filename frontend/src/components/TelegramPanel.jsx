@@ -118,6 +118,23 @@ function LoginForm({ settings, refresh }) {
   );
 }
 
+function MultInput({ c, onSave }) {
+  const [v, setV] = useState(String(c.mult ?? 1));
+  useEffect(() => setV(String(c.mult ?? 1)), [c.mult]);
+  const commit = () => {
+    const n = Number(String(v).replace(",", "."));
+    if (n > 0 && n <= 20 && n !== (c.mult ?? 1)) onSave(n);
+    else setV(String(c.mult ?? 1));
+  };
+  return (
+    <label className="flex items-center gap-0.5 text-[10px] text-zinc-400" title="Множитель ставки для канала">
+      ×<input data-testid={`tg-channel-mult-${c.id}`} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        className="w-9 h-6 bg-zinc-950 border border-zinc-800 text-center font-mono text-[11px] text-zinc-100 focus:outline-none focus:border-zinc-500" />
+    </label>
+  );
+}
+
 function ChannelManager({ selected, refresh }) {
   const [dialogs, setDialogs] = useState(null);
   const [link, setLink] = useState("");
@@ -136,12 +153,13 @@ function ChannelManager({ selected, refresh }) {
   };
   return (
     <div className="flex flex-col gap-2">
-      <div className="label-x">Каналы ({selected.length}) · ставки PO вкл/выкл</div>
+      <div className="label-x">Каналы ({selected.length}) · множитель ставки · PO вкл/выкл</div>
       <div data-testid="tg-selected-channels" className="flex flex-col border border-zinc-800 divide-y divide-zinc-800">
         {selected.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2">[ НЕ ВЫБРАНО ]</span>}
         {selected.map((c) => (
           <div key={c.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
             <span className="truncate flex-1">{c.title}</span>
+            <MultInput c={c} onSave={(m) => save(selected.map((x) => (x.id === c.id ? { ...x, mult: m } : x)), "Множитель сохранён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />
             <button data-testid={`tg-channel-remove-${c.id}`} onClick={() => save(selected.filter((x) => x.id !== c.id))} className="text-zinc-500 hover:text-[#FF3B30]">

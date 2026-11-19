@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, call, STRATEGY_LABELS } from "@/lib/api";
 import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 
-const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout"];
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps"];
 
 function Num({ k, label, f, set }) {
   return (
@@ -31,7 +31,7 @@ export default function BotPanel({ status, settings, refresh }) {
     refresh();
   };
   const save = async () => {
-    const body = { strategy: f.strategy, signal_tz: f.signal_tz };
+    const body = { strategy: f.strategy, signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
     if (r) setF(r);
@@ -68,9 +68,19 @@ export default function BotPanel({ status, settings, refresh }) {
           <Num k="max_trades_per_day" label="Лимит сделок/день" f={f} set={set} />
           <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
           <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />
+          <Num k="max_overlaps" label="Перекрытий подряд" f={f} set={set} />
           <Field label="Часовой пояс сигналов">
             <Input data-testid="setting-signal_tz" className={inputCls} value={f.signal_tz || ""} onChange={(e) => set("signal_tz", e.target.value)} />
           </Field>
+        </div>
+        <div className="flex flex-col gap-1.5 border border-zinc-800 p-2">
+          <div className="label-x">Уведомления в «Избранное» Telegram</div>
+          {[["notify_pocket", "Итог каждой сделки Pocket Option"], ["notify_virtual", "Итог виртуальных сделок"]].map(([k, l]) => (
+            <label key={k} className="flex items-center justify-between text-xs">
+              <span>{l}</span>
+              <Switch data-testid={`setting-${k}`} checked={!!f[k]} onCheckedChange={(v) => set(k, v)} className="scale-75 data-[state=checked]:bg-[#00E676]" />
+            </label>
+          ))}
         </div>
         <Button data-testid="save-settings-btn" onClick={save} className={btnPrimary}><Save size={13} className="mr-1" /> Сохранить</Button>
       </div>

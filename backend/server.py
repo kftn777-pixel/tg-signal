@@ -52,6 +52,9 @@ class SettingsIn(BaseModel):
     mg_max_steps: Optional[int] = Field(None, ge=0, le=10)
     max_trades_per_day: Optional[int] = Field(None, ge=1)
     max_daily_loss: Optional[float] = Field(None, ge=0)
+    max_overlaps: Optional[int] = Field(None, ge=0, le=10)
+    notify_pocket: Optional[bool] = None
+    notify_virtual: Optional[bool] = None
     default_expiry: Optional[int] = Field(None, ge=5)
     signal_tz: Optional[str] = None
     virtual_start_balance: Optional[float] = Field(None, ge=1)
@@ -75,6 +78,7 @@ class ChannelItem(BaseModel):
     id: int
     title: str = ""
     real: bool = True
+    mult: float = Field(1.0, gt=0, le=20)
 
 
 class ChannelsIn(BaseModel):
@@ -243,7 +247,7 @@ async def _save_channels(uid: str, channels: list) -> list:
 
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
-    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real} for c in body.channels]
+    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult} for c in body.channels]
     return {"channels": await _save_channels(uid_of(u), chans)}
 
 
@@ -258,7 +262,7 @@ async def tg_add_channel(body: LinkIn, u: dict = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(400, f"Канал не найден: {e}")
     s = await get_settings(uid)
-    chans = [c for c in s["tg_channels"] if c["id"] != ch["id"]] + [{**ch, "real": True}]
+    chans = [c for c in s["tg_channels"] if c["id"] != ch["id"]] + [{**ch, "real": True, "mult": 1.0}]
     return {"channels": await _save_channels(uid, chans), "added": ch}
 
 

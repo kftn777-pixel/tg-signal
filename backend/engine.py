@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from db import db, get_settings, update_settings, now, iso, STRATEGIES
 from signal_parser import parse_signal
-from hub import po_for
+from hub import po_for, tg_for
 from auth import access_info
 import prices
 
@@ -95,7 +95,12 @@ async def process_signal(uid: str, text: str, chat_id=None) -> dict:
             await set_signal(sig["id"], status="ignored", parsed=parsed, note="Перекрытие: нет исходного сигнала за 30 мин")
             return {**sig, "status": "ignored", "parsed": parsed}
         mult = parsed.get("multiplier") or s["mg_multiplier"]
-        p = {**prev["parsed"], "entry_time": None, "overlap": {"prev_signal_id": prev["id"], "multiplier": mult}}
+        depth = ((prev["parsed"].get("overlap") or {}).get("depth") or 0) + 1
+        if depth > s["max_overlaps"]:
+            note = f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено"
+            await set_signal(sig["id"], status="skipped", parsed={**parsed, "depth": depth}, note=note)
+            return {**sig, "status": "skipped", "note": note}
+        p = {**prev["parsed"], "entry_time": None, "overlap": {"prev_signal_id": prev["id"], "multiplier": mult, "depth": depth}}
         if parsed.get("expiry_seconds"):
             p["expiry_seconds"] = parsed["expiry_seconds"]
         await set_signal(sig["id"], status="executing", parsed=p)
@@ -121,10 +126,13 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
         return
     await set_signal(sig_id, status="executing")
     ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None,
-           "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True}
+           "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
+           "mult": float(ch.get("mult", 1.0)) if ch else 1.0}
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))
+    if s["notify_virtual"]:
+        await notify_virtual(uid, sig_id, p)
 
 
 def base_trade(ctx: dict, p: dict, kind: str, strategy: str, amount: float, mg_step) -> dict:
@@ -167,7 +175,7 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
         if p.get("overlap"):
             amount = await overlap_amount(uid, p, "virtual", st, acc["balance"])
         else:
-            amount = calc_amount(st, s, acc["balance"], acc["mg_step"])
+            amount = round(min(calc_amount(st, s, acc["balance"], acc["mg_step"]) * ctx["mult"], acc["balance"]), 2)
         if not amount or amount < 1:
             continue
         t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st == "martingale" else None),
@@ -234,7 +242,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
         if not amount:
             return "Pocket Option: нет исходной ставки для перекрытия"
     else:
-        amount = calc_amount(s["strategy"], s, balance, step)
+        amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"], balance), 2)
     if amount < 1:
         return "Pocket Option: недостаточно средств"
     t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
@@ -254,12 +262,57 @@ async def run_real(ctx: dict, p: dict, s: dict):
     profit = round(float(r.get("profit", 0)), 2)
     res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
     await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+    if s["notify_pocket"]:
+        await notify_pocket(uid, {**t, "result": res, "profit": profit}, balance + profit)
     if s["strategy"] == "martingale":
         if not p.get("overlap"):
             await update_settings(uid, {"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
         elif res == "win":
             await update_settings(uid, {"real_mg_step": 0})
     return None
+
+
+RES_RU = {"win": "✅ ВЫИГРЫШ", "loss": "❌ ПРОИГРЫШ", "draw": "➖ НИЧЬЯ"}
+STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
+
+
+async def send_tg(uid: str, text: str) -> None:
+    tg = tg_for(uid)
+    if not tg.authorized:
+        return
+    try:
+        await tg.client.send_message("me", text)
+    except Exception as e:
+        log.warning("notify failed %s: %s", uid, e)
+
+
+async def day_profit(uid: str, kind: str) -> float:
+    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    agg = await db.trades.aggregate([{"$match": {"user_id": uid, "kind": kind, "status": "closed", "opened_at": {"$gte": iso(start)}}},
+                                     {"$group": {"_id": None, "p": {"$sum": "$profit"}}}]).to_list(1)
+    return round(agg[0]["p"], 2) if agg else 0.0
+
+
+async def notify_pocket(uid: str, t: dict, balance: float) -> None:
+    dp = await day_profit(uid, "pocket")
+    dir_ru = "▲ ВВЕРХ" if t["direction"] == "call" else "▼ ВНИЗ"
+    acc = "РЕАЛ" if t.get("account") == "real" else "ДЕМО"
+    text = (f"{RES_RU.get(t['result'], t['result'])} · Pocket Option {acc}\n"
+            f"{t['asset']} {dir_ru} · {t['expiry']}с{' · перекрытие' if t.get('overlap') else ''}\n"
+            f"Ставка: ${t['amount']:.2f} → {t['profit']:+.2f}\n"
+            f"Канал: {t.get('channel')}\n"
+            f"За сегодня: {dp:+.2f} · Баланс: ${balance:.2f}")
+    await send_tg(uid, text)
+
+
+async def notify_virtual(uid: str, sig_id: str, p: dict) -> None:
+    rows = await db.trades.find({"user_id": uid, "signal_id": sig_id, "kind": "virtual", "status": "closed"}, {"_id": 0}).to_list(10)
+    if not rows:
+        return
+    dp = await day_profit(uid, "virtual")
+    lines = [f"{STRAT_RU.get(r['strategy'], r['strategy'])}: {RES_RU.get(r['result'], r['result'])} {r['profit']:+.2f}" for r in rows]
+    text = f"🧪 Демо · {p['po_asset']} {'▲' if p['direction'] == 'call' else '▼'} {p['expiry_seconds']}с\n" + "\n".join(lines) + f"\nЗа сегодня (все стратегии): {dp:+.2f}"
+    await send_tg(uid, text)
 
 
 async def cleanup_interrupted() -> None:
