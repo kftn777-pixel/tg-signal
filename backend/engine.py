@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from db import db, get_settings, update_settings, now, iso, STRATEGIES
 from signal_parser import parse_signal
+from session_parser import parse_session
 from hub import po_for, tg_for
 from auth import access_info
 import prices
@@ -89,6 +90,13 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) ->
            "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
            "received_at": iso(), "status": "parsing", "parsed": None, "note": ""}
     await db.signals.insert_one(dict(sig))
+    mode = (ch or {}).get("parse_mode", "auto")
+    sp = parse_session(text) if mode != "ai" else None
+    if sp:
+        return await handle_session(uid, sig, sp, s, ch)
+    if mode == "session":
+        await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
+        return {**sig, "status": "ignored"}
     try:
         parsed = await parse_signal(text)
     except Exception as e:
@@ -141,6 +149,94 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) ->
     await set_signal(sig["id"], status=st, parsed=parsed)
     asyncio.create_task(execute(uid, sig["id"], parsed, ch))
     return {**sig, "status": st, "parsed": parsed}
+
+
+def msk_now(s: dict) -> datetime:
+    return datetime.now(ZoneInfo(s["signal_tz"]))
+
+
+async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
+    key = {"user_id": uid, "channel_key": str((ch or {}).get("merge_with") or sig["channel_id"])}
+    note = None
+    if sp["type"] == "pair":
+        await db.channel_sessions.update_one(key, {"$set": {**key, "asset": sp["asset"], "otc": sp["otc"], "step": 0,
+                                                            "last_signal_id": None, "executed": {}, "gen": 0}}, upsert=True)
+        note = f"Сессия: пара {sp['asset']}{' OTC' if sp['otc'] else ''}"
+    elif sp["type"] == "stop":
+        await db.channel_sessions.update_one(key, {"$set": {"step": 0}, "$inc": {"gen": 1}})
+        note = "Сессия: фиксация/стоп — серия сброшена"
+    if note:
+        await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note=note)
+        return {**sig, "status": "ignored", "note": note}
+    sess = await db.channel_sessions.find_one(key, {"_id": 0})
+    if not sess or not sess.get("asset"):
+        await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: пара ещё не объявлена")
+        return {**sig, "status": "ignored"}
+    minute = sp.get("time") or msk_now(s).strftime("%H:%M")
+    result = {**sig, "status": "ignored"}
+    if sp["type"] == "open":
+        if (sess.get("executed") or {}).get(minute.replace(":", "")) == sp["direction"]:
+            await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
+        else:
+            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch)
+    else:
+        await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
+    if sp.get("plan_win") or sp.get("plan_loss"):
+        sess = await db.channel_sessions.find_one_and_update(key, {"$inc": {"gen": 1}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+        if sess.get("last_open_price") and sess.get("last_minute") == minute:
+            asyncio.create_task(run_plan(uid, key, sess["gen"], sp, s, ch, sig))
+    return result
+
+
+async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch) -> dict:
+    p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": 60,
+         "entry_time": None, "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "session": True}
+    step = 0
+    if overlap and sess.get("last_signal_id"):
+        step = sess.get("step", 0) + 1
+        if step > s["max_overlaps"]:
+            note = f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено"
+            await set_signal(sig["id"], status="skipped", parsed=p, note=note)
+            return {**sig, "status": "skipped", "note": note}
+        p["overlap"] = {"prev_signal_id": sess["last_signal_id"], "multiplier": s["mg_multiplier"], "depth": step}
+    price, _ = await prices.get_price(po_for(uid), p["po_asset"], p["asset"])
+    await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": price,
+                                                        "last_direction": direction, "last_minute": minute,
+                                                        f"executed.{minute.replace(':', '')}": direction}})
+    await set_signal(sig["id"], status="executing", parsed=p)
+    asyncio.create_task(execute(uid, sig["id"], p, ch))
+    return {**sig, "status": "executing", "parsed": p}
+
+
+async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
+    plan_t = (sp.get("plan_win") or sp.get("plan_loss") or {}).get("time")
+    if not plan_t:
+        return
+    local = msk_now(s)
+    hh, mm = map(int, plan_t.split(":"))
+    target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    wait = (target - local).total_seconds()
+    if wait < -20 or wait > 180:
+        return
+    await asyncio.sleep(max(0, wait) + 0.5)
+    sess = await db.channel_sessions.find_one(key, {"_id": 0})
+    if not sess or sess.get("gen") != gen or not sess.get("last_open_price"):
+        return
+    po_asset = sess["asset"] + ("_otc" if sess["otc"] else "")
+    now_p, _ = await prices.get_price(po_for(uid), po_asset, sess["asset"])
+    if now_p is None:
+        return
+    won = outcome(sess["last_direction"], sess["last_open_price"], now_p) == "win"
+    plan = sp.get("plan_win") if won else sp.get("plan_loss")
+    if not plan or plan.get("stop"):
+        if not won:
+            await db.channel_sessions.update_one(key, {"$set": {"step": 0}})
+        return
+    text = f"[план {plan_t}] {'вверх' if plan['direction'] == 'call' else 'вниз'}{' · перекрытие' if plan.get('overlap') else ''}"
+    sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": origin["channel"], "channel_id": origin["channel_id"],
+           "source": origin["source"], "received_at": iso(), "status": "parsing", "parsed": None, "note": "Авто по плану канала"}
+    await db.signals.insert_one(dict(sig))
+    await session_trade(uid, sig, sess, key, plan["direction"], bool(plan.get("overlap")), plan_t, s, ch)
 
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:

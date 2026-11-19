@@ -39,7 +39,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         <aside className="md:col-span-4 lg:col-span-3 flex flex-col gap-4">
           <TelegramPanel status={status} settings={settings} refresh={refresh} />
-          <YouTubePanel />
+          <YouTubePanel tgChannels={status?.telegram?.channels || []} />
           <PocketPanel status={status} settings={settings} refresh={refresh} />
           <BotPanel status={status} settings={settings} refresh={refresh} />
         </aside>

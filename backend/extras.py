@@ -33,6 +33,7 @@ class YtItem(BaseModel):
     chat_all: bool = False
     preset: Optional[dict] = None
     preset_enabled: bool = False
+    merge_with: Optional[int] = None
 
 
 class YtListIn(BaseModel):

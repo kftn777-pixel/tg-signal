@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="11" time="90.153" timestamp="2026-11-19T15:04:23.417675+00:00" hostname="agent-env-90854297-fa5c-413a-9bfd-3d2c5f72c30b"><testcase classname="tests.test_iter11_referral_autodisable_reports.TestReferral" name="test_referral_flow" time="61.840"><failure message="requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)">/root/.venv/lib/python3.11/site-packages/requests/models.py:1116: in json
+    return complexjson.loads(self.text, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:355: in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+E   json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+During handling of the above exception, another exception occurred:
+tests/test_iter11_referral_autodisable_reports.py:104: in test_referral_flow
+    me = sa.get(f"{BASE_URL}/api/auth/me").json()
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/root/.venv/lib/python3.11/site-packages/requests/models.py:1120: in json
+    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+E   requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)</failure></testcase><testcase classname="tests.test_iter11_referral_autodisable_reports.TestReferral" name="test_invalid_ref_ignored" time="21.817" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestReferral" name="test_referrals_requires_auth" time="0.186" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAdminConfig" name="test_referral_days_put" time="2.315" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAdminConfig" name="test_non_admin_forbidden" time="0.444" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAutoDisableAndReport" name="test_auto_disable_low_wr" time="0.349" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAutoDisableAndReport" name="test_auto_disable_high_wr_stays" time="0.366" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAutoDisableAndReport" name="test_auto_disable_not_enough_rows" time="0.443" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestAutoDisableAndReport" name="test_build_report" time="0.396" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestSettings" name="test_settings_persist_and_validation" time="0.808" /><testcase classname="tests.test_iter11_referral_autodisable_reports.TestSettings" name="test_report_now_no_telegram" time="0.438" /></testsuite></testsuites>

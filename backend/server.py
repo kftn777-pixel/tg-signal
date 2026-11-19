@@ -89,6 +89,7 @@ class ChannelItem(BaseModel):
     mult: float = Field(1.0, gt=0, le=20)
     preset: Optional[dict] = None
     preset_enabled: bool = False
+    parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
 
 
 class ChannelsIn(BaseModel):
@@ -259,7 +260,7 @@ async def _save_channels(uid: str, channels: list) -> list:
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
     chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult,
-              "preset": c.preset, "preset_enabled": c.preset_enabled} for c in body.channels]
+              "preset": c.preset, "preset_enabled": c.preset_enabled, "parse_mode": c.parse_mode} for c in body.channels]
     for c in chans:
         await register_channel(c["id"], c["title"], "telegram")
     return {"channels": await _save_channels(uid_of(u), chans)}
@@ -279,6 +280,48 @@ async def tg_add_channel(body: LinkIn, u: dict = Depends(get_current_user)):
     chans = [c for c in s["tg_channels"] if c["id"] != ch["id"]] + [{**ch, "real": True, "mult": 1.0}]
     await register_channel(ch["id"], ch["title"], "telegram", body.link)
     return {"channels": await _save_channels(uid, chans), "added": ch}
+
+
+@api.get("/telegram/history")
+async def tg_history(chat_id: int, limit: int = Query(100, ge=1, le=500), u: dict = Depends(get_current_user)):
+    tg = tg_for(uid_of(u))
+    if not tg.authorized:
+        raise HTTPException(400, "Telegram не подключен")
+
+    async def fetch():
+        out = []
+        async for m in tg.client.iter_messages(chat_id, limit=limit):
+            if m.raw_text:
+                out.append({"date": m.date.isoformat(), "text": m.raw_text})
+        return out
+    try:
+        return await tg.guarded(fetch)
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось прочитать историю: {e}")
+
+
+@api.get("/telegram/analyze")
+async def tg_analyze(chat_id: int, u: dict = Depends(get_current_user)):
+    from collections import Counter
+    from zoneinfo import ZoneInfo
+    from session_parser import parse_session
+    msgs = await tg_history(chat_id, 300, u)
+    s = await get_settings(uid_of(u))
+    tz = ZoneInfo(s["signal_tz"])
+    types, examples, hours = Counter(), {}, Counter()
+    for m in msgs:
+        r = parse_session(m["text"])
+        t = (r or {}).get("type") or "other"
+        types[t] += 1
+        examples.setdefault(t, m["text"][:160])
+        if t == "pair":
+            from datetime import datetime as _dt
+            hours[_dt.fromisoformat(m["date"]).astimezone(tz).hour] += 1
+    total = sum(types.values()) or 1
+    session_share = (types["open"] + types["pair"] + types["plan"]) / total
+    return {"total": total, "types": dict(types), "examples": examples,
+            "session_hours": sorted(hours, key=lambda h: -hours[h])[:4],
+            "suggested_mode": "session" if session_share >= 0.2 else "auto", "session_share": round(session_share * 100, 1)}
 
 
 @api.post("/telegram/logout")

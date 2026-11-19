@@ -31,6 +31,7 @@ export default function LoginPage() {
     try {
       const body = mode === "login" ? f : { ...f, ref: localStorage.getItem("ref_code") || "" };
       const { data } = await api.post(mode === "login" ? "/auth/login" : "/auth/register", body);
+      if (mode !== "login") localStorage.removeItem("ref_code");
       setUser(data);
     } catch (err) {
       setError(errMsg(err));

@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { Panel, StatusDot, inputCls, btnGhost } from "@/components/kit";
 
-function Row({ c, save, list }) {
+function Row({ c, save, list, tgChannels }) {
   const upd = (patch) => save(list.map((x) => (x.id === c.id ? { ...x, ...patch } : x)));
   return (
     <div data-testid={`yt-channel-${c.id}`} className="px-2 py-1.5 text-xs flex flex-col gap-1">
@@ -22,6 +22,12 @@ function Row({ c, save, list }) {
         <label className="flex items-center gap-0.5">×<input data-testid={`yt-mult-${c.id}`} defaultValue={c.mult ?? 1}
           onBlur={(e) => { const n = Number(e.target.value.replace(",", ".")); if (n > 0 && n <= 20 && n !== c.mult) upd({ mult: n }); }}
           className="w-9 h-5 bg-zinc-950 border border-zinc-800 text-center font-mono text-zinc-100" /></label>
+        <select data-testid={`yt-merge-${c.id}`} value={c.merge_with ?? ""} title="Объединить сессию с Telegram-каналом"
+          onChange={(e) => upd({ merge_with: e.target.value ? Number(e.target.value) : null })}
+          className="h-5 bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-200 max-w-[110px]">
+          <option value="">без связи с TG</option>
+          {tgChannels.map((t) => <option key={t.id} value={t.id}>= {t.title}</option>)}
+        </select>
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
       </div>
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}
@@ -29,14 +35,14 @@ function Row({ c, save, list }) {
   );
 }
 
-export default function YouTubePanel() {
+export default function YouTubePanel({ tgChannels = [] }) {
   const [list, setList] = useState([]);
   const [link, setLink] = useState("");
   const load = useCallback(async () => {
     try { setList((await api.get("/youtube/channels")).data); } catch { /* ignore */ }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
-  const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null, preset_enabled: !!c.preset_enabled });
+  const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null, preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null });
   const save = async (next) => { await call(() => api.put("/youtube/channels", { channels: next.map(strip) })); load(); };
   const add = async () => {
     const r = await call(() => api.post("/youtube/channels/add", { link }), "YouTube-канал добавлен");
@@ -48,7 +54,7 @@ export default function YouTubePanel() {
       <div className="flex flex-col gap-2">
         <div data-testid="yt-list" className="flex flex-col border border-zinc-800 divide-y divide-zinc-800">
           {list.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2">[ НЕТ КАНАЛОВ ]</span>}
-          {list.map((c) => <Row key={c.id} c={c} save={save} list={list} />)}
+          {list.map((c) => <Row key={c.id} c={c} save={save} list={list} tgChannels={tgChannels} />)}
         </div>
         <div className="flex gap-1">
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />

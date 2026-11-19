@@ -16,6 +16,7 @@ export default function AuthCallback() {
     api
       .post("/auth/google-session", { session_id: sid, ref: localStorage.getItem("ref_code") || "" })
       .then(({ data }) => {
+        localStorage.removeItem("ref_code");
         setUser(data);
         navigate("/", { replace: true });
       })

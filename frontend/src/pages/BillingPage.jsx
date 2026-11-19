@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CreditCard, Copy, ExternalLink } from "lucide-react";
+import { CreditCard, Copy, ExternalLink, Gift } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api, call, fmt, fmtDate } from "@/lib/api";
@@ -34,7 +34,7 @@ function Referral() {
   if (!r) return null;
   const link = `${window.location.origin}/login?ref=${r.ref_code}`;
   return (
-    <Panel testId="referral-panel" title="Пригласи друга" icon={CreditCard}>
+    <Panel testId="referral-panel" title="Пригласи друга" icon={Gift}>
       <p className="text-xs text-zinc-300 mb-2">За каждого друга, который оплатит подписку, вы получаете <b>+{r.reward_days} дн.</b> подписки.</p>
       <div className="flex items-center gap-2 border border-zinc-800 p-2">
         <span data-testid="referral-link" className="font-mono text-xs break-all flex-1">{link}</span>
@@ -90,7 +90,7 @@ export default function BillingPage() {
       <div className="max-w-3xl flex flex-col gap-4">
         <Panel testId="billing-panel" title="Подписка" icon={CreditCard}>
           <div className="text-xs text-zinc-300 mb-3" data-testid="billing-access">
-            {user?.active_sub ? `Подписка активна до ${fmtDate(user.sub_until)}.` :
+            {user?.is_admin ? "Администратор — полный доступ без ограничений." : user?.active_sub ? `Подписка активна до ${fmtDate(user.sub_until)}.` :
               user?.active_trial ? `Пробный период до ${fmtDate(user.trial_until)}.` :
               "Сейчас доступен только виртуальный демо-счёт. Подписка открывает автоматические ставки в Pocket Option."}
             {user?.active_sub && " Новая оплата продлит текущий срок."}

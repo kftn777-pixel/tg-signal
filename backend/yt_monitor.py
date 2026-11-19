@@ -35,7 +35,7 @@ async def resolve_channel(link: str) -> dict:
     if not m:
         raise RuntimeError("Не удалось определить YouTube-канал по ссылке")
     curl = f"https://www.youtube.com/channel/{m.group(1)}"
-    if "/watch" in url or "youtu.be" in url:
+    if any(x in url for x in ("/watch", "youtu.be", "/live/", "/shorts/")):
         async with _client() as c:
             r = await c.get(curl)
     title = re.search(r'<meta property="og:title" content="([^"]+)"', r.text)

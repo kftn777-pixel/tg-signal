@@ -1,0 +1,34 @@
+{
+  "summary": "Iteration 11: tested the referral program end to end (API plus direct billing.grant), admin referral_days, auto-disable (engine.auto_disable), reports.build_report, the settings API and UI, and report-now without Telegram. Regression: login, dashboard, billing and admin pages load. 11/11 new pytest cases pass. One transient non-JSON /api/auth/me response in the first run passed on rerun. All UI flows pass. send-now was never called as admin.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "reports.build_report / optimizer.channel_outcomes", "issue": "The 'совет' (advice) line uses channel_outcomes(chan_id), which is not scoped to the user. It aggregates virtual fixed trades from ALL users with the same channel id, while the 'демо' line is per user. Reproduced: the user's own demo showed WR 66.7% +1.40, but the advice said 'убыточен' because it included other test users' losses on -100888. If this is intentional (shared channel stats), label it in the report. Otherwise filter by user_id."},
+      {"endpoint": "LoginPage ref handling", "issue": "localStorage 'ref_code' is never cleared after a successful register or Google sign-up. A later sign-up in the same browser (another person, or after logout) is silently credited to the old referrer."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Billing referral-panel", "issues": ["Uses the same CreditCard icon as the Подписка panel. A Gift or Users icon would be clearer."]},
+      {"screen": "Billing (admin)", "issues": ["Admin sees 'Пробный период до ...' even though access is unlimited (pre-existing, cosmetic)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter11_referral_autodisable_reports.py", "/app/test_reports/pytest/pytest_iter11.xml"],
+  "action_items": [
+    "Decide whether the report and optimizer advice should be per user (filter channel_outcomes by user_id) or label it as global channel stats",
+    "Clear localStorage ref_code after a successful registration or google-session"
+  ],
+  "critical_code_review_comments": [
+    "server.py report_now: the import inside the function and the '# Admin' comment above a non-admin route are misplaced. The duplicated day-start computation also appears in reports.tick, so extract a helper.",
+    "reports.tick: last_report_date is set before sending, so a failed send skips that day's report (acceptable but worth noting). Also tg_for(uid).authorized is checked for every settings doc every 60s.",
+    "auto_disable runs only when ch is truthy and auto_disable_wr > 0. It also silently skips (no notification) channels already set to real=false, which is correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter11_referral_autodisable_reports.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100%"},
+  "seed_data_creation": "TEST users test_*@example.com, orders and trades on channel -100888 were all deleted afterwards. Admin config referral_days was set to 11 and restored to 7 (it is now stored explicitly in app_config).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The test file uses one module-level asyncio loop (set_event_loop before importing db) to call billing.grant, engine.auto_disable and reports.build_report directly. Run with -n 0 (motor plus xdist caused loop errors and left users behind in the first attempt). Never call send-now as admin. Verified: /login?ref=X preselects register, stores ref_code in localStorage and sets referred_by. Billing referral-panel shows the link and stats. The settings auto_disable_wr/min, report_hour and daily_report persist after reload. report-now without Telegram shows the toast 'Telegram не подключен'."
+}

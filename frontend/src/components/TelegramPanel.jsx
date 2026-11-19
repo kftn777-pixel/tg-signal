@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, call } from "@/lib/api";
 import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
 
@@ -135,6 +136,42 @@ function MultInput({ c, onSave }) {
   );
 }
 
+const TYPE_RU = { pair: "Пара сессии", open: "Сделка/перекрытие", plan: "План без сделки", stop: "Стоп/фиксация", other: "Прочее (ИИ)" };
+
+function AnalyzeButton({ c, onApply }) {
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    const r = await call(() => api.get(`/telegram/analyze?chat_id=${c.id}`));
+    setBusy(false);
+    if (r) setRes(r);
+  };
+  return (
+    <>
+      <button data-testid={`tg-channel-analyze-${c.id}`} onClick={run} disabled={busy} title="Изучить историю канала" className="text-zinc-400 hover:text-white text-[10px] border border-zinc-800 px-1 h-6">{busy ? "..." : "Анализ"}</button>
+      <Dialog open={!!res} onOpenChange={(o) => !o && setRes(null)}>
+        <DialogContent className="rounded-sm bg-zinc-950 border-zinc-800 max-w-lg" data-testid="tg-analyze-dialog">
+          <DialogHeader><DialogTitle>Анализ канала «{c.title}»</DialogTitle></DialogHeader>
+          {res && (
+            <div className="flex flex-col gap-2 text-xs">
+              <div>Сообщений: {res.total} · сессионных: <b>{res.session_share}%</b> · время сессий (МСК): {res.session_hours.map((h) => `${h}:00`).join(", ") || "—"}</div>
+              {Object.entries(res.types).map(([k, v]) => (
+                <div key={k} className="border border-zinc-800 p-2">
+                  <div className="font-semibold">{TYPE_RU[k] || k}: {v}</div>
+                  <div className="text-[11px] text-zinc-400 line-clamp-2">{res.examples[k]}</div>
+                </div>
+              ))}
+              <div>Рекомендуемый режим: <b data-testid="tg-analyze-mode">{res.suggested_mode === "session" ? "Сессии" : "Авто"}</b></div>
+              <Button data-testid="tg-analyze-apply" onClick={() => { onApply(res.suggested_mode); setRes(null); }} className={btnPrimary}>Применить режим</Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function ChannelManager({ selected, refresh }) {
   const [dialogs, setDialogs] = useState(null);
   const [link, setLink] = useState("");
@@ -160,6 +197,12 @@ function ChannelManager({ selected, refresh }) {
           <div key={c.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
             <span className="truncate flex-1">{c.title}</span>
             <MultInput c={c} onSave={(m) => save(selected.map((x) => (x.id === c.id ? { ...x, mult: m } : x)), "Множитель сохранён")} />
+            <select data-testid={`tg-channel-mode-${c.id}`} value={c.parse_mode || "auto"} title="Режим разбора сигналов"
+              onChange={(e) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: e.target.value } : x)), "Режим разбора сохранён")}
+              className="h-6 bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-200">
+              <option value="auto">Авто</option><option value="session">Сессии</option><option value="ai">ИИ</option>
+            </select>
+            <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />
             <button data-testid={`tg-channel-remove-${c.id}`} onClick={() => save(selected.filter((x) => x.id !== c.id))} className="text-zinc-500 hover:text-[#FF3B30]">
