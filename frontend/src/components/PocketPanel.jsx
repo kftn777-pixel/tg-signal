@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Wallet, Plug, Unplug } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,11 @@ function AccountSwitch({ account, onPick }) {
 
 export default function PocketPanel({ status, settings, refresh }) {
   const p = status?.pocket || {};
-  const [account, setAccount] = useState(p.account || "demo");
+  const [account, setAccount] = useState("demo");
+  const synced = useRef(false);
+  useEffect(() => {
+    if (status && !synced.current) { synced.current = true; setAccount(status.pocket.account || "demo"); }
+  }, [status]);
   const [ssid, setSsid] = useState({ demo: "", real: "" });
   const [busy, setBusy] = useState(false);
   const [confirmReal, setConfirmReal] = useState(false);

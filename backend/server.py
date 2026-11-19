@@ -59,8 +59,13 @@ class VerifyIn(BaseModel):
     password: str = ""
 
 
+class ChannelItem(BaseModel):
+    id: int
+    title: str = ""
+
+
 class ChannelsIn(BaseModel):
-    channels: List[dict]
+    channels: List[ChannelItem]
 
 
 class ToggleIn(BaseModel):
@@ -124,6 +129,8 @@ async def write_settings(body: SettingsIn):
         raise HTTPException(400, "Неизвестная стратегия")
     if "strategy" in fields:
         fields["real_mg_step"] = 0
+    if "po_ssid_demo" in fields or "po_ssid_real" in fields:
+        po.error = None
     await update_settings(fields)
     return public_settings(await get_settings())
 
@@ -151,6 +158,12 @@ async def tg_verify(body: VerifyIn):
     return {"ok": True}
 
 
+@api.post("/telegram/cancel")
+async def tg_cancel():
+    await tg.cancel()
+    return {"ok": True}
+
+
 @api.get("/telegram/dialogs")
 async def tg_dialogs():
     if not tg.authorized:
@@ -160,7 +173,7 @@ async def tg_dialogs():
 
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn):
-    channels = [{"id": int(c["id"]), "title": str(c.get("title", c["id"]))} for c in body.channels]
+    channels = [{"id": c.id, "title": c.title or str(c.id)} for c in body.channels]
     await update_settings({"tg_channels": channels})
     tg.channels = {c["id"] for c in channels}
     return {"channels": channels}

@@ -19,13 +19,21 @@ class TelegramManager:
     def authorized(self) -> bool:
         return self.client is not None and self.me is not None
 
-    async def send_code(self, api_id: str, api_hash: str, phone: str) -> None:
-        await self.stop()
+    async def cancel(self) -> None:
         if self.pending:
             await self.pending["client"].disconnect()
+        self.pending = None
+
+    async def send_code(self, api_id: str, api_hash: str, phone: str) -> None:
+        await self.cancel()
         c = TelegramClient(StringSession(), int(api_id), api_hash)
-        await c.connect()
-        r = await c.send_code_request(phone)
+        try:
+            await c.connect()
+            r = await c.send_code_request(phone)
+        except Exception:
+            await c.disconnect()
+            raise
+        await self.stop()
         self.pending = {"client": c, "phone": phone, "hash": r.phone_code_hash, "need_password": False}
 
     async def verify(self, code: str, password: str):

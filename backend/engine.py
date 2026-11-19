@@ -19,7 +19,7 @@ def calc_amount(strategy: str, s: dict, balance: float, mg_step: int) -> float:
         a = balance * s["percent"] / 100
     else:
         a = s["mg_base"] * (s["mg_multiplier"] ** mg_step)
-    return round(max(1.0, min(a, max(balance, 1.0))), 2)
+    return round(min(max(1.0, a), balance), 2)
 
 
 def next_mg_step(step: int, result: str, max_steps: int) -> int:
@@ -71,7 +71,7 @@ async def process_signal(text: str, channel: str, source: str = "telegram") -> d
     except Exception as e:
         log.exception("parse failed")
         await set_signal(sig["id"], status="error", note=f"Ошибка распознавания: {e}")
-        return sig
+        return {**sig, "status": "error", "note": f"Ошибка распознавания: {e}"}
     if not parsed["is_signal"]:
         await set_signal(sig["id"], status="ignored", parsed=parsed, note="Не сигнал")
         return {**sig, "status": "ignored", "parsed": parsed}
@@ -105,6 +105,8 @@ async def run_virtual(sig_id: str, p: dict, s: dict):
     for st in STRATEGIES:
         acc = await db.virtual_accounts.find_one({"strategy": st}, {"_id": 0})
         amount = calc_amount(st, s, acc["balance"], acc["mg_step"])
+        if amount < 1:
+            continue
         t = {"id": str(uuid.uuid4()), "signal_id": sig_id, "kind": "virtual", "strategy": st,
              "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
              "amount": amount, "payout": payout, "mg_step": acc["mg_step"] if st == "martingale" else None,
@@ -154,6 +156,8 @@ async def run_real(sig_id: str, p: dict, s: dict):
     balance = await po.balance()
     step = s.get("real_mg_step", 0)
     amount = calc_amount(s["strategy"], s, balance, step)
+    if amount < 1:
+        return "Pocket Option: недостаточно средств"
     t = {"id": str(uuid.uuid4()), "signal_id": sig_id, "kind": "pocket", "strategy": s["strategy"],
          "account": po.account, "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
          "amount": amount, "mg_step": step if s["strategy"] == "martingale" else None, "status": "open",

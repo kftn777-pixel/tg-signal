@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bot, Save } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,10 @@ function Num({ k, label, f, set }) {
 
 export default function BotPanel({ status, settings, refresh }) {
   const [f, setF] = useState({});
-  useEffect(() => { if (settings) setF(settings); }, [settings]);
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (settings && !loaded.current) { loaded.current = true; setF(settings); }
+  }, [settings]);
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const auto = !!status?.auto_trade;
 
@@ -30,7 +33,8 @@ export default function BotPanel({ status, settings, refresh }) {
   const save = async () => {
     const body = { strategy: f.strategy, signal_tz: f.signal_tz };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
-    await call(() => api.put("/settings", body), "Настройки сохранены");
+    const r = await call(() => api.put("/settings", body), "Настройки сохранены");
+    if (r) setF(r);
     refresh();
   };
 

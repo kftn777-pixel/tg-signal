@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Send, LogOut, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,14 @@ import { api, call } from "@/lib/api";
 import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
 
 function LoginForm({ settings, tgState, refresh }) {
-  const [f, setF] = useState({ api_id: settings?.tg_api_id || "", api_hash: "", phone: settings?.tg_phone || "" });
+  const [f, setF] = useState({ api_id: "", api_hash: "", phone: "" });
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (settings && !loaded.current) {
+      loaded.current = true;
+      setF((p) => ({ ...p, api_id: settings.tg_api_id || "", phone: settings.tg_phone || "" }));
+    }
+  }, [settings]);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,6 +31,14 @@ function LoginForm({ settings, tgState, refresh }) {
     setBusy(true);
     const r = await call(() => api.post("/telegram/verify", { code, password }));
     setBusy(false);
+    if (r?.need_password) toast.warning("Введите пароль двухэтапной проверки");
+    else if (r?.ok) toast.success("Telegram подключен");
+    refresh();
+  };
+  const cancel = async () => {
+    await call(() => api.post("/telegram/cancel"));
+    setCode("");
+    setPassword("");
     refresh();
   };
 
@@ -37,7 +53,10 @@ function LoginForm({ settings, tgState, refresh }) {
             <Input data-testid="tg-password-input" type="password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
         )}
-        <Button data-testid="tg-verify-btn" disabled={busy} onClick={verify} className={btnPrimary}>Войти</Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button data-testid="tg-cancel-btn" onClick={cancel} className={btnGhost}>Назад</Button>
+          <Button data-testid="tg-verify-btn" disabled={busy} onClick={verify} className={btnPrimary}>Войти</Button>
+        </div>
         {tgState.need_password && <p className="text-xs text-[#F5A623]">Включена двухэтапная проверка — введите облачный пароль.</p>}
       </div>
     );

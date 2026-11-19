@@ -1,0 +1,51 @@
+{
+  "summary": "First full-stack run. Backend: 18/18 pytest pass (settings CRUD + validation, secrets masking, auto-trade toggle, PO connect error paths incl. fake SSID -> 400, TG send-code invalid -> 400, AI signal parsing forex/OTC/crypto/non-signal, virtual trades for 3 strategies settle after ~60s with balance_after/equity, no pocket trade when auto off / PO disconnected, trades kind filter). Frontend: dashboard loads (Russian, dark terminal UI), all 6 panels visible, manual signal flow, auto-trade switch + indicator, real-account confirm dialog (cancel/confirm), SSID save + connect error toast, trades tabs filter, reset confirm dialog (dismissed only), mobile layout OK. ONE CRITICAL UI BUG: Bot settings form is overwritten every 3s by polling, so users cannot reliably edit settings/strategy.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "engine/prices", "issue": "price_source is always 'yahoo' even when the price came from Coinbase (crypto). Misleading label in trades table."},
+      {"endpoint": "virtual trades (forex via Yahoo)", "issue": "Yahoo regularMarketPrice rarely changes within 60s -> forex/OTC virtual trades nearly always DRAW (observed 6/6 forex DRAWs). OTC assets get real-market prices, not OTC prices. Virtual stats for forex are therefore meaningless without PO connection."},
+      {"endpoint": "POST /api/telegram/send-code", "issue": "On failure the TelegramClient created in send_code is never disconnected (leak); also any existing pending login AND any authorized client (tg.stop()) are destroyed before the new request is validated, so a failed retry kills an active session."},
+      {"endpoint": "POST /api/signals/test", "issue": "When parse_signal raises, response returns stale status 'parsing' instead of 'error'."},
+      {"endpoint": "GET /api/status", "issue": "pocket.error persists after failed connect even after SSID is cleared/changed; stale error shown in UI forever until a successful connect."},
+      {"endpoint": "PUT /api/telegram/channels", "issue": "Missing 'id' key or non-int id -> unhandled KeyError/ValueError -> 500 (no Pydantic model for channel items)."},
+      {"endpoint": "engine.calc_amount", "issue": "Amount floored at $1 even if balance < $1, allowing negative virtual balances; concurrent signals read same martingale step (race)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BotPanel", "issue": "useEffect(() => setF(settings), [settings]) runs on every 3s poll (new object each refresh) -> any unsaved edit in setting-* inputs and strategy-select is reverted within 3s. Reproduced: typed fixed_amount=5, after 4.5s value back to 1; selected 'percent' strategy, reverted to 'Фиксированная'. Save only works if clicked within <3s of editing. Fix: init form once (e.g. track an 'initialized'/dirty flag, or only reset after save).", "selector": "[data-testid='setting-fixed_amount'], [data-testid='strategy-select']", "priority": "CRITICAL"},
+      {"component": "TelegramPanel", "issue": "Once awaiting_code is true there is no 'Back/Cancel' or 'resend code' button - user cannot correct phone/api_id or request a new code from UI (only recover via server restart). A real user login is currently stuck in this state (send-code 200, verify 400).", "selector": "[data-testid='tg-verify-btn']", "priority": "HIGH"},
+      {"component": "TelegramPanel.verify", "issue": "When backend returns {ok:false, need_password:true} no message/toast is shown; the 2FA field appears only after next poll. Minor.", "selector": "[data-testid='tg-verify-btn']", "priority": "LOW"},
+      {"component": "PocketPanel", "issue": "account state initialised from status once (status null at mount) -> if saved po_account is 'real', UI still shows Демо after load.", "selector": "[data-testid='po-account-switch']", "priority": "MEDIUM"},
+      {"component": "TelegramPanel LoginForm", "issue": "api_id/phone prefill uses settings at first render (null) so saved values never prefill.", "selector": "[data-testid='tg-api-id-input']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Pocket panel", "issues": ["Long raw PocketOptionError text shown (technical message) - consider a friendly Russian message"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_signal_trader.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "CRITICAL: Fix BotPanel form being reset by 3s polling (initialize form state once / only on save)",
+    "HIGH: Add 'Назад/Отмена' (cancel pending login) and resend-code option to Telegram code step; add backend endpoint to clear tg.pending",
+    "Make send-code not destroy an existing authorized session/pending login before the new request succeeds; disconnect client on failure",
+    "Sync PocketPanel account state with status.pocket.account after load",
+    "Set price_source='coinbase' for crypto; consider warning that forex virtual results without PO are mostly DRAW",
+    "Clear po.error on SSID change/disconnect; validate /telegram/channels body with Pydantic"
+  ],
+  "critical_code_review_comments": [
+    "BotPanel useEffect on settings -> state clobbering (see ui_bugs)",
+    "tg_client.send_code: c.connect() leaked on exception; self.stop() called before validating new credentials",
+    "engine.process_signal returns stale 'parsing' status on parser exception",
+    "Virtual reset deletes closed trades but open trades will still settle into the freshly reset accounts (minor inconsistency)"
+  ],
+  "updated_files": ["/app/backend/tests/test_signal_trader.py"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "~85% (all flows work; settings edit broken by polling)"},
+  "test_credentials": "/app/memory/test_credentials.md empty - app has no auth. No Telegram/PO credentials available.",
+  "seed_data_creation": "Created test signals via /api/signals/test (BTC/USD, ETH/USD, EUR/USD OTC, non-signal texts incl. 'TEST_' prefix) and their virtual trades; no delete endpoint exists so they remain. Virtual balances changed slightly due to these trades (fixed ~1001.70). Temporarily set po_ssid_real/po_ssid_demo to fake values and cleared them back to ''; settings restored to defaults; auto_trade restored to false. NOTE: pocket.error now shows the fake-SSID error from my test until next connect.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Virtual reset (POST /api/virtual/reset) was NOT executed (bulk delete; only confirm dialog dismissed) - needs manual check. A REAL user appears to be logging into Telegram concurrently (tg_api_id/phone saved, awaiting_code=true) - do NOT call /api/telegram/send-code or verify, it would destroy their pending login. Run: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_signal_trader.py (~70s, the crypto settlement test waits for expiry). Do not edit backend files during waits (hot reload marks open trades as error).",
+  "rca of the issue": "BotPanel: App polls /api/settings every 3s and passes a fresh object; BotPanel's useEffect([settings]) copies it into local form state each time, discarding user edits. Telegram stuck state: UI renders only the code form when status.telegram.awaiting_code; pending lives in memory with no cancel endpoint, so a failed verify (400) leaves the user without a way to restart from UI."
+}

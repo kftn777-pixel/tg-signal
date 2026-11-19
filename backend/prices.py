@@ -24,11 +24,11 @@ async def yahoo_price(asset: str):
         if asset.endswith("USD") and base in CRYPTO:
             r = await c.get(f"https://api.coinbase.com/v2/prices/{base}-USD/spot")
             if r.status_code == 200:
-                return float(r.json()["data"]["amount"])
+                return float(r.json()["data"]["amount"]), "coinbase"
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_symbol(asset)}?interval=1m&range=1d"
         r = await c.get(url)
         r.raise_for_status()
-        return float(r.json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
+        return float(r.json()["chart"]["result"][0]["meta"]["regularMarketPrice"]), "yahoo"
 
 
 async def get_price(po_asset: str, plain_asset: str):
@@ -41,7 +41,7 @@ async def get_price(po_asset: str, plain_asset: str):
         except Exception as e:
             log.warning("PO price failed %s: %s", po_asset, e)
     try:
-        return await yahoo_price(plain_asset), "yahoo"
+        return await yahoo_price(plain_asset)
     except Exception as e:
         log.warning("Yahoo price failed %s: %s", plain_asset, e)
         return None, None
