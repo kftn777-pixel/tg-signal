@@ -40,6 +40,23 @@ async def build_report(uid: str, s: dict, day_start_iso: str) -> str:
     return "\n".join(lines)
 
 
+async def build_mismatch_report(uid: str, day_start_iso: str):
+    from journal import compare_data
+    d = await compare_data(uid, day_start_iso)
+    if not d["channels"]:
+        return None
+    lines = [f"⚖️ Сверка с трейдерами за {day_start_iso[:10]}"]
+    for c in d["channels"]:
+        rate = f"{c['match_rate']:.0f}%" if c["match_rate"] is not None else "—"
+        lines.append(f"• {c['title']}: отчётов {c['reports']}, совпало {c['matched']}, расхождений {c['mismatched']} ({rate})")
+    for r in d["mismatches"][:10]:
+        tr = "плюс" if r["trader"] == "win" else "минус"
+        lines.append(f"  ✗ {r['time'][11:16]} {r['asset']} {r['direction'] or ''}: трейдер — {tr}, бот — {r['bot']}")
+    if not d["mismatches"]:
+        lines.append("Расхождений нет ✅")
+    return "\n".join(lines)
+
+
 async def tick() -> None:
     async for s in db.settings.find({"daily_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}}):
         uid = s["_id"]
@@ -52,6 +69,9 @@ async def tick() -> None:
         start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("UTC")).isoformat()
         try:
             await send_tg(uid, await build_report(uid, s, start))
+            mm = await build_mismatch_report(uid, start)
+            if mm:
+                await send_tg(uid, mm)
         except Exception as e:
             log.warning("report %s: %s", uid, e)
 

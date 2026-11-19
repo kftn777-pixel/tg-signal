@@ -72,8 +72,14 @@ async def sessions(limit: int = Query(15, ge=1, le=100), channel_id: Optional[st
 
 @router.get("/compare")
 async def compare(days: int = Query(30, ge=1, le=365), u: dict = Depends(get_current_user)):
-    uid = u["user_id"]
-    sigs = await db.signals.find({"user_id": uid, "trader_result": {"$exists": True}, "received_at": {"$gte": iso(now() - timedelta(days=days))}},
+    return await compare_data(u["user_id"], iso(now() - timedelta(days=days)))
+
+
+async def compare_data(uid: str, since: str, channel_id=None) -> dict:
+    q = {"user_id": uid, "trader_result": {"$exists": True}, "received_at": {"$gte": since}}
+    if channel_id is not None:
+        q["channel_id"] = channel_id
+    sigs = await db.signals.find(q,
                                  {"_id": 0, "id": 1, "channel": 1, "channel_id": 1, "received_at": 1, "parsed": 1, "trader_result": 1}
                                  ).sort("received_at", -1).to_list(3000)
     trades = await _trades_by_signal(uid, [x["id"] for x in sigs])
@@ -156,3 +162,84 @@ async def channel_activity(channel_id: str, u: dict = Depends(get_current_user))
     block = await schedule_block(u["user_id"], ch, s)
     return {**act, "schedule": ch.get("schedule") or "always", "hours": ch.get("hours") or [], "tz": s["signal_tz"],
             "session_live": await session_live(u["user_id"], ch), "trading_now": block is None, "reason": block}
+
+
+def _local(iso_s: str, z) -> datetime:
+    return datetime.fromisoformat(iso_s).astimezone(z)
+
+
+def _agg(rows: list) -> dict:
+    w = sum(r["result"] == "win" for r in rows)
+    lo = sum(r["result"] == "loss" for r in rows)
+    return {"trades": len(rows), "wins": w, "losses": lo, "wr": round(w / (w + lo) * 100, 1) if w + lo else None,
+            "profit": round(sum(r.get("profit") or 0 for r in rows), 2)}
+
+
+def _series(rows: list) -> dict:
+    series, cur = [], None
+    for r in rows:
+        if not r.get("overlap") or cur is None:
+            cur = []
+            series.append(cur)
+        cur.append(r["result"])
+    stages, lost = {}, 0
+    for sr in series:
+        k = next((i for i, x in enumerate(sr) if x == "win"), None)
+        if k is None:
+            lost += 1
+        else:
+            stages[k] = stages.get(k, 0) + 1
+    streaks, run, mx = {}, 0, 0
+    for r in [x for x in rows if not x.get("overlap")] + [{"result": "end"}]:
+        if r["result"] == "loss":
+            run += 1
+            continue
+        if run:
+            streaks[run] = streaks.get(run, 0) + 1
+            mx = max(mx, run)
+        run = 0
+    return {"total": len(series), "won_first": stages.get(0, 0), "won_overlap": {str(k): v for k, v in sorted(stages.items()) if k},
+            "lost": lost, "max_loss_streak": mx, "loss_streaks": [{"len": k, "count": v} for k, v in sorted(streaks.items())]}
+
+
+@router.get("/stats/overview")
+async def stats_channels(days: int = Query(30, ge=1, le=365), u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    s = await get_settings(uid)
+    since = iso(now() - timedelta(days=days))
+    rows = await db.trades.find({"user_id": uid, "kind": "virtual", "strategy": "fixed", "status": "closed", "opened_at": {"$gte": since}, "overlap": {"$ne": True}},
+                                {"_id": 0, "channel_id": 1, "result": 1, "profit": 1}).to_list(100000)
+    acc = {c["channel_id"]: c for c in (await compare_data(uid, since))["channels"]}
+    out = []
+    for c in s["tg_channels"] + s.get("yt_channels", []):
+        a = acc.get(c["id"]) or {}
+        out.append({"id": c["id"], "title": c.get("title"), "kind": "youtube" if str(c["id"]).startswith("yt:") else "telegram",
+                    **_agg([r for r in rows if r.get("channel_id") == c["id"]]), "reports": a.get("reports", 0), "match_rate": a.get("match_rate")})
+    return sorted(out, key=lambda x: -x["trades"])
+
+
+@router.get("/stats/detail")
+async def stats_channel(channel_id: str, days: int = Query(30, ge=1, le=365), u: dict = Depends(get_current_user)):
+    uid, cid = u["user_id"], _cid(channel_id)
+    s = await get_settings(uid)
+    z = ZoneInfo(s["signal_tz"])
+    since = iso(now() - timedelta(days=days))
+    rows = await db.trades.find({"user_id": uid, "channel_id": cid, "kind": "virtual", "strategy": "fixed", "status": "closed", "opened_at": {"$gte": since}},
+                                {"_id": 0, "result": 1, "profit": 1, "opened_at": 1, "asset": 1, "overlap": 1}).sort("opened_at", 1).to_list(50000)
+    base = [r for r in rows if not r.get("overlap")]
+    days_map, cum = {}, 0.0
+    for r in rows:
+        days_map.setdefault(_local(r["opened_at"], z).date().isoformat(), []).append(r)
+    daily = []
+    for d, rs in sorted(days_map.items()):
+        a = _agg(rs)
+        cum += a["profit"]
+        daily.append({"date": d, **a, "cum": round(cum, 2)})
+    hours = [{"hour": h, **_agg([r for r in base if _local(r["opened_at"], z).hour == h])} for h in range(24)]
+    pairs = {}
+    for r in base:
+        pairs.setdefault(r["asset"].replace("_otc", " OTC"), []).append(r)
+    pairs = sorted(({"asset": k, **_agg(v)} for k, v in pairs.items()), key=lambda x: -x["trades"])[:12]
+    acc = await compare_data(uid, since, cid)
+    return {"channel_id": cid, "tz": s["signal_tz"], "summary": _agg(base), "with_overlaps": _agg(rows), "daily": daily, "hours": hours,
+            "pairs": pairs, "series": _series(rows), "accuracy": (acc["channels"] or [None])[0], "mismatches": acc["mismatches"][:10]}

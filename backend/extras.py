@@ -3,7 +3,8 @@ import asyncio
 from typing import List, Optional, Annotated
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
-from db import db, iso, get_settings, update_settings, get_config, STRATEGIES
+from datetime import timedelta
+from db import db, iso, now, get_settings, update_settings, get_config, STRATEGIES
 from auth import get_current_user, require_admin
 from hub import tg_for
 import yt_monitor
@@ -55,7 +56,7 @@ async def _save_yt(uid: str, chans: list) -> list:
 @router.get("/youtube/channels")
 async def yt_list(u: dict = Depends(get_current_user)):
     s = await get_settings(u["user_id"])
-    return [{**c, **yt_monitor.state(c["id"])} for c in s["yt_channels"]]
+    return [{**c, **yt_monitor.state(c["id"]), "voice_state": voice.browser_state(u["user_id"], c["id"])} for c in s["yt_channels"]]
 
 
 @router.post("/youtube/channels/add")
@@ -102,6 +103,20 @@ async def _my_yt(uid: str, cid: str) -> dict:
     if not ch:
         raise HTTPException(404, "YouTube-канал не найден")
     return ch
+
+
+class IngestIn(BaseModel):
+    channel_id: str
+    text: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/youtube/voice/ingest")
+async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
+    ch = await _my_yt(u["user_id"], body.channel_id)
+    if not ch.get("voice"):
+        raise HTTPException(400, "Для канала выключен «голос»")
+    st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True))
+    return {"detections": st["detections"], "learned": st["learned"]}
 
 
 class VoiceCheckIn(BaseModel):
@@ -209,6 +224,11 @@ async def ratings(u: dict = Depends(get_current_user)):
         out.append({"channel_id": cid, "title": info.get("title") or rs[0].get("channel"), "link": info.get("link"),
                     "kind": "youtube" if str(cid).startswith("yt:") else "telegram",
                     "users": len({r["user_id"] for r in rs}), **st})
+    from journal import compare_data
+    mine = {c["channel_id"]: c for c in (await compare_data(u["user_id"], iso(now() - timedelta(days=90))))["channels"]}
+    for x in out:
+        m = mine.get(x["channel_id"])
+        x["my_accuracy"] = {"reports": m["reports"], "match_rate": m["match_rate"]} if m else None
     out.sort(key=lambda x: (x["trades"] >= 10, x["winrate"], x["roi"]), reverse=True)
     cfg = await get_config()
     by_link = {x["link"]: x for x in out if x.get("link")}

@@ -1,0 +1,167 @@
+import { useEffect, useState } from "react";
+import { BarChart3 } from "lucide-react";
+import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from "recharts";
+import { api, fmt } from "@/lib/api";
+import TopBar from "@/components/TopBar";
+import { Panel } from "@/components/kit";
+
+const G = "#00E676", R = "#FF3B30", A = "#F5A623";
+const tip = { contentStyle: { background: "#09090b", border: "1px solid #27272a", fontSize: 11 }, labelStyle: { color: "#a1a1aa" } };
+const wrColor = (w) => (w == null ? "#3f3f46" : w >= 60 ? G : w >= 50 ? A : R);
+
+function Explain({ children }) { return <p className="text-[11px] text-zinc-400 leading-snug mb-2">{children}</p>; }
+
+function Kpi({ label, value, cls = "", testId }) {
+  return (
+    <div className="border border-zinc-800 p-2"><div className="label-x">{label}</div>
+      <div data-testid={testId} className={`text-lg font-mono tabular-nums ${cls}`}>{value}</div></div>
+  );
+}
+
+function ChannelList({ rows, sel, setSel }) {
+  return (
+    <Panel testId="stats-channels" title="Трейдеры и каналы" icon={BarChart3}>
+      <div className="-mx-3 -mb-3 divide-y divide-zinc-800 max-h-[70vh] overflow-y-auto scroll-thin">
+        {rows.length === 0 && <div className="p-4 text-xs text-zinc-500 font-mono">[ НЕТ КАНАЛОВ ]</div>}
+        {rows.map((c) => (
+          <button key={String(c.id)} data-testid={`stats-ch-${c.id}`} onClick={() => setSel(c.id)}
+            className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${sel === c.id ? "bg-zinc-800" : "hover:bg-zinc-900"}`}>
+            <span className={`text-[9px] font-mono px-1 border ${c.kind === "youtube" ? "border-red-500/40 text-red-400" : "border-sky-500/40 text-sky-400"}`}>{c.kind === "youtube" ? "YT" : "TG"}</span>
+            <span className="flex-1 truncate">{c.title}</span>
+            <span className="font-mono text-zinc-400">{c.trades}</span>
+            <span className="font-mono w-12 text-right" style={{ color: wrColor(c.wr) }}>{c.wr == null ? "—" : `${fmt(c.wr, 0)}%`}</span>
+          </button>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function Daily({ d }) {
+  return (
+    <Panel testId="stats-daily" title="Кривая прибыли и винрейт по дням">
+      <Explain>Линия — накопленный результат виртуальной фиксированной ставки (включая перекрытия). Столбики — винрейт за день: зелёный ≥ 60%, жёлтый 50–60%, красный ниже 50%.</Explain>
+      <div className="h-48"><ResponsiveContainer><AreaChart data={d.daily}>
+        <CartesianGrid stroke="#18181b" /><XAxis dataKey="date" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis tick={{ fontSize: 10, fill: "#71717a" }} />
+        <Tooltip {...tip} /><ReferenceLine y={0} stroke="#3f3f46" />
+        <Area type="monotone" dataKey="cum" name="Итого" stroke={G} fill={G} fillOpacity={0.12} />
+      </AreaChart></ResponsiveContainer></div>
+      <div className="h-28"><ResponsiveContainer><BarChart data={d.daily}>
+        <XAxis dataKey="date" hide /><YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#71717a" }} /><Tooltip {...tip} /><ReferenceLine y={50} stroke="#3f3f46" strokeDasharray="3 3" />
+        <Bar dataKey="wr" name="WR %">{d.daily.map((x, i) => <Cell key={i} fill={wrColor(x.wr)} />)}</Bar>
+      </BarChart></ResponsiveContainer></div>
+    </Panel>
+  );
+}
+
+function Hours({ d }) {
+  const best = [...d.hours].filter((h) => h.trades >= 3).sort((a, b) => b.wr - a.wr).slice(0, 3);
+  return (
+    <Panel testId="stats-hours" title={`Лучшие часы (${d.tz})`}>
+      <Explain>Винрейт исходных сигналов по часам суток. Высота — винрейт, подпись — число сделок. {best.length ? `Лучшие часы: ${best.map((h) => `${h.hour}:00 (${fmt(h.wr, 0)}%)`).join(", ")}.` : "Нужно больше сделок (от 3 в час)."}</Explain>
+      <div className="h-40"><ResponsiveContainer><BarChart data={d.hours}>
+        <XAxis dataKey="hour" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#71717a" }} />
+        <Tooltip {...tip} formatter={(v, n, p) => [`${v ?? "—"}% (${p.payload.trades} сд.)`, "WR"]} />
+        <Bar dataKey="wr">{d.hours.map((x, i) => <Cell key={i} fill={wrColor(x.trades ? x.wr : null)} />)}</Bar>
+      </BarChart></ResponsiveContainer></div>
+    </Panel>
+  );
+}
+
+function Pairs({ d }) {
+  return (
+    <Panel testId="stats-pairs" title="Пары">
+      <Explain>Самые частые активы канала. Торгуйте те пары, где винрейт стабильно выше 55%, остальные можно исключить.</Explain>
+      <div className="flex flex-col gap-1">
+        {d.pairs.length === 0 && <span className="text-xs text-zinc-500 font-mono">[ НЕТ ДАННЫХ ]</span>}
+        {d.pairs.map((p) => (
+          <div key={p.asset} data-testid={`stats-pair-${p.asset}`} className="flex items-center gap-2 text-xs font-mono">
+            <span className="w-24 truncate">{p.asset}</span>
+            <div className="flex-1 h-3 bg-zinc-900 relative"><div className="absolute inset-y-0 left-0" style={{ width: `${p.wr || 0}%`, background: wrColor(p.wr) }} /></div>
+            <span className="w-12 text-right">{p.wr == null ? "—" : `${fmt(p.wr, 0)}%`}</span>
+            <span className="w-10 text-right text-zinc-500">{p.trades}</span>
+            <span className={`w-16 text-right ${p.profit >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}`}>{fmt(p.profit)}</span>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function Series({ d }) {
+  const s = d.series;
+  const stages = [{ name: "С 1-го раза", v: s.won_first, c: G }, ...Object.entries(s.won_overlap).map(([k, v]) => ({ name: `С ${k}-го перекр.`, v, c: A })), { name: "Проиграна", v: s.lost, c: R }];
+  return (
+    <Panel testId="stats-series" title="Перекрытия и серии">
+      <Explain>Серия — сигнал и его перекрытия. Видно, как часто сигнал заходит сразу, как часто спасает перекрытие и какие бывают серии проигрышей подряд. Длинные серии — повод ограничить мартингейл.</Explain>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="h-36"><ResponsiveContainer><BarChart data={stages} layout="vertical">
+          <XAxis type="number" hide /><YAxis type="category" dataKey="name" width={95} tick={{ fontSize: 10, fill: "#a1a1aa" }} /><Tooltip {...tip} />
+          <Bar dataKey="v" name="Серий">{stages.map((x, i) => <Cell key={i} fill={x.c} />)}</Bar>
+        </BarChart></ResponsiveContainer></div>
+        <div className="h-36"><ResponsiveContainer><BarChart data={s.loss_streaks}>
+          <XAxis dataKey="len" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#71717a" }} />
+          <Tooltip {...tip} labelFormatter={(l) => `${l} LOSS подряд`} /><Bar dataKey="count" name="Раз" fill={R} />
+        </BarChart></ResponsiveContainer></div>
+      </div>
+      <div data-testid="stats-max-streak" className="text-[11px] text-zinc-400 mt-1">Всего серий: {s.total} · макс. проигрышей подряд: <b className="text-[#FF3B30]">{s.max_loss_streak}</b></div>
+    </Panel>
+  );
+}
+
+function Accuracy({ d }) {
+  const a = d.accuracy;
+  return (
+    <Panel testId="stats-accuracy" title="Точность отчётов трейдера">
+      <Explain>Сравниваем отчёты трейдера («С первого раза», «С перекрытия», «Минус») с тем, что реально показал рынок по сделке бота.</Explain>
+      {!a ? <span className="text-xs text-zinc-500 font-mono">[ ТРЕЙДЕР ПОКА НЕ ПРИСЫЛАЛ ОТЧЁТОВ ]</span> : (
+        <div className="grid grid-cols-3 gap-2">
+          <Kpi label="Отчётов" value={a.reports} />
+          <Kpi label="Совпало" value={a.matched} cls="text-[#00E676]" />
+          <Kpi label="Точность" value={a.match_rate == null ? "—" : `${fmt(a.match_rate, 0)}%`} cls={a.match_rate >= 80 ? "text-[#00E676]" : "text-[#F5A623]"} testId="stats-accuracy-rate" />
+        </div>
+      )}
+      {d.mismatches.map((m, i) => <div key={i} className="text-[11px] text-zinc-400 mt-1">✗ {m.time.slice(5, 16).replace("T", " ")} {m.asset}: трейдер — {m.trader === "win" ? "плюс" : "минус"}, рынок — {m.bot}</div>)}
+    </Panel>
+  );
+}
+
+export default function StatsPage() {
+  const [rows, setRows] = useState([]);
+  const [sel, setSel] = useState(null);
+  const [days, setDays] = useState(30);
+  const [d, setD] = useState(null);
+  useEffect(() => { api.get(`/stats/overview?days=${days}`).then((r) => { setRows(r.data); setSel((s) => s ?? r.data[0]?.id ?? null); }).catch(() => {}); }, [days]);
+  useEffect(() => { if (sel != null) api.get(`/stats/detail?channel_id=${encodeURIComponent(sel)}&days=${days}`).then((r) => setD(r.data)).catch(() => {}); }, [sel, days]);
+  const m = d?.summary;
+  return (
+    <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
+      <TopBar />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-3"><ChannelList rows={rows} sel={sel} setSel={setSel} /></div>
+        <div className="lg:col-span-9 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 data-testid="stats-title" className="text-lg font-semibold flex-1">{rows.find((r) => r.id === sel)?.title || "Статистика"}</h2>
+            {[7, 30, 90].map((n) => <button key={n} data-testid={`stats-days-${n}`} onClick={() => setDays(n)}
+              className={`text-[11px] px-2 py-1 border ${days === n ? "bg-white text-black border-white" : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"}`}>{n} дн.</button>)}
+          </div>
+          {m && (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <Kpi label="Сигналов" value={m.trades} testId="stats-kpi-trades" />
+              <Kpi label="Винрейт" value={m.wr == null ? "—" : `${fmt(m.wr, 1)}%`} cls={m.wr >= 55 ? "text-[#00E676]" : "text-[#F5A623]"} testId="stats-kpi-wr" />
+              <Kpi label="Без перекрытий" value={fmt(m.profit)} cls={m.profit >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"} />
+              <Kpi label="С перекрытиями" value={fmt(d.with_overlaps.profit)} cls={d.with_overlaps.profit >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"} />
+            </div>
+          )}
+          {d && (
+            <>
+              <Daily d={d} />
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><Hours d={d} /><Pairs d={d} /></div>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><Series d={d} /><Accuracy d={d} /></div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

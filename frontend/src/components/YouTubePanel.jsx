@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Youtube, Plus, Trash2, Mic, Upload } from "lucide-react";
-import { toast } from "sonner";
+import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -11,21 +11,14 @@ import { DialectDialog } from "@/components/DialectDialog";
 
 function VoiceLine({ c }) {
   const v = c.voice_state || {};
-  const [busy, setBusy] = useState(false);
-  const check = async () => {
-    setBusy(true);
-    const r = await call(() => api.post("/youtube/voice/check", { channel_id: c.id }));
-    setBusy(false);
-    if (r) (r.ok ? toast.success(`Субтитры (${r.lang}) читаются`, { description: r.sample }) : toast.error(r.error));
-  };
+  const on = (v.status || "").startsWith("слушаю");
   return (
     <div data-testid={`yt-voice-state-${c.id}`} className="pl-3.5 text-[10px] flex flex-col gap-0.5">
       <div className="flex items-center gap-2 text-zinc-400">
-        <Mic size={10} className={v.status === "слушаю" ? "text-[#00E676]" : ""} />
-        <span>{c.live ? v.status : "ждёт эфира"}{v.lang ? ` · ${v.lang}` : ""} · команд: {v.detections || 0} · выучено: {v.learned || 0}</span>
-        <button data-testid={`yt-voice-check-${c.id}`} onClick={check} disabled={busy} className="ml-auto border border-zinc-800 px-1 hover:text-white">{busy ? "..." : "проверить"}</button>
+        <Mic size={10} className={on ? "text-[#00E676]" : ""} />
+        <span>{c.live ? v.status : "ждёт эфира"} · команд: {v.detections || 0} · выучено: {v.learned || 0}</span>
+        <Link to="/listen" data-testid={`yt-listen-link-${c.id}`} className="ml-auto border border-zinc-800 px-1 hover:text-white">слушать эфир</Link>
       </div>
-      {v.error && <div className="text-[#FF9500]">{v.error}</div>}
       {v.last_text && <div className="text-zinc-500 italic line-clamp-2">«{v.last_text}»</div>}
     </div>
   );
@@ -113,8 +106,8 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />
           <Button data-testid="yt-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
         </div>
-        {(list.some((c) => c.voice) || settings?.has_yt_cookies) && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
-        <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает чат (владелец и модераторы). «Голос» — бот читает субтитры речи трейдера и понимает команды «открываю покупку», «перекрываемся» и т.п. Сигнал из чата старше 20 сек, из голоса — 45 сек пропускается.</p>
+        {settings?.has_yt_cookies && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
+        <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает чат (владелец и модераторы). «Голос» — бот слушает трейдера через вкладку «Слушать эфир» в Chrome и понимает команды «открываю покупку», «перекрываемся» и т.п. Сигнал из чата старше 20 сек, из голоса — 45 сек пропускается.</p>
       </div>
     </Panel>
   );

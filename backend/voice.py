@@ -277,8 +277,8 @@ class VoiceListener:
         await stream_captions(url, info["jar"], self.feed, lambda: not enabled())
         return "ended"
 
-    async def feed(self, ts: float, text: str) -> None:
-        words = new_words(self.tail, text)
+    async def feed(self, ts: float, text: str, dedupe: bool = True) -> None:
+        words = new_words(self.tail, text) if dedupe else text.split()
         if not words:
             return
         self.tail = (self.tail + words)[-40:]
@@ -319,3 +319,29 @@ class VoiceListener:
                         await self.fire(uid, det, ts, text)
         except Exception as e:
             log.warning("learn %s: %s", self.cid, e)
+
+
+BROWSER: dict = {}
+
+
+async def _browser_detect(uid: str, cid: str, det: dict, ts: float, text: str) -> None:
+    from engine import process_voice
+    asyncio.create_task(process_voice(uid, cid, det, ts, text))
+
+
+async def ingest(uid: str, cid: str, text: str, learn_on: bool) -> dict:
+    lst = BROWSER.get((uid, cid))
+    if not lst:
+        lst = BROWSER[(uid, cid)] = VoiceListener(cid, _browser_detect)
+    lst.users = [(uid, learn_on)]
+    lst.state.update(status="слушаю (вкладка браузера)", error=None, lang="ru", updated=time.time())
+    await lst.feed(time.time(), text, dedupe=False)
+    return lst.state
+
+
+def browser_state(uid: str, cid: str):
+    lst = BROWSER.get((uid, cid))
+    if lst and time.time() - lst.state.get("updated", 0) < 120:
+        return lst.state
+    return {"status": "ждёт вкладку «Слушать эфир»", "error": None, "detections": lst.state["detections"] if lst else 0,
+            "learned": lst.state["learned"] if lst else 0, "last_text": lst.state["last_text"] if lst else ""}

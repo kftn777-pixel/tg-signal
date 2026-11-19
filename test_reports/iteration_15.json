@@ -1,0 +1,18 @@
+{
+  "summary": "Tested only the backend for the YouTube unknown-asset guard. engine.known_asset returns True for EURUSD, GBPJPY, EURUSD_otc, BTCUSD, ETHUSD, XAUUSD, UKBRENT and EUR/USD, and False for BRAT, AAPL, '' and None. On the test user's YouTube channel, process_signal('bay ili sell brat') with the real AI parser gave status ignored, note 'Не сигнал'. With parse_signal monkeypatched to return BRAT/call, it gave status ignored, note 'Неизвестный актив «BRAT» — не сигнал', and parsed.is_signal stored as False. The guard only applies to YouTube: a manual signal with the patched BRAT asset still runs (status done, 'нет цены для BRAT'). Regressions pass: 'EUR/USD вверх 1 мин' on the YouTube channel gives status executing with an open EURUSD virtual trade; POST /api/signals/test 'EUR/USD вверх 3 мин' gives executing with an open trade; GET /api/youtube/channels, /api/sessions and /api/compare all return 200. Customer case (read only): admin user_d867dfde2593 has the signal 'bay ili sell brat' from 'Чингиз Шарипов' at 17:33, status done, parsed asset BRAT, note 'PocketOptionError Invalid asset'. That confirms the original bug. With the fix, the same parse is now ignored. 20/20 tests passed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter15_known_asset.py", "/app/test_reports/pytest/iter15.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "known_asset accepts any pair of two codes from the FX set (e.g. XAUXAG, RUBUAH) and crypto with no quote currency (e.g. 'BTC'). That is fine as a guard, but such assets can still reach Pocket Option and fail there as invalid.",
+    "The guard applies only to YouTube. Telegram and manual signals with an unknown asset still go to execute and fail at Pocket Option ('нет цены' plus an Invalid asset error). You could apply the same check to all sources.",
+    "The BRAT signal is stored with parsed.is_signal=False, so the original asset and direction are not marked anywhere in the stored record. That is minor and only matters for analytics."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter15_known_asset.py", "/app/backend/tests/iter15_check.py"],
+  "success_rate": {"backend": "100%", "frontend": "N/A (skipped per request)"},
+  "seed_data_creation": "No seed data. The test signals and trades created in-process for voicetest1 (user_7164cb0d225f) were deleted by id: 6 signals and 9 trades. One manual signal created through the API, 41054ede-2f59-4c35-bbbd-3b297a253d76 (a 3-minute virtual trade), was left to close normally. No changes were made to admin data.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "test_iter15_known_asset.py calls engine.process_signal inside the pytest process with its own Motor client. The execute() task started that way is destroyed when the event loop closes, so the signal stays 'executing'. Clean up by signal id after running it. Creating files under /app/backend makes uvicorn hot-reload, and in-flight trades then fail with 'прервано перезапуском сервера'. Put temporary scripts in /tmp. Do not trade on admin."
+}

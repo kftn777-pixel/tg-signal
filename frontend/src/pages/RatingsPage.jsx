@@ -39,14 +39,14 @@ export default function RatingsPage() {
         </div>
         <div className="lg:col-span-7">
           <Panel testId="rating-panel" title="Рейтинг каналов (все пользователи)" icon={Trophy}>
-            <p className="text-[11px] text-zinc-400 mb-2">По виртуальным сделкам с фиксированной ставкой, без перекрытий. Каналы с 10+ сделками выше.</p>
+            <p className="text-[11px] text-zinc-400 mb-2">По виртуальным сделкам с фиксированной ставкой, без перекрытий. Каналы с 10+ сделками выше. «Моя точность» — как часто отчёты трейдера совпали с рынком, только по вашим данным.</p>
             <div className="-mx-3 -mb-3 overflow-x-auto scroll-thin">
               <table className="w-full text-left text-xs font-mono tabular-nums">
                 <thead><tr className="border-b border-zinc-800">
-                  {["#", "Канал", "Польз.", "Сделок", "W/L", "WR", "ROI", ""].map((h) => <th key={h} className="label-x px-3 py-2">{h}</th>)}
+                  {["#", "Канал", "Польз.", "Сделок", "W/L", "WR", "ROI", "Моя точность", ""].map((h) => <th key={h} className="label-x px-3 py-2">{h}</th>)}
                 </tr></thead>
                 <tbody>
-                  {data.rating.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-zinc-500">[ НЕТ ДАННЫХ ]</td></tr>}
+                  {data.rating.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-zinc-500">[ НЕТ ДАННЫХ ]</td></tr>}
                   {data.rating.map((r, i) => (
                     <tr key={String(r.channel_id)} data-testid={`rating-row-${i}`} className="border-b border-zinc-800 hover:bg-zinc-900">
                       <td className="px-3 py-2 text-zinc-500">{i + 1}</td>
@@ -56,6 +56,8 @@ export default function RatingsPage() {
                       <td className="px-3 py-2">{r.wins}/{r.losses}</td>
                       <td className={`px-3 py-2 ${wrCls(r.winrate)}`}>{fmt(r.winrate, 1)}%</td>
                       <td className={`px-3 py-2 ${r.roi >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}`}>{r.roi > 0 ? "+" : ""}{fmt(r.roi, 1)}%</td>
+                      <td data-testid={`rating-accuracy-${i}`} className="px-3 py-2 text-zinc-300" title="Насколько отчёты трейдера совпали с рынком (по вашим сделкам, 90 дн.)">
+                        {r.my_accuracy?.match_rate != null ? `${fmt(r.my_accuracy.match_rate, 0)}% (${r.my_accuracy.reports})` : "—"}</td>
                       <td className="px-3 py-2">{r.link && <Button data-testid={`rating-add-${i}`} onClick={() => add(r).then(() => toast.message(r.title))} className={`${btnGhost} h-6 px-2`}>+</Button>}</td>
                     </tr>
                   ))}

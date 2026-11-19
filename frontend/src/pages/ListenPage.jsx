@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Radio } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
+import TopBar from "@/components/TopBar";
+import { Panel, StatusDot, btnPrimary, btnGhost } from "@/components/kit";
+
+const SR = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+function useRecognizer(onFinal, lang) {
+  const [on, setOn] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [err, setErr] = useState(null);
+  const rec = useRef(null);
+  const want = useRef(false);
+  const start = () => {
+    if (!SR) return setErr("Браузер не поддерживает распознавание речи — откройте страницу в Google Chrome");
+    const r = new SR();
+    r.lang = lang; r.continuous = true; r.interimResults = true;
+    r.onresult = (e) => {
+      let tmp = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript.trim();
+        if (e.results[i].isFinal) { if (t) onFinal.current(t); } else tmp += ` ${t}`;
+      }
+      setInterim(tmp.trim());
+    };
+    r.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") setErr(`Микрофон: ${e.error}`); };
+    r.onend = () => { if (want.current) { try { r.start(); } catch { /* restarting */ } } else setOn(false); };
+    rec.current = r; want.current = true; setErr(null);
+    r.start(); setOn(true);
+  };
+  const stop = () => { want.current = false; rec.current?.stop(); setOn(false); };
+  useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
+  return { on, interim, err, start, stop };
+}
+
+export default function ListenPage() {
+  const [chans, setChans] = useState([]);
+  const [pick, setPick] = useState("auto");
+  const [lang, setLang] = useState("ru-RU");
+  const [log, setLog] = useState([]);
+  const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice)); } catch { /* ignore */ } }, []);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  const target = pick === "auto" ? chans.find((c) => c.live && c.video_id) : chans.find((c) => c.id === pick);
+  const send = useRef(() => {});
+  send.current = async (text) => {
+    if (!target?.live) return;
+    setLog((l) => [{ t: new Date().toLocaleTimeString(), text, ch: target.title }, ...l].slice(0, 40));
+    try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text }); } catch { /* ignore */ }
+  };
+  const r = useRecognizer(send, lang);
+  return (
+    <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
+      <TopBar />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 flex flex-col gap-4">
+          <Panel testId="listen-player" title="Эфир" icon={Radio}>
+            {target?.live && target.video_id ? (
+              <iframe data-testid="listen-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media"
+                src={`https://www.youtube.com/embed/${target.video_id}?autoplay=1`} />
+            ) : (
+              <div data-testid="listen-waiting" className="aspect-video grid place-items-center border border-zinc-800 text-xs text-zinc-500 font-mono">
+                [ ЖДУ ЭФИР {pick === "auto" ? "ЛЮБОГО КАНАЛА С ГОЛОСОМ" : target?.title} — ОТКРОЮ САМ ]
+              </div>
+            )}
+          </Panel>
+          <Panel testId="listen-log" title="Что услышал бот" icon={Mic}>
+            {r.interim && <div data-testid="listen-interim" className="text-xs text-zinc-400 italic mb-1">… {r.interim}</div>}
+            <div className="flex flex-col gap-1 max-h-72 overflow-y-auto scroll-thin text-xs">
+              {log.length === 0 && <span className="text-zinc-500 font-mono">[ ПОКА ТИШИНА ]</span>}
+              {log.map((x, i) => <div key={i} className="border-b border-zinc-900 pb-1"><span className="font-mono text-zinc-500 mr-2">{x.t}</span>{x.text}</div>)}
+            </div>
+          </Panel>
+        </div>
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          <Panel testId="listen-controls" title="Прослушивание" icon={r.on ? Mic : MicOff}>
+            <div className="flex flex-col gap-2 text-xs">
+              <label className="label-x">Канал</label>
+              <select data-testid="listen-channel-select" value={pick} onChange={(e) => setPick(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
+                <option value="auto">Авто — первый канал в эфире</option>
+                {chans.map((c) => <option key={c.id} value={c.id}>{c.title}{c.live ? " · В ЭФИРЕ" : ""}</option>)}
+              </select>
+              <label className="label-x">Язык трейдера</label>
+              <select data-testid="listen-lang-select" value={lang} disabled={r.on} onChange={(e) => setLang(e.target.value)} className="h-8 bg-zinc-950 border border-zinc-800 px-2">
+                <option value="ru-RU">Русский</option><option value="en-US">English</option><option value="uk-UA">Українська</option>
+              </select>
+              {r.on
+                ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
+                : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
+              {r.err && <div data-testid="listen-error" className="text-[#FF9500]">{r.err}</div>}
+              <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (target?.live ? "on" : "wait") : "off"} />
+                {r.on ? (target?.live ? `Слушаю: ${target.title}` : "Микрофон включён, жду эфир") : "Выключено"}</div>
+              <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
+                {chans.length === 0 && <span className="text-zinc-500">Включите «голос» у YouTube-каналов на панели.</span>}
+                {chans.map((c) => (
+                  <div key={c.id} data-testid={`listen-ch-${c.id}`} className="flex items-center gap-2">
+                    <StatusDot state={c.live ? "on" : "off"} /><span className="flex-1 truncate">{c.title}</span>
+                    <span className="font-mono text-zinc-400">команд {c.voice_state?.detections || 0}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Panel>
+          <Panel testId="listen-help" title="Как это работает">
+            <ul className="text-[11px] text-zinc-400 leading-relaxed list-disc pl-4 flex flex-col gap-1">
+              <li>YouTube не отдаёт звук нашему серверу, поэтому слушает ваш браузер Chrome. Распознавание бесплатное.</li>
+              <li>Оставьте эту вкладку открытой. Когда у канала начнётся эфир, бот сам откроет его здесь.</li>
+              <li>Chrome слышит через микрофон: включите звук колонок или выберите «Стерео микшер» (Windows) / BlackHole (Mac) как микрофон — так точнее.</li>
+              <li>Бот распознаёт команды трейдера («работаем по евро доллар», «открываю покупку», «перекрываемся») и ставит по сессии канала. Словарь трейдера дополняется сам.</li>
+            </ul>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
