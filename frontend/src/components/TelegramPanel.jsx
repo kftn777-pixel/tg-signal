@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, call } from "@/lib/api";
 import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
+import { ScheduleButton } from "@/components/ScheduleButton";
 
 function KeysForm({ settings, f, setF }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -202,6 +203,7 @@ function ChannelManager({ selected, refresh }) {
               className="h-6 bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-200">
               <option value="auto">Авто</option><option value="session">Сессии</option><option value="ai">ИИ</option>
             </select>
+            <ScheduleButton c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Расписание сохранено")} />
             <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />

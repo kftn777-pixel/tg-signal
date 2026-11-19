@@ -1,12 +1,13 @@
 import uuid
 import asyncio
-from typing import List, Optional
+from typing import List, Optional, Annotated
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from db import db, iso, get_settings, update_settings, get_config, STRATEGIES
 from auth import get_current_user, require_admin
 from hub import tg_for
 import yt_monitor
+import voice
 
 router = APIRouter(prefix="/api")
 
@@ -34,6 +35,11 @@ class YtItem(BaseModel):
     preset: Optional[dict] = None
     preset_enabled: bool = False
     merge_with: Optional[int] = None
+    voice: bool = False
+    learn: bool = True
+    parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
+    schedule: str = Field("always", pattern="^(always|auto|custom)$")
+    hours: List[Annotated[int, Field(ge=0, le=23)]] = []
 
 
 class YtListIn(BaseModel):
@@ -66,7 +72,114 @@ async def yt_add(body: YtAddIn, u: dict = Depends(get_current_user)):
 
 @router.put("/youtube/channels")
 async def yt_put(body: YtListIn, u: dict = Depends(get_current_user)):
-    return {"channels": await _save_yt(u["user_id"], [c.model_dump() for c in body.channels])}
+    old = {c["id"]: c for c in (await get_settings(u["user_id"]))["yt_channels"]}
+    return {"channels": await _save_yt(u["user_id"], [{**old.get(c.id, {}), **c.model_dump(exclude_unset=True)} for c in body.channels])}
+
+
+class CookiesIn(BaseModel):
+    cookies: str = Field(min_length=20, max_length=200000)
+
+
+@router.put("/youtube/cookies")
+async def yt_cookies(body: CookiesIn, u: dict = Depends(get_current_user)):
+    lines = [x for x in body.cookies.splitlines() if x.strip() and not x.startswith("#")]
+    if not any("youtube.com" in x and len(x.split("\t")) >= 7 for x in lines):
+        raise HTTPException(400, "Это не файл cookies YouTube (нужен формат Netscape cookies.txt)")
+    await update_settings(u["user_id"], {"yt_cookies": body.cookies})
+    await yt_monitor.sync(yt_monitor.fan_out)
+    return {"ok": True, "lines": len(lines)}
+
+
+@router.delete("/youtube/cookies")
+async def yt_cookies_del(u: dict = Depends(get_current_user)):
+    await update_settings(u["user_id"], {"yt_cookies": ""})
+    return {"ok": True}
+
+
+async def _my_yt(uid: str, cid: str) -> dict:
+    s = await get_settings(uid)
+    ch = next((c for c in s["yt_channels"] if c["id"] == cid), None)
+    if not ch:
+        raise HTTPException(404, "YouTube-канал не найден")
+    return ch
+
+
+class VoiceCheckIn(BaseModel):
+    channel_id: str
+
+
+@router.post("/youtube/voice/check")
+async def voice_check(body: VoiceCheckIn, u: dict = Depends(get_current_user)):
+    ch = await _my_yt(u["user_id"], body.channel_id)
+    vid = await yt_monitor.find_live(ch["url"])
+    if not vid:
+        return {"ok": False, "error": "Сейчас нет прямого эфира — проверка возможна только во время трансляции"}
+    s = await get_settings(u["user_id"])
+    texts = []
+    try:
+        info = await asyncio.to_thread(voice.extract_captions, vid, s.get("yt_cookies") or "")
+        if not info["pick"]:
+            return {"ok": False, "error": "У эфира нет субтитров"}
+
+        async def grab(ts, t):
+            texts.append(t)
+        await asyncio.wait_for(voice.stream_captions(info["pick"][1], info["jar"], grab, lambda: bool(texts)), 30)
+    except asyncio.TimeoutError:
+        pass
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
+    return {"ok": bool(texts), "lang": info["pick"][0], "sample": " ".join(texts)[:400], "error": None if texts else "Субтитры пока пустые"}
+
+
+@router.get("/youtube/dialect")
+async def dialect_list(channel_id: str, u: dict = Depends(get_current_user)):
+    await _my_yt(u["user_id"], channel_id)
+    rows = await db.dialects.find({"channel_id": channel_id}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return {"rules": rows, "builtin": len(voice.BUILTIN)}
+
+
+class RuleIn(BaseModel):
+    channel_id: str
+    phrase: str = Field(min_length=2, max_length=40)
+    meaning: str
+
+
+@router.post("/youtube/dialect")
+async def dialect_add(body: RuleIn, u: dict = Depends(get_current_user)):
+    await _my_yt(u["user_id"], body.channel_id)
+    m = body.meaning.strip()
+    m = m.upper() if voice.PAIR_TOKEN.match(m.upper()) or m.upper() == "OTC" else m.lower()
+    if not voice.valid_meaning(m):
+        raise HTTPException(400, "Значение: вверх, вниз, вход, перекрытие, пара, стоп, OTC, пара вида EUR/USD или «1 мин» / «30 сек»")
+    return await voice.add_rule(body.channel_id, body.phrase, m, "user")
+
+
+@router.delete("/youtube/dialect/{rule_id}")
+async def dialect_del(rule_id: str, u: dict = Depends(get_current_user)):
+    r = await db.dialects.find_one({"id": rule_id}, {"_id": 0})
+    if not r:
+        raise HTTPException(404, "Правило не найдено")
+    await _my_yt(u["user_id"], r["channel_id"])
+    await db.dialects.delete_one({"id": rule_id})
+    voice._rules_cache.pop(r["channel_id"], None)
+    return {"ok": True}
+
+
+class VoiceParseIn(BaseModel):
+    channel_id: str
+    text: str = Field(min_length=1, max_length=2000)
+    execute: bool = False
+
+
+@router.post("/youtube/voice/parse")
+async def voice_parse(body: VoiceParseIn, u: dict = Depends(get_current_user)):
+    from engine import process_voice
+    await _my_yt(u["user_id"], body.channel_id)
+    res = voice.analyze(body.text, await voice.get_rules(body.channel_id))
+    if body.execute and res["detection"]:
+        import time as _t
+        res["signals"] = await process_voice(u["user_id"], body.channel_id, res["detection"], _t.time(), body.text, force=True)
+    return res
 
 
 # Ratings

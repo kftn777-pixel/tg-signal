@@ -10,6 +10,8 @@ import TradesTable from "@/components/TradesTable";
 import ChannelStats from "@/components/ChannelStats";
 import YouTubePanel from "@/components/YouTubePanel";
 import OptimizerPanel from "@/components/OptimizerPanel";
+import SessionJournal from "@/components/SessionJournal";
+import TraderCompare from "@/components/TraderCompare";
 
 function useDashboard() {
   const [data, setData] = useState({ status: null, settings: null, signals: [], trades: [], stats: null, channels: [] });
@@ -39,13 +41,15 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         <aside className="md:col-span-4 lg:col-span-3 flex flex-col gap-4">
           <TelegramPanel status={status} settings={settings} refresh={refresh} />
-          <YouTubePanel tgChannels={status?.telegram?.channels || []} />
+          <YouTubePanel tgChannels={status?.telegram?.channels || []} settings={settings} refresh={refresh} />
           <PocketPanel status={status} settings={settings} refresh={refresh} />
           <BotPanel status={status} settings={settings} refresh={refresh} />
         </aside>
         <main className="md:col-span-8 lg:col-span-9 flex flex-col gap-4">
           <VirtualDemo stats={stats} refresh={refresh} />
           <ChannelStats rows={channels} />
+          <SessionJournal />
+          <TraderCompare />
           <OptimizerPanel />
           <SignalFeed signals={signals} refresh={refresh} />
         </main>

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from db import db, get_settings, update_settings, now, iso, STRATEGIES
 from signal_parser import parse_signal
-from session_parser import parse_session
+from session_parser import parse_session, parse_report
 from hub import po_for, tg_for
 from auth import access_info
 import prices
@@ -79,19 +79,53 @@ def channel_meta(s: dict, chat_id):
 
 
 MAX_DELAY = 20
+MAX_DELAY_VOICE = 45
 
 
-async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) -> dict:
+def linked_ids(s: dict, chat_id) -> list:
+    ids = {chat_id}
+    for c in s["tg_channels"] + s.get("yt_channels", []):
+        if c["id"] == chat_id and c.get("merge_with"):
+            ids.add(c["merge_with"])
+        if c.get("merge_with") == chat_id:
+            ids.add(c["id"])
+    return list(ids)
+
+
+async def attach_report(uid: str, sig: dict, rep: dict, s: dict):
+    prev = await db.signals.find_one(
+        {"user_id": uid, "channel_id": {"$in": linked_ids(s, sig["channel_id"])}, "parsed.is_signal": True,
+         "status": {"$in": ["executing", "done"]}, "trader_result": {"$exists": False},
+         "received_at": {"$gte": iso(now() - timedelta(minutes=15))}}, {"_id": 0}, sort=[("received_at", -1)])
+    if prev:
+        await set_signal(prev["id"], trader_result={**rep, "text": sig["text"][:100], "at": iso()})
+    return prev
+
+
+async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, extra: dict = None) -> dict:
     s = await get_settings(uid)
     ch = channel_meta(s, chat_id)
     s = effective(s, ch)
     title = ch["title"] if ch else ("Ручной тест" if chat_id is None else str(chat_id))
     sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": title, "channel_id": chat_id,
            "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
-           "received_at": iso(), "status": "parsing", "parsed": None, "note": ""}
+           "received_at": iso(), "status": "parsing", "parsed": None, "note": "", **(extra or {})}
     await db.signals.insert_one(dict(sig))
     mode = (ch or {}).get("parse_mode", "auto")
+    rp = parse_report(text) if chat_id is not None else None
+    prev = await attach_report(uid, sig, rp, s) if rp else None
     sp = parse_session(text) if mode != "ai" else None
+    max_delay = MAX_DELAY_VOICE if sig.get("origin") == "voice" else MAX_DELAY
+    if sp and sp["type"] == "open" and captured_at and now().timestamp() - captured_at > max_delay:
+        note = f"Опоздание {int(now().timestamp() - captured_at)} сек (> {max_delay}) — пропущено"
+        await set_signal(sig["id"], status="skipped", parsed={"is_signal": False, "session": sp}, note=note)
+        return {**sig, "status": "skipped", "note": note}
+    if rp and (not sp or sp["type"] == "stop"):
+        tr = "плюс" if rp["result"] == "win" else "минус"
+        note = f"Отчёт трейдера: {tr}" + (f" → {prev['parsed']['asset']} {prev['received_at'][11:16]}" if prev else " (нет сделки за 15 мин)")
+        if not sp:
+            await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "report": rp}, note=note)
+            return {**sig, "status": "ignored", "note": note}
     if sp:
         return await handle_session(uid, sig, sp, s, ch)
     if mode == "session":
@@ -107,8 +141,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) ->
 
     if captured_at and (parsed.get("is_overlap") or parsed.get("is_signal")):
         delay = now().timestamp() - captured_at
-        if delay > MAX_DELAY:
-            note = f"Опоздание {int(delay)} сек (> {MAX_DELAY}) — пропущено"
+        if delay > max_delay:
+            note = f"Опоздание {int(delay)} сек (> {max_delay}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed=parsed, note=note)
             return {**sig, "status": "skipped", "note": note}
     if sig["source"] == "youtube" and parsed.get("is_signal"):
@@ -158,13 +192,28 @@ def msk_now(s: dict) -> datetime:
 async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     key = {"user_id": uid, "channel_key": str((ch or {}).get("merge_with") or sig["channel_id"])}
     note = None
+    old = await db.channel_sessions.find_one(key, {"_id": 0, "log_id": 1})
+    log_id = (old or {}).get("log_id")
     if sp["type"] == "pair":
-        await db.channel_sessions.update_one(key, {"$set": {**key, "asset": sp["asset"], "otc": sp["otc"], "step": 0,
-                                                            "last_signal_id": None, "executed": {}, "gen": 0}}, upsert=True)
+        if log_id:
+            await close_session_log(log_id, "новая пара")
+        log_id = str(uuid.uuid4())
+        await db.session_log.insert_one({"id": log_id, "user_id": uid, "channel_key": key["channel_key"], "channel_id": sig["channel_id"],
+                                         "title": sig["channel"], "asset": sp["asset"], "otc": sp["otc"], "started_at": iso(),
+                                         "ended_at": None, "end_reason": None})
+        await db.channel_sessions.update_one(key, {"$set": {**key, "asset": sp["asset"], "otc": sp["otc"], "step": 0, "log_id": log_id,
+                                                            "last_signal_id": None, "executed": {}, "gen": 0, "updated_at": iso()}}, upsert=True)
         note = f"Сессия: пара {sp['asset']}{' OTC' if sp['otc'] else ''}"
     elif sp["type"] == "stop":
-        await db.channel_sessions.update_one(key, {"$set": {"step": 0, "last_signal_id": None}, "$inc": {"gen": 1}})
-        note = "Сессия: фиксация/стоп — серия сброшена"
+        upd = {"$set": {"step": 0, "last_signal_id": None, "updated_at": iso()}, "$inc": {"gen": 1}}
+        if sp.get("end"):
+            upd["$set"]["asset"] = None
+            if log_id:
+                await close_session_log(log_id, "трейдер завершил сессию")
+        await db.channel_sessions.update_one(key, upd)
+        note = "Сессия завершена" if sp.get("end") else "Сессия: фиксация/стоп — серия сброшена"
+    if log_id:
+        await set_signal(sig["id"], session_id=log_id)
     if note:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note=note)
         return {**sig, "status": "ignored", "note": note}
@@ -179,7 +228,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
         if (sess.get("executed") or {}).get(mkey) == sp["direction"]:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
         else:
-            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch)
+            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"))
     else:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
     if sp.get("plan_win") or sp.get("plan_loss"):
@@ -189,8 +238,12 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     return result
 
 
-async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch) -> dict:
-    p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": 60,
+async def close_session_log(log_id: str, reason: str) -> None:
+    await db.session_log.update_one({"id": log_id, "ended_at": None}, {"$set": {"ended_at": iso(), "end_reason": reason}})
+
+
+async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None) -> dict:
+    p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": expiry or 60,
          "entry_time": None, "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "session": True}
     step = 0
     if overlap and sess.get("last_signal_id"):
@@ -202,7 +255,7 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch) 
         p["overlap"] = {"prev_signal_id": sess["last_signal_id"], "multiplier": s["mg_multiplier"], "depth": step}
     price, _ = await prices.get_price(po_for(uid), p["po_asset"], p["asset"])
     await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": price,
-                                                        "last_direction": direction, "last_minute": minute,
+                                                        "last_direction": direction, "last_minute": minute, "updated_at": iso(),
                                                         f"executed.{msk_now(s).strftime('%Y%m%d')}{minute.replace(':', '')}": direction}})
     await set_signal(sig["id"], status="executing", parsed=p)
     asyncio.create_task(execute(uid, sig["id"], p, ch))
@@ -237,9 +290,31 @@ async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
         return
     text = f"[план {plan_t}] {'вверх' if plan['direction'] == 'call' else 'вниз'}{' · перекрытие' if plan.get('overlap') else ''}"
     sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": origin["channel"], "channel_id": origin["channel_id"],
-           "source": origin["source"], "received_at": iso(), "status": "parsing", "parsed": None, "note": "Авто по плану канала"}
+           "source": origin["source"], "received_at": iso(), "status": "parsing", "parsed": None, "note": "Авто по плану канала",
+           "session_id": sess.get("log_id")}
     await db.signals.insert_one(dict(sig))
     await session_trade(uid, sig, sess, key, plan["direction"], bool(plan.get("overlap")), plan_t, s, ch)
+
+
+async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False) -> list:
+    s = await get_settings(uid)
+    ch = channel_meta(s, cid)
+    if not ch or not (ch.get("voice") or force):
+        return []
+    key = {"user_id": uid, "channel_key": str(ch.get("merge_with") or cid)}
+    extra = {"origin": "voice", "transcript": transcript[-300:]}
+    out = []
+    if det.get("asset"):
+        sess = await db.channel_sessions.find_one(key, {"_id": 0, "asset": 1, "otc": 1})
+        if not sess or sess.get("asset") != det["asset"] or bool(sess.get("otc")) != bool(det.get("otc")):
+            a = det["asset"]
+            out.append(await process_signal(uid, f"{a[:3]}/{a[3:]}{' OTC' if det.get('otc') else ''}", cid, captured_at=ts, extra=extra))
+    if det["kind"] == "open":
+        e = det.get("expiry")
+        text = (f"открыл {'перекрытие ' if det.get('overlap') else ''}{'покупку' if det['direction'] == 'call' else 'продажу'}"
+                + (f" {e // 60} мин" if e and e % 60 == 0 else f" {e} сек" if e else ""))
+        out.append(await process_signal(uid, text, cid, captured_at=ts, extra=extra))
+    return out
 
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
@@ -249,7 +324,7 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
         await set_signal(sig_id, status="skipped", note=skip)
         return
     await set_signal(sig_id, status="executing")
-    ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None,
+    ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None, "ch": ch,
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0}
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
@@ -386,6 +461,11 @@ async def run_real(ctx: dict, p: dict, s: dict):
         return "Pocket Option: автоторговля выключена"
     if not ctx["real_enabled"]:
         return "Pocket Option: ставки для этого канала выключены"
+    if ctx["ch"]:
+        from journal import schedule_block
+        block = await schedule_block(uid, ctx["ch"], s)
+        if block:
+            return f"Pocket Option: {block}"
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not access_info(user)["full_access"]:
         return "Pocket Option: нужна подписка"

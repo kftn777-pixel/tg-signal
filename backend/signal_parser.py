@@ -48,12 +48,36 @@ def expiry_from_text(text: str):
     return total or None
 
 
+PAIR_RX = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*/\s*([A-Z]{3})(?![A-Za-z])")
+OTC_RX = re.compile(r"OTC|ОТС", re.I)
+SKIP_RX = re.compile(r"перекр|догон|martingale|\bx\d|итог|результат|\bwin\b|\bloss\b|плюс|минус|отч[её]т", re.I)
+ENTRY_RX = re.compile(r"(?:вход|в|at|entry)\s*(\d{1,2}):(\d{2})", re.I)
+CALL_WORDS = ("вверх", "выше", "call", "up", "buy", "покуп", "🔼", "⬆", "📈")
+
+
+def quick_parse(text: str):
+    """Deterministic fast path for plain «PAIR direction expiry» signals."""
+    if len(text) > 200 or SKIP_RX.search(text):
+        return None
+    m, d = PAIR_RX.search(text), DIR_WORD.search(text)
+    if not m or not d:
+        return None
+    w = d.group(1).lower()
+    e = ENTRY_RX.search(text)
+    return {"is_signal": True, "asset": m.group(1) + m.group(2), "otc": bool(OTC_RX.search(text)),
+            "direction": "call" if w.startswith(CALL_WORDS) else "put", "expiry_seconds": expiry_from_text(text),
+            "entry_time": f"{int(e.group(1)):02d}:{e.group(2)}" if e else None}
+
+
 def _extract_json(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     return json.loads(text[start:end + 1])
 
 
 async def parse_signal(text: str) -> dict:
+    q = quick_parse(text)
+    if q:
+        return q
     chat = LlmChat(
         api_key=os.environ["EMERGENT_LLM_KEY"],
         session_id=f"parse-{uuid.uuid4()}",

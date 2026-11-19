@@ -4,7 +4,7 @@ import os
 import re
 from contextlib import suppress
 from datetime import timedelta
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Annotated
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +20,7 @@ import engine
 import yt_monitor
 from extras import router as extras_router, register_channel
 from optimizer import router as optimizer_router
+from journal import router as journal_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -34,11 +35,13 @@ INDEXES = {
                IndexModel([("user_id", ASCENDING), ("kind", ASCENDING), ("opened_at", DESCENDING)], name="user_kind_opened"),
                IndexModel([("status", ASCENDING)], name="status")],
     "virtual_accounts": [IndexModel([("user_id", ASCENDING), ("strategy", ASCENDING)], name="user_strategy", unique=True)],
+    "session_log": [IndexModel([("user_id", ASCENDING), ("started_at", DESCENDING)], name="user_started")],
+    "dialects": [IndexModel([("channel_id", ASCENDING), ("phrase", ASCENDING)], name="channel_phrase")],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
                IndexModel([("status", ASCENDING), ("method", ASCENDING)], name="status_method")],
 }
 
-SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real"]
+SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real", "yt_cookies"]
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
@@ -90,6 +93,8 @@ class ChannelItem(BaseModel):
     preset: Optional[dict] = None
     preset_enabled: bool = False
     parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
+    schedule: str = Field("always", pattern="^(always|auto|custom)$")
+    hours: List[Annotated[int, Field(ge=0, le=23)]] = []
 
 
 class ChannelsIn(BaseModel):
@@ -259,8 +264,10 @@ async def _save_channels(uid: str, channels: list) -> list:
 
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
-    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult,
-              "preset": c.preset, "preset_enabled": c.preset_enabled, "parse_mode": c.parse_mode} for c in body.channels]
+    old = {c["id"]: c for c in (await get_settings(uid_of(u)))["tg_channels"]}
+    chans = [{**old.get(c.id, {}), **c.model_dump(exclude_unset=True)} for c in body.channels]
+    for c in chans:
+        c["title"] = c.get("title") or str(c["id"])
     for c in chans:
         await register_channel(c["id"], c["title"], "telegram")
     return {"channels": await _save_channels(uid_of(u), chans)}
@@ -519,6 +526,7 @@ app.include_router(api)
 app.include_router(admin)
 app.include_router(extras_router)
 app.include_router(optimizer_router)
+app.include_router(journal_router)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])

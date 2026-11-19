@@ -1,10 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
-import { Youtube, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Youtube, Plus, Trash2, Mic, Upload } from "lucide-react";
+import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { Panel, StatusDot, inputCls, btnGhost } from "@/components/kit";
+import { ScheduleButton } from "@/components/ScheduleButton";
+import { DialectDialog } from "@/components/DialectDialog";
+
+function VoiceLine({ c }) {
+  const v = c.voice_state || {};
+  const [busy, setBusy] = useState(false);
+  const check = async () => {
+    setBusy(true);
+    const r = await call(() => api.post("/youtube/voice/check", { channel_id: c.id }));
+    setBusy(false);
+    if (r) (r.ok ? toast.success(`Субтитры (${r.lang}) читаются`, { description: r.sample }) : toast.error(r.error));
+  };
+  return (
+    <div data-testid={`yt-voice-state-${c.id}`} className="pl-3.5 text-[10px] flex flex-col gap-0.5">
+      <div className="flex items-center gap-2 text-zinc-400">
+        <Mic size={10} className={v.status === "слушаю" ? "text-[#00E676]" : ""} />
+        <span>{c.live ? v.status : "ждёт эфира"}{v.lang ? ` · ${v.lang}` : ""} · команд: {v.detections || 0} · выучено: {v.learned || 0}</span>
+        <button data-testid={`yt-voice-check-${c.id}`} onClick={check} disabled={busy} className="ml-auto border border-zinc-800 px-1 hover:text-white">{busy ? "..." : "проверить"}</button>
+      </div>
+      {v.error && <div className="text-[#FF9500]">{v.error}</div>}
+      {v.last_text && <div className="text-zinc-500 italic line-clamp-2">«{v.last_text}»</div>}
+    </div>
+  );
+}
 
 function Row({ c, save, list, tgChannels }) {
   const upd = (patch) => save(list.map((x) => (x.id === c.id ? { ...x, ...patch } : x)));
@@ -16,9 +41,10 @@ function Row({ c, save, list, tgChannels }) {
         <span className="text-[10px] font-mono text-zinc-400">{c.live ? "В ЭФИРЕ" : "нет эфира"}</span>
         <button data-testid={`yt-remove-${c.id}`} onClick={() => save(list.filter((x) => x.id !== c.id))} className="text-zinc-500 hover:text-[#FF3B30]"><Trash2 size={13} /></button>
       </div>
-      <div className="flex items-center gap-3 text-[10px] text-zinc-400 pl-3.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400 pl-3.5">
         <label className="flex items-center gap-1">PO <Switch data-testid={`yt-real-${c.id}`} checked={c.real !== false} onCheckedChange={(v) => upd({ real: v })} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
         <label className="flex items-center gap-1">весь чат <Switch data-testid={`yt-chatall-${c.id}`} checked={!!c.chat_all} onCheckedChange={(v) => upd({ chat_all: v })} className="scale-75" /></label>
+        <label className="flex items-center gap-1">голос <Switch data-testid={`yt-voice-${c.id}`} checked={!!c.voice} onCheckedChange={(v) => upd({ voice: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
         <label className="flex items-center gap-0.5">×<input data-testid={`yt-mult-${c.id}`} defaultValue={c.mult ?? 1}
           onBlur={(e) => { const n = Number(e.target.value.replace(",", ".")); if (n > 0 && n <= 20 && n !== c.mult) upd({ mult: n }); }}
           className="w-9 h-5 bg-zinc-950 border border-zinc-800 text-center font-mono text-zinc-100" /></label>
@@ -28,21 +54,47 @@ function Row({ c, save, list, tgChannels }) {
           <option value="">без связи с TG</option>
           {tgChannels.map((t) => <option key={t.id} value={t.id}>= {t.title}</option>)}
         </select>
+        <ScheduleButton c={c} onSave={upd} />
+        <DialectDialog c={c} onToggleLearn={(v) => upd({ learn: v })} />
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
       </div>
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}
+      {c.voice && <VoiceLine c={c} />}
     </div>
   );
 }
 
-export default function YouTubePanel({ tgChannels = [] }) {
+function CookiesBox({ has, refresh }) {
+  const ref = useRef(null);
+  const upload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (await call(() => api.put("/youtube/cookies", { cookies: await file.text() }), "Cookies YouTube сохранены")) refresh();
+  };
+  const remove = async () => { await call(() => api.delete("/youtube/cookies"), "Cookies удалены"); refresh(); };
+  return (
+    <div data-testid="yt-cookies-box" className="border border-zinc-800 p-2 flex flex-col gap-1 text-[11px]">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-zinc-300">Cookies YouTube: <b data-testid="yt-cookies-status" className={has ? "text-[#00E676]" : "text-zinc-500"}>{has ? "загружены" : "нет"}</b></span>
+        <input ref={ref} type="file" accept=".txt,text/plain" className="hidden" data-testid="yt-cookies-file" onChange={upload} />
+        <Button data-testid="yt-cookies-upload" onClick={() => ref.current?.click()} className={`${btnGhost} h-6 px-2`}><Upload size={11} className="mr-1" />{has ? "обновить" : "загрузить"}</Button>
+        {has && <button data-testid="yt-cookies-delete" onClick={remove} className="text-zinc-500 hover:text-[#FF3B30]"><Trash2 size={12} /></button>}
+      </div>
+      <p className="text-zinc-500 leading-snug">Нужны, чтобы бот читал субтитры (голос) эфира. В браузере войдите в YouTube → расширение «Get cookies.txt LOCALLY» → экспорт для youtube.com → загрузите файл сюда. Лучше использовать отдельный Google-аккаунт.</p>
+    </div>
+  );
+}
+
+export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
   const [list, setList] = useState([]);
   const [link, setLink] = useState("");
   const load = useCallback(async () => {
     try { setList((await api.get("/youtube/channels")).data); } catch { /* ignore */ }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
-  const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null, preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null });
+  const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null,
+    preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null, voice: !!c.voice, learn: c.learn !== false, schedule: c.schedule || "always", hours: c.hours || [] });
   const save = async (next) => { await call(() => api.put("/youtube/channels", { channels: next.map(strip) })); load(); };
   const add = async () => {
     const r = await call(() => api.post("/youtube/channels/add", { link }), "YouTube-канал добавлен");
@@ -60,7 +112,8 @@ export default function YouTubePanel({ tgChannels = [] }) {
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />
           <Button data-testid="yt-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
         </div>
-        <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает его чат. По умолчанию — только сообщения владельца и модераторов. Сигнал старше 20 сек пропускается.</p>
+        {list.some((c) => c.voice) && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
+        <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает чат (владелец и модераторы). «Голос» — бот читает субтитры речи трейдера и понимает команды «открываю покупку», «перекрываемся» и т.п. Сигнал из чата старше 20 сек, из голоса — 45 сек пропускается.</p>
       </div>
     </Panel>
   );
