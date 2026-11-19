@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api, call, fmt, fmtDate } from "@/lib/api";
 import TopBar from "@/components/TopBar";
 import { METHOD_LABELS, STATUS_LABELS } from "@/pages/BillingPage";
+import { SupportInbox, FeedbackList, RecommendedEditor } from "@/components/AdminExtras";
 import { Panel, Field, inputCls, btnPrimary, btnGhost } from "@/components/kit";
 
 function ConfigPanel({ cfg, reload }) {
@@ -115,8 +116,9 @@ export default function AdminPage() {
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-5">{cfg && <ConfigPanel cfg={cfg} reload={load} />}</div>
+        <div className="lg:col-span-5 flex flex-col gap-4">{cfg && <ConfigPanel cfg={cfg} reload={load} />}<RecommendedEditor /><FeedbackList /></div>
         <div className="lg:col-span-7 flex flex-col gap-4">
+          <SupportInbox />
           <UsersPanel users={users} reload={load} />
           <OrdersPanel orders={orders} />
         </div>

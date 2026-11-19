@@ -29,7 +29,7 @@ function StratCard({ k, d, start }) {
 }
 
 export default function VirtualDemo({ stats, refresh }) {
-  const start = stats?.start_balance ?? 1000;
+  const start = stats?.start_balance ?? 50000;
   const reset = async () => {
     if (!window.confirm("Сбросить виртуальные счета и историю?")) return;
     await call(() => api.post("/virtual/reset"), "Виртуальные счета сброшены");

@@ -17,6 +17,7 @@ DEFAULT_SETTINGS = {
     "tg_phone": "",
     "tg_session": "",
     "tg_channels": [],
+    "yt_channels": [],
     "po_ssid_demo": "",
     "po_ssid_real": "",
     "po_account": "demo",
@@ -36,7 +37,7 @@ DEFAULT_SETTINGS = {
     "notify_virtual": False,
     "default_expiry": 60,
     "signal_tz": "Europe/Moscow",
-    "virtual_start_balance": 1000.0,
+    "virtual_start_balance": 50000.0,
     "virtual_payout": 85,
 }
 
@@ -48,6 +49,14 @@ DEFAULT_CONFIG = {
     },
     "trial_days": 3,
     "trc20_wallet": "",
+    "recommended": [
+        {"kind": "youtube", "title": "Batman Trader", "link": "https://www.youtube.com/watch?v=XQe-oIb_KCY", "note": "Live-торговля Pocket Option"},
+        {"kind": "youtube", "title": "Rolan Best Strategy", "link": "https://www.youtube.com/watch?v=h-cCgJXf-xs", "note": "Бесплатные сигналы"},
+        {"kind": "youtube", "title": "Dasha Trade Live", "link": "https://www.youtube.com/watch?v=lmoBOyxtBH0", "note": "Сигналы Pocket Option"},
+        {"kind": "youtube", "title": "Alejandro Fintch", "link": "https://www.youtube.com/watch?v=bb-JGkUhiCw", "note": "Эфиры с сигналами (исп.)"},
+        {"kind": "youtube", "title": "Emma Mindfully Trader", "link": "https://www.youtube.com/watch?v=RzQSCaSG1c4", "note": "Сигналы, анализ"},
+        {"kind": "youtube", "title": "Trader DanielFX", "link": "https://www.youtube.com/@trade_danielfx", "note": "Сигналы и аналитика"},
+    ],
 }
 
 

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard } from "lucide-react";
+import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, Trophy, MessageCircle } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
 
@@ -46,7 +46,9 @@ export default function TopBar({ status }) {
         )}
         <AccessBadge u={user} />
         <NavLink to="/" icon={LayoutDashboard} label="Панель" testId="nav-dashboard" />
+        <NavLink to="/ratings" icon={Trophy} label="Рейтинг" testId="nav-ratings" />
         <NavLink to="/billing" icon={CreditCard} label="Подписка" testId="nav-billing" />
+        <NavLink to="/support" icon={MessageCircle} label="Поддержка" testId="nav-support" />
         {user?.is_admin && <NavLink to="/admin" icon={Shield} label="Админ" testId="nav-admin" />}
         <button data-testid="logout-btn" onClick={logout} className="flex items-center gap-1 text-[11px] px-2 py-1 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">
           <LogOut size={12} /> Выйти

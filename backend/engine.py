@@ -64,18 +64,21 @@ async def wait_entry(entry_time, tz: str):
 
 
 def channel_meta(s: dict, chat_id):
-    for c in s["tg_channels"]:
+    for c in s["tg_channels"] + s.get("yt_channels", []):
         if c["id"] == chat_id:
             return c
     return None
 
 
-async def process_signal(uid: str, text: str, chat_id=None) -> dict:
+MAX_DELAY = 20
+
+
+async def process_signal(uid: str, text: str, chat_id=None, captured_at=None) -> dict:
     s = await get_settings(uid)
     ch = channel_meta(s, chat_id)
     title = ch["title"] if ch else ("Ручной тест" if chat_id is None else str(chat_id))
     sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": title, "channel_id": chat_id,
-           "source": "telegram" if chat_id is not None else "manual",
+           "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
            "received_at": iso(), "status": "parsing", "parsed": None, "note": ""}
     await db.signals.insert_one(dict(sig))
     try:
@@ -86,6 +89,19 @@ async def process_signal(uid: str, text: str, chat_id=None) -> dict:
         await set_signal(sig["id"], status="error", note=note)
         return {**sig, "status": "error", "note": note}
 
+    if captured_at and (parsed.get("is_overlap") or parsed.get("is_signal")):
+        delay = now().timestamp() - captured_at
+        if delay > MAX_DELAY:
+            note = f"Опоздание {int(delay)} сек (> {MAX_DELAY}) — пропущено"
+            await set_signal(sig["id"], status="skipped", parsed=parsed, note=note)
+            return {**sig, "status": "skipped", "note": note}
+    if sig["source"] == "youtube" and parsed.get("is_signal"):
+        dup = await db.signals.find_one({"user_id": uid, "channel_id": chat_id, "id": {"$ne": sig["id"]},
+                                         "parsed.asset": parsed["asset"], "parsed.direction": parsed["direction"],
+                                         "received_at": {"$gte": iso(now() - timedelta(seconds=60))}})
+        if dup:
+            await set_signal(sig["id"], status="ignored", parsed=parsed, note="Повтор сигнала за 60 сек")
+            return {**sig, "status": "ignored"}
     if parsed.get("is_overlap"):
         since = iso(now() - timedelta(minutes=30))
         prev = await db.signals.find_one(

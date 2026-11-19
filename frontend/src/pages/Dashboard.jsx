@@ -8,6 +8,7 @@ import VirtualDemo from "@/components/VirtualDemo";
 import SignalFeed from "@/components/SignalFeed";
 import TradesTable from "@/components/TradesTable";
 import ChannelStats from "@/components/ChannelStats";
+import YouTubePanel from "@/components/YouTubePanel";
 
 function useDashboard() {
   const [data, setData] = useState({ status: null, settings: null, signals: [], trades: [], stats: null, channels: [] });
@@ -37,6 +38,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         <aside className="md:col-span-4 lg:col-span-3 flex flex-col gap-4">
           <TelegramPanel status={status} settings={settings} refresh={refresh} />
+          <YouTubePanel />
           <PocketPanel status={status} settings={settings} refresh={refresh} />
           <BotPanel status={status} settings={settings} refresh={refresh} />
         </aside>

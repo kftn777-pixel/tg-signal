@@ -16,6 +16,8 @@ from auth import router as auth_router, get_current_user, require_admin, seed_ad
 from billing import router as billing_router, poller, methods, cryptopay_secret
 from hub import tg_for, po_for, set_message_handler, all_managers
 import engine
+import yt_monitor
+from extras import router as extras_router, register_channel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -248,6 +250,8 @@ async def _save_channels(uid: str, channels: list) -> list:
 @api.put("/telegram/channels")
 async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
     chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real, "mult": c.mult} for c in body.channels]
+    for c in chans:
+        await register_channel(c["id"], c["title"], "telegram")
     return {"channels": await _save_channels(uid_of(u), chans)}
 
 
@@ -263,6 +267,7 @@ async def tg_add_channel(body: LinkIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, f"Канал не найден: {e}")
     s = await get_settings(uid)
     chans = [c for c in s["tg_channels"] if c["id"] != ch["id"]] + [{**ch, "real": True, "mult": 1.0}]
+    await register_channel(ch["id"], ch["title"], "telegram", body.link)
     return {"channels": await _save_channels(uid, chans), "added": ch}
 
 
@@ -443,6 +448,7 @@ app.include_router(auth_router)
 app.include_router(billing_router)
 app.include_router(api)
 app.include_router(admin)
+app.include_router(extras_router)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])
@@ -498,7 +504,8 @@ async def startup():
     async for x in db.users.find({}, {"user_id": 1}):
         await ensure_virtual_accounts(x["user_id"])
     await engine.cleanup_interrupted()
-    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller())]
+    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller()),
+                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out))]
 
 
 @app.on_event("shutdown")

@@ -7,6 +7,8 @@ import AuthCallback from "@/pages/AuthCallback";
 import Dashboard from "@/pages/Dashboard";
 import BillingPage from "@/pages/BillingPage";
 import AdminPage from "@/pages/AdminPage";
+import RatingsPage from "@/pages/RatingsPage";
+import SupportPage from "@/pages/SupportPage";
 
 function Protected({ children, admin }) {
   const { user } = useAuth();
@@ -24,6 +26,8 @@ function AppRouter() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Protected><Dashboard /></Protected>} />
       <Route path="/billing" element={<Protected><BillingPage /></Protected>} />
+      <Route path="/ratings" element={<Protected><RatingsPage /></Protected>} />
+      <Route path="/support" element={<Protected><SupportPage /></Protected>} />
       <Route path="/admin" element={<Protected admin><AdminPage /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
