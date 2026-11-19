@@ -21,7 +21,7 @@ import yt_monitor
 from extras import router as extras_router, register_channel
 from optimizer import router as optimizer_router
 from journal import router as journal_router
-from volatility import router as volatility_router
+from volatility import router as volatility_router, zone_loop
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -587,7 +587,7 @@ async def startup():
         await ensure_virtual_accounts(x["user_id"])
     await engine.cleanup_interrupted()
     app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller()),
-                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop())]
+                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()), asyncio.create_task(zone_loop())]
 
 
 @app.on_event("shutdown")

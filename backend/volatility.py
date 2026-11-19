@@ -198,3 +198,61 @@ async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_cu
     res = {"keys": out, "min_trades": MIN_TRADES, "real_skipped": skipped, "totals": tot}
     _ov_cache[uid] = (time.time(), days, res)
     return res
+
+
+STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
+IND_RU = {"bbw": "ширина Боллинджера", "atr": "ATR"}
+
+
+def _name(asset: str) -> str:
+    base = asset.replace("_otc", "")
+    return (f"{base[:3]}/{base[3:]}" if len(base) == 6 else base) + (" OTC" if asset.endswith("_otc") else "")
+
+
+async def check_zones(uid: str) -> int:
+    """Notify on entering/leaving the danger volatility zone for trained keys. Returns number of messages."""
+    from engine import send_tg
+    from hub import po_for
+    from db import get_settings
+    keys = await db.trades.aggregate([
+        {"$match": {"user_id": uid, "kind": "virtual", "vol": {"$ne": None}, "opened_at": {"$gte": iso(now() - timedelta(days=30))}}},
+        {"$group": {"_id": {"asset": "$asset", "channel_id": "$channel_id", "strategy": "$strategy"}, "channel": {"$last": "$channel"}}}]).to_list(500)
+    s = await get_settings(uid)
+    events: dict = {}
+    for k in keys:
+        i = k["_id"]
+        th = await threshold(uid, i["asset"], i["channel_id"], i["strategy"])
+        if not (th.get("ready") and th.get("threshold")):
+            continue
+        t = th["threshold"]
+        cur = await indicators(po_for(uid), i["asset"], i["asset"].replace("_otc", ""))
+        if not cur:
+            continue
+        val = cur[t["indicator"]]
+        zid = f"{i['asset']}|{i['channel_id']}|{i['strategy']}"
+        st = await db.vol_zones.find_one({"user_id": uid, "key": zid}, {"_id": 0}) or {"in_zone": False, "changed_at": None}
+        inside = val >= t["value"] if not st["in_zone"] else val >= t["value"] * 0.9
+        if inside == st["in_zone"] or (st["changed_at"] and now().timestamp() - st["changed_at"] < 300):
+            continue
+        await db.vol_zones.update_one({"user_id": uid, "key": zid}, {"$set": {"in_zone": inside, "changed_at": now().timestamp(), "value": val}}, upsert=True)
+        line = (f"• {k['channel'] or '—'} · {STRAT_RU.get(i['strategy'], i['strategy'])}: {IND_RU[t['indicator']]} {val:.4f}% "
+                f"{'≥' if inside else '<'} порога {t['value']:.4f}% (WR выше порога {t['wr_above']:.0f}% против {t['wr_below']:.0f}%)")
+        events.setdefault((i["asset"], inside), []).append(line)
+    for (asset, inside), lines in events.items():
+        if inside:
+            tail = "Реальные ставки по этим связкам на паузе." if s.get("vol_filter") else "Фильтр выключен — ставки не блокируются."
+            msg = f"⚠️ Опасная волатильность: {_name(asset)}\n" + "\n".join(lines) + f"\n{tail}"
+        else:
+            msg = f"✅ Волатильность в норме: {_name(asset)}\n" + "\n".join(lines) + ("\nРеальные ставки снова разрешены." if s.get("vol_filter") else "")
+        await send_tg(uid, msg)
+    return len(events)
+
+
+async def zone_loop() -> None:
+    while True:
+        try:
+            for uid in await db.trades.distinct("user_id", {"kind": "virtual", "vol": {"$ne": None}, "opened_at": {"$gte": iso(now() - timedelta(days=30))}}):
+                await check_zones(uid)
+        except Exception as e:
+            log.warning("zone loop: %s", e)
+        await asyncio.sleep(60)
