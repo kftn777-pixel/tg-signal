@@ -134,7 +134,7 @@ async def voice_check(body: VoiceCheckIn, u: dict = Depends(get_current_user)):
 @router.get("/youtube/dialect")
 async def dialect_list(channel_id: str, u: dict = Depends(get_current_user)):
     await _my_yt(u["user_id"], channel_id)
-    rows = await db.dialects.find({"channel_id": channel_id}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    rows = await db.dialects.find({"channel_id": channel_id, "user_id": u["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(1000)
     return {"rules": rows, "builtin": len(voice.BUILTIN)}
 
 
@@ -151,17 +151,16 @@ async def dialect_add(body: RuleIn, u: dict = Depends(get_current_user)):
     m = m.upper() if voice.PAIR_TOKEN.match(m.upper()) or m.upper() == "OTC" else m.lower()
     if not voice.valid_meaning(m):
         raise HTTPException(400, "Значение: вверх, вниз, вход, перекрытие, пара, стоп, OTC, пара вида EUR/USD или «1 мин» / «30 сек»")
-    return await voice.add_rule(body.channel_id, body.phrase, m, "user")
+    return await voice.add_rule(body.channel_id, u["user_id"], body.phrase, m, "user")
 
 
 @router.delete("/youtube/dialect/{rule_id}")
 async def dialect_del(rule_id: str, u: dict = Depends(get_current_user)):
-    r = await db.dialects.find_one({"id": rule_id}, {"_id": 0})
+    r = await db.dialects.find_one({"id": rule_id, "user_id": u["user_id"]}, {"_id": 0})
     if not r:
         raise HTTPException(404, "Правило не найдено")
-    await _my_yt(u["user_id"], r["channel_id"])
-    await db.dialects.delete_one({"id": rule_id})
-    voice._rules_cache.pop(r["channel_id"], None)
+    await db.dialects.delete_one({"id": rule_id, "user_id": u["user_id"]})
+    voice._rules_cache.pop((r["channel_id"], u["user_id"]), None)
     return {"ok": True}
 
 
@@ -175,7 +174,7 @@ class VoiceParseIn(BaseModel):
 async def voice_parse(body: VoiceParseIn, u: dict = Depends(get_current_user)):
     from engine import process_voice
     await _my_yt(u["user_id"], body.channel_id)
-    res = voice.analyze(body.text, await voice.get_rules(body.channel_id))
+    res = voice.analyze(body.text, await voice.get_rules(body.channel_id, u["user_id"]))
     if body.execute and res["detection"]:
         import time as _t
         res["signals"] = await process_voice(u["user_id"], body.channel_id, res["detection"], _t.time(), body.text, force=True)

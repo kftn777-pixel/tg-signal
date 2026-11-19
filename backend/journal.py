@@ -2,7 +2,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from db import db, get_settings, now, iso
 from auth import get_current_user
 
@@ -11,7 +11,12 @@ IDLE_MIN = 90
 
 
 def _cid(raw: str):
-    return raw if str(raw).startswith("yt:") else int(raw)
+    if str(raw).startswith("yt:"):
+        return raw
+    try:
+        return int(raw)
+    except ValueError:
+        raise HTTPException(400, "Неверный идентификатор канала")
 
 
 async def _trades_by_signal(uid: str, ids: list) -> dict:
@@ -49,6 +54,7 @@ async def sessions(limit: int = Query(15, ge=1, le=100), channel_id: Optional[st
             evs.append({"id": sg["id"], "time": sg["received_at"], "kind": _kind(sg), "text": sg["text"][:140], "status": sg["status"],
                         "note": sg.get("note"), "origin": sg.get("origin") or "text", "direction": p.get("direction"),
                         "overlap": (p.get("overlap") or {}).get("depth", 0), "result": v.get("result"), "profit": v.get("profit"),
+                        "trade_status": v.get("status") or ("error" if sg["status"] == "error" else None),
                         "pocket_result": po.get("result"), "pocket_profit": po.get("profit"), "trader_result": sg.get("trader_result")})
         tds = [e for e in evs if e["kind"] == "trade"]
         last = evs[-1]["time"] if evs else lg["started_at"]
@@ -76,7 +82,7 @@ async def compare(days: int = Query(30, ge=1, le=365), u: dict = Depends(get_cur
         tr, p = sg["trader_result"], sg.get("parsed") or {}
         bot = ((trades.get(sg["id"]) or {}).get("virtual") or {}).get("result")
         depth = (p.get("overlap") or {}).get("depth", 0)
-        match = None if bot is None else bot == tr["result"] and (tr.get("stage") is None or tr["stage"] == depth)
+        match = None if bot not in ("win", "loss") else bot == tr["result"] and (tr.get("stage") is None or tr["stage"] == depth)
         rows.append({"time": sg["received_at"], "channel": sg["channel"], "channel_id": sg["channel_id"], "asset": p.get("asset"),
                      "direction": p.get("direction"), "depth": depth, "trader": tr["result"], "stage": tr.get("stage"),
                      "trader_text": tr.get("text"), "bot": bot,

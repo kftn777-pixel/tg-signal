@@ -15,7 +15,7 @@ function HourGrid({ act, mode, hours, toggle }) {
         const on = mode === "custom" ? hours.includes(h) : mode === "auto" ? act.active_hours.includes(h) : true;
         return (
           <button key={h} data-testid={`schedule-hour-${h}`} disabled={mode !== "custom"} onClick={() => toggle(h)}
-            className={`relative h-10 border text-[10px] font-mono flex flex-col justify-end items-center overflow-hidden transition-colors ${on ? "border-[#00E676]/60 text-white" : "border-zinc-800 text-zinc-500"} ${mode === "custom" ? "hover:border-zinc-400" : ""}`}>
+            className={`relative h-10 border text-[10px] font-mono flex flex-col justify-end items-center overflow-hidden transition-colors ${on ? (mode === "custom" ? "border-[#00E676] bg-[#00E676]/25 text-white font-semibold" : "border-[#00E676]/60 text-white") : "border-zinc-800 text-zinc-500"} ${mode === "custom" ? "hover:border-zinc-400" : ""}`}>
             <span className="absolute bottom-0 left-0 right-0 bg-[#00E676]/20" style={{ height: `${(n / max) * 100}%` }} />
             <span className="relative">{h}</span>
           </button>
@@ -59,9 +59,13 @@ export function ScheduleButton({ c, onSave }) {
                 {mode === "auto" && " В авто-режиме бот ставит в активные часы и всё время, пока у трейдера идёт сессия."}
                 {" "}Вне расписания сделки считаются только виртуально.
               </p>
-              <div data-testid="schedule-now" className={act.trading_now ? "text-[#00E676]" : "text-[#FF9500]"}>
-                Сейчас: {act.trading_now ? "торгует" : `пауза — ${act.reason}`}{act.session_live ? " · идёт сессия" : ""}
-              </div>
+              {mode !== act.schedule || String(hours) !== String(act.hours) ? (
+                <div data-testid="schedule-now" className="text-zinc-300">Изменения вступят в силу после сохранения</div>
+              ) : (
+                <div data-testid="schedule-now" className={act.trading_now ? "text-[#00E676]" : "text-[#FF9500]"}>
+                  Сейчас: {act.trading_now ? "торгует" : `пауза — ${act.reason}`}{act.session_live ? " · идёт сессия" : ""}
+                </div>
+              )}
               <Button data-testid="schedule-save" className={btnPrimary}
                 onClick={() => { onSave({ schedule: mode, hours }); setAct(null); }}>Сохранить</Button>
             </div>

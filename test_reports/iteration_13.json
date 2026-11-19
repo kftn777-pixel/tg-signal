@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 13 tested both backend and UI for: voice parser, dialect CRUD, voice execute, session journal, trader compare, channel schedule/activity, the PUT channel merge fix, YouTube cookies and deterministic quick_parse. CRITICAL: on arrival the frontend did not compile. YouTubePanel.jsx line 73 used `await file.text()` inside a non-async arrow function, so the whole app showed a webpack error overlay. Testing agent fixed it (read the file text before the call). After the fix: backend 21/22 pytest passed. The one failure is a 500 on /api/channels/activity when channel_id is not numeric. All requested UI flows worked: voice switch, cookies box/upload, dialect dialog add/test/delete/learn switch, schedule dialog modes/hour grid/save/persist label, session journal toggle, trader compare. No horizontal overflow on mobile.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/youtube/dialect (POST/DELETE) + voice.get_rules", "issue": "Rules are stored and applied per channel_id only, not per user. Any user who adds the same YouTube channel can add a rule (e.g. 'покупаю' -> 'вход вниз'; user rules win ties with builtins) or delete another user's rules. This changes other users' voice trades, including real Pocket Option bets. dialect_del only checks that the caller has the channel in their own list.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/channels/activity?channel_id=abc", "issue": "Returns 500. journal._cid calls int() on a value that is not numeric and not yt:. It should return 400/404."},
+      {"endpoint": "GET /api/compare", "issue": "A bot result of 'draw' (same price on the public price fallback) is counted as a mismatch against the trader's win. Consider treating draw as pending/neutral."},
+      {"endpoint": "process_voice", "issue": "If a YT channel has parse_mode 'ai', process_signal skips parse_session, so voice pair/open texts go to the LLM and never create sessions. Voice should force the session path."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "YouTubePanel CookiesBox", "issue": "FIXED by testing agent: `await` inside a non-async arrow broke compilation of the whole app", "selector": "[data-testid=yt-cookies-file]", "priority": "CRITICAL"},
+      {"component": "SessionJournal event badge", "issue": "Status is derived only from result (`e.result ? 'closed' : 'open'`). Trades interrupted by a restart (trade status 'error', signal status 'error') show 'OPEN' forever. Use the signal/trade status.", "selector": "[data-testid^=session-event-]", "priority": "LOW"},
+      {"component": "YouTubePanel CookiesBox", "issue": "The cookies box shows only when at least one channel has voice on, so a user who turns voice off cannot delete uploaded cookies", "selector": "[data-testid=yt-cookies-box]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Schedule dialog", "issues": ["Selected hours in custom mode only get a faint border-[#00E676]/60, which is hard to tell apart from the activity bars and the hover state. Use a filled background for selected hours.", "The schedule-now line shows the server state, not the unsaved mode being edited, which is confusing while editing"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter13_voice_journal_schedule.py", "/app/test_reports/pytest/iter13.xml"],
+  "action_items": [
+    "Scope dialect rules per user, or keep shared AI rules but store user rules and deletes per user_id. Today one tenant can change another tenant's voice trades.",
+    "journal._cid: validate channel_id and return 400 instead of a 500 ValueError",
+    "SessionJournal: show an error/interrupted badge instead of OPEN when the trade/signal status is error",
+    "Show the cookies box (or a delete option) when cookies exist even if voice is off",
+    "Make selected hours in the schedule grid visually distinct",
+    "Decide how compare should count draw results"
+  ],
+  "critical_code_review_comments": [
+    "voice.canon sorts rules + BUILTIN by length on every call and runs one regex per rule. That is fine at about 100 rules but grows with AI-learned rules. Consider precompiling per channel.",
+    "VoiceListener._learn is fire-and-forget with no cap on total learned rules per channel. Noisy LLM output could fill the shared dialect table.",
+    "schedule auto mode: activity() uses ch['id'] while session_live uses merge_with. For merged YT channels the history comes from the YT id only.",
+    "extras.voice_parse imports time inline (`import time as _t`). Move it to module level."
+  ],
+  "updated_files": ["/app/frontend/src/components/YouTubePanel.jsx (compile fix line 73)", "/app/backend/tests/test_iter13_voice_journal_schedule.py"],
+  "success_rate": {"backend": "95% (21/22)", "frontend": "100% after compile fix"},
+  "seed_data_creation": "pytest registers fresh TEST users with a fake channel yt:TEST_<hex> and TG id -1009990xxxxxx. Teardown deleted their signals/trades/sessions/settings/users and dialects. On voicetest1, the testing agent added and then deleted the dialect rule 'testзакупаемся', uploaded then cleared fake cookies (yt_cookies set to ''), toggled voice on/off (now off), and set schedule to custom [5,6] then back to always. The stored hours [5,6] remain but are inactive in always mode. The 'шортим' rule on voicetest1's channel existed beforehand and was kept. Admin was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter13_voice_journal_schedule.py -n 0 -v (about 2.5 min; test_flow sleeps 68s, teardown 70s). TestDialect must run before test_flow because it adds 'шортим'. A virtual result can be 'draw' on the price fallback. voice/check on the fake channel returns ok:false gracefully. Both voicetest1 YT channels are titled 'Al Jazeera English'."
+}

@@ -36,7 +36,7 @@ INDEXES = {
                IndexModel([("status", ASCENDING)], name="status")],
     "virtual_accounts": [IndexModel([("user_id", ASCENDING), ("strategy", ASCENDING)], name="user_strategy", unique=True)],
     "session_log": [IndexModel([("user_id", ASCENDING), ("started_at", DESCENDING)], name="user_started")],
-    "dialects": [IndexModel([("channel_id", ASCENDING), ("phrase", ASCENDING)], name="channel_phrase")],
+    "dialects": [IndexModel([("channel_id", ASCENDING), ("user_id", ASCENDING), ("phrase", ASCENDING)], name="channel_user_phrase")],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
                IndexModel([("status", ASCENDING), ("method", ASCENDING)], name="status_method")],
 }

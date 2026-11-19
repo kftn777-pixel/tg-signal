@@ -93,26 +93,27 @@ def detect(tk: list):
 _rules_cache: dict = {}
 
 
-async def get_rules(cid: str) -> list:
-    hit = _rules_cache.get(cid)
+async def get_rules(cid: str, uid: str) -> list:
+    hit = _rules_cache.get((cid, uid))
     if hit and time.time() - hit[0] < 60:
         return hit[1]
-    rows = await db.dialects.find({"channel_id": cid}, {"_id": 0, "phrase": 1, "meaning": 1}).to_list(1000)
+    rows = await db.dialects.find({"channel_id": cid, "user_id": uid}, {"_id": 0, "phrase": 1, "meaning": 1}).to_list(1000)
     rules = [(r["phrase"], r["meaning"]) for r in rows]
-    _rules_cache[cid] = (time.time(), rules)
+    _rules_cache[(cid, uid)] = (time.time(), rules)
     return rules
 
 
-async def add_rule(cid: str, phrase: str, meaning: str, source: str) -> dict:
+async def add_rule(cid: str, uid: str, phrase: str, meaning: str, source: str) -> dict:
     phrase = norm(phrase)
-    r = {"id": str(uuid.uuid4()), "channel_id": cid, "phrase": phrase, "meaning": meaning, "source": source, "hits": 1, "created_at": iso()}
-    old = await db.dialects.find_one({"channel_id": cid, "phrase": phrase}, {"_id": 0})
+    r = {"id": str(uuid.uuid4()), "channel_id": cid, "user_id": uid, "phrase": phrase, "meaning": meaning, "source": source,
+         "hits": 1, "created_at": iso()}
+    old = await db.dialects.find_one({"channel_id": cid, "user_id": uid, "phrase": phrase}, {"_id": 0})
     if old:
         await db.dialects.update_one({"id": old["id"]}, {"$set": {"meaning": meaning, "source": source}, "$inc": {"hits": 1}})
         r = {**old, "meaning": meaning, "source": source}
     else:
         await db.dialects.insert_one(dict(r))
-    _rules_cache.pop(cid, None)
+    _rules_cache.pop((cid, uid), None)
     return r
 
 
@@ -129,7 +130,7 @@ meaning — одно из: "вверх", "вниз", "вход", "вход вв�
 phrase должна дословно встречаться в тексте (1-4 слова). Если трейдер рассуждает или делает прогноз без команды — signal = null. Не выдумывай правила."""
 
 
-async def learn(cid: str, text: str):
+async def learn(cid: str, uids: list, text: str):
     from emergentintegrations.llm.chat import LlmChat, UserMessage
     chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"voice-{uuid.uuid4()}", system_message=LEARN_SYS).with_model("openai", "gpt-5.4-mini")
     raw = await chat.send_message(UserMessage(text=text[-1500:]))
@@ -138,7 +139,8 @@ async def learn(cid: str, text: str):
     for r in data.get("rules") or []:
         p, m = norm(str(r.get("phrase", ""))), str(r.get("meaning", "")).strip()
         if 2 <= len(p) <= 40 and p in low and valid_meaning(m) and not any(norm(b[0]) == p for b in BUILTIN):
-            await add_rule(cid, p, m, "ai")
+            for uid in uids:
+                await add_rule(cid, uid, p, m, "ai")
     sg = data.get("signal")
     if not sg or sg.get("direction") not in ("call", "put"):
         return None
@@ -259,8 +261,8 @@ async def stream_captions(url: str, jar, on_text, stop) -> None:
 class VoiceListener:
     def __init__(self, cid: str, on_detect):
         self.cid, self.on_detect = cid, on_detect
-        self.buf, self.tail, self.cool, self.last_ai = [], [], {}, 0.0
-        self.learn_on = True
+        self.buf, self.tail, self.cool, self.cut, self.last_ai = [], [], {}, {}, 0.0
+        self.users = []
         self.state = {"status": "выкл", "error": None, "lang": None, "last_text": "", "detections": 0, "learned": 0}
 
     async def run_once(self, vid: str, cookies: str, enabled) -> str:
@@ -283,29 +285,37 @@ class VoiceListener:
         chunk = " ".join(words)
         self.state["last_text"] = (self.state["last_text"] + " " + chunk)[-300:]
         self.buf = [b for b in self.buf if ts - b[0] <= 15] + [(ts, chunk)]
-        joined = " ".join(b[1] for b in self.buf)
-        det = analyze(joined, await get_rules(self.cid))["detection"]
-        if det:
-            self.buf = []
-            await self.fire(det, ts, joined)
-        elif self.learn_on and HINT.search(joined) and len(joined.split()) >= 6 and time.time() - self.last_ai > 30:
+        pending = []
+        for uid, learn_on in self.users:
+            win = " ".join(c for t, c in self.buf if t > self.cut.get(uid, 0))
+            det = analyze(win, await get_rules(self.cid, uid))["detection"] if win else None
+            if det:
+                self.cut[uid] = ts
+                await self.fire(uid, det, ts, win)
+            elif learn_on and win:
+                pending.append(uid)
+        joined = " ".join(c for _, c in self.buf)
+        if pending and HINT.search(joined) and len(joined.split()) >= 6 and time.time() - self.last_ai > 30:
             self.last_ai = time.time()
-            asyncio.create_task(self._learn(joined, ts))
+            asyncio.create_task(self._learn(pending, joined, ts))
 
-    async def fire(self, det: dict, ts: float, text: str) -> None:
-        k = (det["kind"], det.get("asset"), det.get("direction"), det.get("overlap"))
+    async def fire(self, uid: str, det: dict, ts: float, text: str) -> None:
+        k = (uid, det["kind"], det.get("asset"), det.get("direction"), det.get("overlap"))
         if time.time() - self.cool.get(k, 0) < 40:
             return
         self.cool[k] = time.time()
         self.state["detections"] += 1
-        await self.on_detect(self.cid, det, ts, text)
+        await self.on_detect(uid, self.cid, det, ts, text)
 
-    async def _learn(self, text: str, ts: float) -> None:
+    async def _learn(self, uids: list, text: str, ts: float) -> None:
         try:
-            before = await db.dialects.count_documents({"channel_id": self.cid})
-            det = await learn(self.cid, text)
-            self.state["learned"] += await db.dialects.count_documents({"channel_id": self.cid}) - before
+            before = await db.dialects.count_documents({"channel_id": self.cid, "user_id": uids[0]})
+            det = await learn(self.cid, uids, text)
+            self.state["learned"] += await db.dialects.count_documents({"channel_id": self.cid, "user_id": uids[0]}) - before
             if det:
-                await self.fire(det, ts, text)
+                for uid in uids:
+                    if self.cut.get(uid, 0) < ts:
+                        self.cut[uid] = ts
+                        await self.fire(uid, det, ts, text)
         except Exception as e:
             log.warning("learn %s: %s", self.cid, e)

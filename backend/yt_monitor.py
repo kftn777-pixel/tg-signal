@@ -89,7 +89,7 @@ class ChatMonitor:
         self.state = {"live": False, "video_id": None, "error": None, "checked_at": None, "messages": 0}
         self.chat_all = False
         self.voice, self.voice_uids = False, []
-        self.listener = VoiceListener(cid, fan_out_voice)
+        self.listener = VoiceListener(cid, voice_detect)
         self.task = asyncio.create_task(self.run())
 
     async def run(self):
@@ -204,10 +204,11 @@ async def sync(on_message) -> None:
     wanted = {}
     async for s in db.settings.find({"yt_channels.0": {"$exists": True}}, {"yt_channels": 1, "yt_cookies": 1}):
         for ch in s["yt_channels"]:
-            w = wanted.setdefault(ch["id"], {"url": ch["url"], "chat_all": False, "voice": False, "learn": False, "uids": []})
+            w = wanted.setdefault(ch["id"], {"url": ch["url"], "chat_all": False, "voice": False, "users": [], "uids": []})
             w["chat_all"] = w["chat_all"] or ch.get("chat_all", False)
             if ch.get("voice"):
-                w["voice"], w["learn"] = True, w["learn"] or ch.get("learn", True)
+                w["voice"] = True
+                w["users"].append((s["_id"], ch.get("learn", True)))
                 w["uids"].insert(0, s["_id"]) if s.get("yt_cookies") else w["uids"].append(s["_id"])
     for cid in list(monitors):
         if cid not in wanted:
@@ -216,7 +217,7 @@ async def sync(on_message) -> None:
         if cid not in monitors:
             monitors[cid] = ChatMonitor(cid, w["url"], on_message)
         m = monitors[cid]
-        m.chat_all, m.voice, m.voice_uids, m.listener.learn_on = w["chat_all"], w["voice"], w["uids"], w["learn"]
+        m.chat_all, m.voice, m.voice_uids, m.listener.users = w["chat_all"], w["voice"], w["uids"], w["users"]
 
 
 async def fan_out(cid: str, text: str, ts: float) -> None:
@@ -225,10 +226,9 @@ async def fan_out(cid: str, text: str, ts: float) -> None:
         asyncio.create_task(process_signal(s["_id"], text, cid, captured_at=ts))
 
 
-async def fan_out_voice(cid: str, det: dict, ts: float, transcript: str) -> None:
+async def voice_detect(uid: str, cid: str, det: dict, ts: float, transcript: str) -> None:
     from engine import process_voice
-    async for s in db.settings.find({"yt_channels": {"$elemMatch": {"id": cid, "voice": True}}}, {"_id": 1}):
-        asyncio.create_task(process_voice(s["_id"], cid, det, ts, transcript))
+    asyncio.create_task(process_voice(uid, cid, det, ts, transcript))
 
 
 def state(cid: str) -> dict:

@@ -70,7 +70,8 @@ function CookiesBox({ has, refresh }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (await call(() => api.put("/youtube/cookies", { cookies: await file.text() }), "Cookies YouTube сохранены")) refresh();
+    const cookies = await file.text();
+    if (await call(() => api.put("/youtube/cookies", { cookies }), "Cookies YouTube сохранены")) refresh();
   };
   const remove = async () => { await call(() => api.delete("/youtube/cookies"), "Cookies удалены"); refresh(); };
   return (
@@ -112,7 +113,7 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />
           <Button data-testid="yt-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
         </div>
-        {list.some((c) => c.voice) && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
+        {(list.some((c) => c.voice) || settings?.has_yt_cookies) && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
         <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает чат (владелец и модераторы). «Голос» — бот читает субтитры речи трейдера и понимает команды «открываю покупку», «перекрываемся» и т.п. Сигнал из чата старше 20 сек, из голоса — 45 сек пропускается.</p>
       </div>
     </Panel>

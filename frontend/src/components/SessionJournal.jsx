@@ -23,7 +23,7 @@ function Event({ e }) {
         {e.origin === "voice" && <Mic size={10} className="text-sky-400" />}
         {trade && <DirBadge dir={e.direction} />}
         {trade && e.overlap > 0 && <span className="text-[9px] border border-amber-500/40 text-[#F5A623] px-1">перекрытие ×{e.overlap}</span>}
-        {trade && <ResultBadge result={e.result} status={e.result ? "closed" : "open"} />}
+        {trade && <ResultBadge result={e.result} status={e.trade_status || (e.result ? "closed" : "open")} />}
         {trade && e.profit != null && <span className={`font-mono ${pnl(e.profit)}`}>{e.profit > 0 ? "+" : ""}{fmt(e.profit)}</span>}
         <TraderTag t={e.trader_result} />
       </div>
