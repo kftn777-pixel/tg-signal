@@ -12,6 +12,7 @@ import YouTubePanel from "@/components/YouTubePanel";
 import OptimizerPanel from "@/components/OptimizerPanel";
 import SessionJournal from "@/components/SessionJournal";
 import TraderCompare from "@/components/TraderCompare";
+import VolatilityPanel from "@/components/VolatilityPanel";
 
 function useDashboard() {
   const [data, setData] = useState({ status: null, settings: null, signals: [], trades: [], stats: null, channels: [] });
@@ -50,6 +51,7 @@ export default function Dashboard() {
           <ChannelStats rows={channels} />
           <SessionJournal />
           <TraderCompare />
+          <VolatilityPanel settings={settings} refresh={refresh} />
           <OptimizerPanel />
           <SignalFeed signals={signals} refresh={refresh} />
         </main>

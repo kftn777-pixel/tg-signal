@@ -21,6 +21,7 @@ import yt_monitor
 from extras import router as extras_router, register_channel
 from optimizer import router as optimizer_router
 from journal import router as journal_router
+from volatility import router as volatility_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class SettingsIn(BaseModel):
     notify_pocket: Optional[bool] = None
     notify_virtual: Optional[bool] = None
     auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
+    vol_filter: Optional[bool] = None
     auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
     daily_report: Optional[bool] = None
     report_hour: Optional[int] = Field(None, ge=0, le=23)
@@ -527,6 +529,7 @@ app.include_router(admin)
 app.include_router(extras_router)
 app.include_router(optimizer_router)
 app.include_router(journal_router)
+app.include_router(volatility_router)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])

@@ -1,0 +1,181 @@
+import asyncio
+import logging
+import time
+from datetime import timedelta
+from statistics import mean, pstdev
+from fastapi import APIRouter, Depends, Query
+import httpx
+from db import db, now, iso
+from auth import get_current_user
+import prices
+
+log = logging.getLogger("volatility")
+router = APIRouter(prefix="/api")
+MIN_TRADES = 50
+_ind_cache: dict = {}
+_thr_cache: dict = {}
+
+
+def compute(closes: list, highs: list, lows: list) -> dict:
+    c = closes[-20:]
+    sma = mean(c)
+    bbw = 4 * pstdev(c) / sma * 100 if sma else 0
+    trs = [max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])) for i in range(len(closes) - 14, len(closes))]
+    return {"bbw": round(bbw, 5), "atr": round(mean(trs) / closes[-1] * 100, 5)}
+
+
+async def _po_candles(po, asset: str):
+    rows = await asyncio.wait_for(po.client.get_candles(asset, 60, 3600), 10)
+    rows = [r for r in rows if r.get("close") is not None]
+    return [float(r["close"]) for r in rows], [float(r.get("high", r["close"])) for r in rows], [float(r.get("low", r["close"])) for r in rows]
+
+
+async def _yahoo_candles(asset: str):
+    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as c:
+        r = await c.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{prices.yahoo_symbol(asset)}?interval=1m&range=1d")
+    q = r.json()["chart"]["result"][0]["indicators"]["quote"][0]
+    rows = [(cl, h, lo) for cl, h, lo in zip(q["close"], q["high"], q["low"]) if None not in (cl, h, lo)][-120:]
+    return [x[0] for x in rows], [x[1] for x in rows], [x[2] for x in rows]
+
+
+async def indicators(po, po_asset: str, asset: str):
+    """Bollinger width (20,2) and ATR(14) in % of price on 1-minute candles."""
+    hit = _ind_cache.get(po_asset)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    res = None
+    srcs = ([("pocket", lambda: _po_candles(po, po_asset))] if po.connected else []) + \
+           ([("yahoo", lambda: _yahoo_candles(asset))] if not po_asset.endswith("_otc") else [])
+    for src, fn in srcs:
+        try:
+            cl, h, lo = await fn()
+            if len(cl) >= 21:
+                res = {**compute(cl, h, lo), "src": src, "at": iso()}
+                break
+        except Exception as e:
+            log.warning("candles %s %s: %s", src, po_asset, e)
+    _ind_cache[po_asset] = (time.time(), res)
+    return res
+
+
+def _wr(rows):
+    w = sum(r["result"] == "win" for r in rows)
+    return round(w / len(rows) * 100, 1) if rows else None
+
+
+def learn(rows: list) -> dict:
+    rows = [r for r in rows if r.get("vol") and r.get("result") in ("win", "loss")]
+    n = len(rows)
+    out = {"n": n, "ready": n >= MIN_TRADES, "threshold": None}
+    if n < 20:
+        return out
+    best = None
+    for ind in ("bbw", "atr"):
+        vals = sorted(r["vol"][ind] for r in rows)
+        for q in (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9):
+            t = vals[int(q * (n - 1))]
+            above = [r for r in rows if r["vol"][ind] >= t]
+            below = [r for r in rows if r["vol"][ind] < t]
+            if len(above) < max(5, n * 0.08) or not below:
+                continue
+            pa = sum(r.get("profit") or 0 for r in above)
+            wa, wb = _wr(above), _wr(below)
+            if pa < 0 and wa < wb - 5 and (best is None or -pa > best["saved"]):
+                best = {"indicator": ind, "value": t, "n_above": len(above), "wr_above": wa, "wr_below": wb, "saved": round(-pa, 2)}
+    starts = [rows[i]["vol"]["bbw"] for i in range(1, n - 1) if rows[i]["result"] == "loss" and rows[i + 1]["result"] == "loss" and rows[i - 1]["result"] != "loss"]
+    out.update(threshold=best, avg_bbw=round(mean(r["vol"]["bbw"] for r in rows), 5),
+               loss_series_bbw=round(mean(starts), 5) if starts else None, loss_series=len(starts))
+    return out
+
+
+def blocked_by(th: dict, vol) -> bool:
+    return bool(th and th.get("ready") and th.get("threshold") and vol and vol.get(th["threshold"]["indicator"], 0) >= th["threshold"]["value"])
+
+
+def walk_forward(rows: list) -> dict:
+    rows = [r for r in rows if r.get("vol") and r.get("result") in ("win", "loss", "draw")]
+    total = round(sum(r.get("profit") or 0 for r in rows), 2)
+    blocked, th = [], None
+    for i in range(MIN_TRADES, len(rows)):
+        if th is None or (i - MIN_TRADES) % 10 == 0:
+            th = learn(rows[:i])
+        if blocked_by(th, rows[i]["vol"]):
+            blocked.append(rows[i])
+    bp = round(sum(r.get("profit") or 0 for r in blocked), 2)
+    return {"trades": len(rows), "profit_without": total, "profit_with": round(total - bp, 2), "blocked": len(blocked),
+            "blocked_wr": _wr([r for r in blocked if r["result"] != "draw"]), "gain": round(-bp, 2)}
+
+
+async def _rows(uid: str, q: dict, since=None) -> list:
+    q = {"user_id": uid, "status": "closed", **q}
+    if since:
+        q["opened_at"] = {"$gte": since}
+    return await db.trades.find(q, {"_id": 0, "vol": 1, "result": 1, "profit": 1, "opened_at": 1, "vol_blocked": 1}).sort("opened_at", 1).to_list(20000)
+
+
+async def threshold(uid: str, asset: str, channel_id, strategy: str) -> dict:
+    k = (uid, asset, channel_id, strategy)
+    hit = _thr_cache.get(k)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    th = learn(await _rows(uid, {"kind": "virtual", "asset": asset, "channel_id": channel_id, "strategy": strategy, "vol": {"$ne": None}}))
+    _thr_cache[k] = (time.time(), th)
+    return th
+
+
+@router.post("/volatility/backfill")
+async def backfill(u: dict = Depends(get_current_user)):
+    """Fill indicators for last 7 days of non-OTC trades from Yahoo 1m candles."""
+    uid = u["user_id"]
+    rows = await db.trades.find({"user_id": uid, "vol": None, "opened_at": {"$gte": iso(now() - timedelta(days=7))}, "asset": {"$not": {"$regex": "_otc$"}}},
+                                {"_id": 0, "id": 1, "asset": 1, "opened_at": 1}).to_list(50000)
+    series, done = {}, 0
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "Mozilla/5.0"}) as c:
+        for a in {r["asset"] for r in rows}:
+            try:
+                r = await c.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{prices.yahoo_symbol(a)}?interval=1m&range=7d")
+                d = r.json()["chart"]["result"][0]
+                q = d["indicators"]["quote"][0]
+                series[a] = [(t, cl, h, lo) for t, cl, h, lo in zip(d["timestamp"], q["close"], q["high"], q["low"]) if None not in (cl, h, lo)]
+            except Exception as e:
+                log.warning("backfill %s: %s", a, e)
+    import bisect
+    from datetime import datetime
+    for r in rows:
+        sr = series.get(r["asset"])
+        if not sr:
+            continue
+        ts = datetime.fromisoformat(r["opened_at"]).timestamp()
+        i = bisect.bisect_right([x[0] for x in sr], ts)
+        win = sr[max(0, i - 40):i]
+        if len(win) < 21 or ts - win[-1][0] > 180:
+            continue
+        v = {**compute([x[1] for x in win], [x[2] for x in win], [x[3] for x in win]), "src": "yahoo-history", "at": r["opened_at"]}
+        await db.trades.update_one({"id": r["id"]}, {"$set": {"vol": v}})
+        done += 1
+    _thr_cache.clear()
+    return {"checked": len(rows), "filled": done}
+
+
+@router.get("/volatility")
+async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    since = iso(now() - timedelta(days=days))
+    keys = await db.trades.aggregate([
+        {"$match": {"user_id": uid, "status": "closed", "vol": {"$ne": None}, "opened_at": {"$gte": since}}},
+        {"$group": {"_id": {"asset": "$asset", "channel_id": "$channel_id", "strategy": "$strategy", "kind": "$kind"},
+                    "channel": {"$last": "$channel"}, "n": {"$sum": 1}, "last_vol": {"$last": "$vol"}}},
+        {"$sort": {"n": -1}}, {"$limit": 60}]).to_list(60)
+    out = []
+    for k in keys:
+        i = k["_id"]
+        rows = await _rows(uid, {"kind": i["kind"], "asset": i["asset"], "channel_id": i["channel_id"], "strategy": i["strategy"], "vol": {"$ne": None}}, since)
+        th = await threshold(uid, i["asset"], i["channel_id"], i["strategy"])
+        real_flag = [r for r in rows if r.get("vol_blocked")]
+        out.append({"asset": i["asset"], "channel_id": i["channel_id"], "channel": k["channel"], "strategy": i["strategy"], "kind": i["kind"],
+                    "learn": th, "eval": walk_forward(rows), "last_vol": k["last_vol"], "blocked_now": blocked_by(th, k["last_vol"]),
+                    "flagged": len(real_flag), "flagged_profit": round(sum(r.get("profit") or 0 for r in real_flag), 2)})
+    skipped = await db.signals.count_documents({"user_id": uid, "vol_skip": True, "received_at": {"$gte": since}})
+    tot = {kind: {"without": round(sum(x["eval"]["profit_without"] for x in out if x["kind"] == kind), 2),
+                  "with": round(sum(x["eval"]["profit_with"] for x in out if x["kind"] == kind), 2)} for kind in ("virtual", "pocket")}
+    return {"keys": out, "min_trades": MIN_TRADES, "real_skipped": skipped, "totals": tot}

@@ -36,6 +36,7 @@ DEFAULT_SETTINGS = {
     "notify_pocket": True,
     "notify_virtual": False,
     "auto_disable_wr": 0,
+    "vol_filter": False,
     "auto_disable_min": 20,
     "daily_report": True,
     "report_hour": 21,

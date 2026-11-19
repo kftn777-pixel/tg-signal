@@ -11,6 +11,7 @@ from session_parser import parse_session, parse_report
 from hub import po_for, tg_for
 from auth import access_info
 import prices
+import volatility
 
 log = logging.getLogger("engine")
 
@@ -340,7 +341,8 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     await set_signal(sig_id, status="executing")
     ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None, "ch": ch,
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
-           "mult": float(ch.get("mult", 1.0)) if ch else 1.0}
+           "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
+           "vol": await volatility.indicators(po_for(uid), p["po_asset"], p["asset"])}
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))
@@ -375,7 +377,7 @@ def base_trade(ctx: dict, p: dict, kind: str, strategy: str, amount: float, mg_s
             "channel_id": ctx["channel_id"], "channel": ctx["channel"], "strategy": strategy,
             "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
             "amount": amount, "mg_step": mg_step, "overlap": bool(p.get("overlap")),
-            "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None}
+            "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None, "vol": ctx.get("vol")}
 
 
 async def overlap_amount(uid: str, p: dict, kind: str, strategy, balance: float):
@@ -413,8 +415,9 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
             amount = round(min(calc_amount(st, s, acc["balance"], acc["mg_step"]) * ctx["mult"], acc["balance"]), 2)
         if not amount or amount < 1:
             continue
+        th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], st)
         t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st == "martingale" else None),
-             "payout": payout, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
+             "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
         await db.trades.insert_one(dict(t))
         trades.append(t)
     if not trades:
@@ -488,6 +491,10 @@ async def run_real(ctx: dict, p: dict, s: dict):
     guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance())
     if guard:
         return f"Pocket Option: {guard}"
+    vb = volatility.blocked_by(await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"]), ctx.get("vol"))
+    if vb and s.get("vol_filter"):
+        await set_signal(ctx["sig_id"], vol_skip=True)
+        return f"Pocket Option: волатильность {p['asset']} выше порога серии проигрышей — пропуск"
     if p.get("overlap"):
         await wait_source_trades(uid, p, "pocket")
     balance = await po.balance()
@@ -501,7 +508,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
     if amount < 1:
         return "Pocket Option: недостаточно средств"
     t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
-         "account": po.account, "po_trade_id": None, "error": None}
+         "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb}
     await db.trades.insert_one(dict(t))
     try:
         trade_id = await po.place(p["po_asset"], p["direction"], amount, p["expiry_seconds"])
