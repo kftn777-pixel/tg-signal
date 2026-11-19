@@ -1,0 +1,28 @@
+{
+  "summary": "Backend retest of the iteration_5 fixes, using a fresh TEST user. Unit: 33/33 expiry_from_text cases pass, including the new ones: '2 мин 30 сек'->150, 'Цена 1.08 м'->None, 'M1 вход через 30 сек'->60, '1 мин, вход через 30 сек'->60, plus all earlier cases (3 мин, M5, 30 сек, S30, 1ч, 5m, 'EURUSD вверх'->None). API: 'EUR/USD вверх 2 мин' then 'Перекрытие x3', run 4 separate times with a new base signal each time, gave expiry 120 all 4 times (inherited, never 60) with multiplier 3 and prev_signal_id set to the new base. Instant overlap: 'Перекрытие x2' sent right after 'GBP/USD вниз 1 мин' created 3 virtual overlap trades (martingale 5->10, percent 20->40, fixed 10->20, expiry 60, overlap:true). There was no 'нет исходных ставок' note. 'Перекрытие x2 на 5 минут' gave expiry 300. The signal feed returns expiry_seconds. Regression, read-only: admin login, /api/status, /api/stats/channels, /api/settings, /api/signals and the frontend root all return 200. 40/40 tests pass.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "signal_parser.expiry_from_text", "issue": "_NUM's lookbehind (?<![\\w.,:]) also rejects a number directly after ':' or ',' with no space. So 'Экспирация:3 мин', 'Время,5 мин' and 'EURUSD,5 мин' all return None. For normal signals the LLM fallback may cover this. For an overlap such as 'Перекрытие x2 на:3 мин' the explicit time would be lost. Suggest rejecting only when a digit comes before the separator, e.g. (?<!\\d[.,:])(?<![\\w])."},
+      {"endpoint": "signal_parser.expiry_from_text", "issue": "'EURUSD 1.5 мин' returns None (decimals are now ignored, not converted to 90). The non-overlap branch falls back to the LLM, so this has low impact."},
+      {"endpoint": "engine.run_virtual / overlap_amount", "issue": "The open price is fetched before the up-to-15s wait for source trades, so an instant overlap can open with a price up to 15s old. The wait is also sequential per strategy: if the source has no trades (e.g. no price), it waits up to 45s in total. Suggest fetching the price after the amounts are resolved, and waiting once per signal, not per strategy."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_expiry_unit.py", "/app/backend/tests/test_overlap_inherit_iter6.py", "/app/test_reports/pytest/pytest_iter6.xml"],
+  "action_items": [
+    "Optional: relax the _NUM lookbehind so 'Экспирация:3 мин' and 'EURUSD,5 мин' parse, while still rejecting '1.08 м'",
+    "Optional: in run_virtual, get open_p after overlap_amount resolves"
+  ],
+  "critical_code_review_comments": [
+    "The non-overlap branch still falls back to the LLM expiry_seconds when the regex finds nothing. It was not seen to make up a value for 'EURUSD вверх'-type signals in this run, but the fallback is non-deterministic.",
+    "run_virtual: if the user is deleted while trades are open, acc is None in the close step and the background task raises. I cleaned up while 3 trades with 300s expiry were still open, so a background exception for that cleaned-up user is expected in the logs. Harmless, but a None guard would help."
+  ],
+  "updated_files": ["/app/backend/tests/test_expiry_unit.py", "/app/backend/tests/test_overlap_inherit_iter6.py"],
+  "success_rate": {"backend": "100% (40/40)", "frontend": "not tested (backend only requested)"},
+  "test_credentials": "Admin from /app/memory/test_credentials.md works (read-only checks only)",
+  "seed_data_creation": "TEST user test_ov6_*@example.com was created, then deleted by user_id along with its 12 signals, 36 trades, 3 virtual_accounts and its settings doc. Admin data was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run with -n 0. test_overlap_inherit_iter6.py registers a TEST user and writes 'email uid' to /tmp/ov6_test_user.txt. Clean up by user_id afterwards (trades, signals, virtual_accounts, settings {_id: uid}, users), ideally after about 5 minutes so open trades have closed. Never change admin settings or auto-trade."
+}

@@ -139,20 +139,24 @@ async def overlap_amount(uid: str, p: dict, kind: str, strategy, balance: float)
     q = {"user_id": uid, "signal_id": p["overlap"]["prev_signal_id"], "kind": kind}
     if strategy:
         q["strategy"] = strategy
-    prev = None
-    for _ in range(15):
-        prev = await db.trades.find_one(q, {"_id": 0})
-        if prev:
-            break
-        await asyncio.sleep(1)
+    prev = await db.trades.find_one(q, {"_id": 0})
     if not prev:
         return None
     return round(min(prev["amount"] * p["overlap"]["multiplier"], balance), 2)
 
 
+async def wait_source_trades(uid: str, p: dict, kind: str) -> None:
+    for _ in range(15):
+        if await db.trades.find_one({"user_id": uid, "signal_id": p["overlap"]["prev_signal_id"], "kind": kind}):
+            return
+        await asyncio.sleep(1)
+
+
 async def run_virtual(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
     po = po_for(uid)
+    if p.get("overlap"):
+        await wait_source_trades(uid, p, "virtual")
     open_p, src = await prices.get_price(po, p["po_asset"], p["asset"])
     if open_p is None:
         return f"Виртуально: нет цены для {p['asset']}"
@@ -221,6 +225,8 @@ async def run_real(ctx: dict, p: dict, s: dict):
     guard = await daily_guard(uid, s)
     if guard:
         return f"Pocket Option: {guard}"
+    if p.get("overlap"):
+        await wait_source_trades(uid, p, "pocket")
     balance = await po.balance()
     step = s.get("real_mg_step", 0)
     if p.get("overlap"):
