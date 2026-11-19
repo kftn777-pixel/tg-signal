@@ -40,6 +40,8 @@ class YtItem(BaseModel):
     preset_enabled: bool = False
     merge_with: Optional[int] = None
     voice: bool = False
+    video: bool = False
+    priority: str = Field("", pattern="^(|signal|manual)$")
     learn: bool = True
     lang: str = Field("auto", pattern="^(auto|ru-RU|en-US|uk-UA|es-ES|pt-BR|hi-IN)$")
     parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
@@ -132,6 +134,7 @@ async def _my_yt(uid: str, cid: str) -> dict:
 class IngestIn(BaseModel):
     channel_id: str
     text: str = Field(min_length=1, max_length=1000)
+    interim: bool = False
 
 
 @router.post("/youtube/voice/ingest")
@@ -139,7 +142,7 @@ async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
     ch = await _my_yt(u["user_id"], body.channel_id)
     if not ch.get("voice"):
         raise HTTPException(400, "Для канала выключен «голос»")
-    st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True))
+    st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True), body.interim)
     return {"detections": st["detections"], "learned": st["learned"]}
 
 
@@ -191,6 +194,33 @@ async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), fi
     before = voice.browser_state(u["user_id"], channel_id).get("detections", 0)
     st = await voice.ingest(u["user_id"], channel_id, text, ch.get("learn", True))
     return {"text": text, "detections": st["detections"] - before, "total_detections": st["detections"], "learned": st["learned"]}
+
+
+class FrameIn(BaseModel):
+    channel_id: str
+    image: str = Field(min_length=100, max_length=2_000_000)
+
+
+@router.post("/youtube/video/frame")
+async def video_frame(body: FrameIn, u: dict = Depends(get_current_user)):
+    import time
+    import video
+    from engine import process_voice
+    ch = await _my_yt(u["user_id"], body.channel_id)
+    if not ch.get("video"):
+        raise HTTPException(400, "Для канала выключено «видео»")
+    ts = time.time()
+    try:
+        trades = await video.read_frame(body.image.split(",", 1)[-1])
+    except Exception as e:
+        raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
+    fresh = video.new_trades(u["user_id"], body.channel_id, trades)
+    for t in fresh:
+        det = {"kind": "open", "asset": t["asset"] if len(t["asset"]) == 6 else None, "otc": t["otc"], "direction": t["direction"],
+               "overlap": video.is_overlap(u["user_id"], body.channel_id, t["amount"]), "expiry": t["expiry"]}
+        text = f"[видео] {t['asset']}{' OTC' if t['otc'] else ''} {'вверх' if t['direction'] == 'call' else 'вниз'} ${t['amount'] or '?'}"
+        asyncio.create_task(process_voice(u["user_id"], body.channel_id, det, ts, text, origin="video"))
+    return {"trades": trades, "new": fresh, "ms": int((time.time() - ts) * 1000), **video.state(u["user_id"], body.channel_id)}
 
 
 @router.get("/youtube/dialect")

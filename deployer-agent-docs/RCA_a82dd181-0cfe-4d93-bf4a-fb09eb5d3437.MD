@@ -1,50 +1,55 @@
-# RCA — "YouTube channels never place bets" (tg-signal-hub)
+# RCA — "YouTube channels do not open trades" (tg-signal-hub, prod)
 
-**App:** https://tg-signal-hub.emergent.host
-**User:** kftn777@gmail.com / user_d867dfde2593
-**DB:** tg-signal-hub-test_database (prod, active run a82dd181-0cfe-4d93-bf4a-fb09eb5d3437)
-**Mode:** Debug / read-only. No redeploy, no manifest change.
+**Deployment:** tg-signal-hub — https://tg-signal-hub.emergent.host
+**Active run:** a82dd181-0cfe-4d93-bf4a-fb09eb5d3437 (prod DB: tg-signal-hub-test_database)
+**Admin user:** kftn777@gmail.com → user_id `user_d867dfde2593`
+**Reported symptom:** "Почему не открывает сделки youtube каналы" — YouTube channels open no trades in production.
 
-## Problem statement
-User reports YouTube-sourced signals never result in a placed bet. Preview investigation suggested: viewer chat → "Не сигнал" (expected), trader signals are voice and need the browser /listen tab POSTing to `/api/youtube/voice/ingest`, and asset "GOLD" was rejected as unknown. We were asked to confirm the actual reason in production.
+## Verdict
+No YouTube trades open in production because **the YouTube pipeline is never fed any input in production.** This is proven at three independent layers — no YouTube channels are configured, the /listen voice ingest endpoints are never called, and consequently zero YouTube signals and zero YouTube trades exist. The preview-found voice/PO bugs (stale session pair, GBPUSD "market closed", BRAT "not found") are real code defects but are *downstream* — they cannot be the production cause because the production pipeline never reaches them.
 
-## What the production data shows
+## Evidence
 
-### (1) User settings — collection `settings`, `_id = user_d867dfde2593`
-- **yt_channels: ABSENT.** The field does not exist in the document. `count({yt_channels:{$exists:true,$ne:[]}}) = 0` across the whole collection. **No YouTube channels are configured in production at all.**
-- **auto_trade: true**
-- **po_mode: ABSENT** (no such field). Closest present fields: `po_account: "real"`, `po_autoconnect: true`.
-- **vol_filter: ABSENT** (no such field).
-- Only Telegram is configured: `tg_channels` = [ {VIP ВЗЛОМЩИК / BREAKER, real:true}, {ВЗЛОМЩИК POCKET OPTION, real:false} ]. `tg_session: ""` with `tg_session_error` = Telegram session killed (used from two IPs / revoked).
+### 1. No YouTube channels configured (settings.yt_channels absent)
+`settings` doc `_id=user_d867dfde2593` has **no `yt_channels` field at all** — only `tg_channels` (2 Telegram channels). So YouTube channel count = 0; no real/voice flags exist.
+- `auto_trade: true`, `po_account: "real"`, `po_autoconnect: true`
+- `po_ssid_real` present, `po_ssid_demo` present
+- `channel_registry` holds only 2 docs, both `kind: "telegram"` — **no `kind: youtube` entries.**
 
-### (2) signals where source='youtube', last 3 days
-- **Zero.** `count({source:"youtube"}) = 0` (entire DB, not just 3 days). Total signals = 73; `distinct(source) = ["manual","telegram"]` only.
-- **origin='voice' count = 0.** `distinct(origin)` returns empty — the `origin` field does not exist on any signal document.
-- So there is nothing to group by status+note — no youtube signal has ever been written.
+### 2. The /listen voice pipeline is NOT used in production
+Backend logs, last 24h:
+- `GET /api/youtube/channels` → polled many times (frontend listing), all 200.
+- `POST /api/youtube/voice/ingest` → **0 calls**
+- `/api/youtube/voice/audio`, `/listen`, `transcript` → **0 calls**
 
-### (3) Last 15 YouTube signals
-- **None exist.** Most-recent signals are all `source:"telegram"`, with notes like "Pocket Option: ставки для этого канала выключены" / "Pocket Option: не подключен".
+No audio is ever submitted in prod, so no YouTube transcript/signal is ever produced.
 
-### (4) YouTube monitor / find_live in pod logs (last 24h)
-- **No YouTube monitor activity of any kind.** Grepping yt/youtube/find_live/live/"Sign in"/403 over 1440 min returns only frontend polling of `GET /api/youtube/channels` (200/occasional 401) — no backend monitor log lines, no live-stream detection, no "Sign in", no 403.
-- The only background-worker warnings present are Telegram's: `telethon ... AuthKeyDuplicatedError`, repeating `tg watchdog: Cannot send requests while disconnected`, and `Telegram session dead: authorization key used under two different IP addresses`. (Telegram-only; separate from the YouTube question but explains why Telegram bets also stall.)
-- `channel_registry` contains only the 2 Telegram channels — no YouTube channel entries.
+### 3. Zero YouTube signals and zero YouTube trades
+- `signals` total = 73. `channel_id` distinct = {null, -1002375735479, -1002022960648} — all Telegram or null. Query `channel_id ^= "yt:"` → **count 0**.
+- `trades` total = 246. `channel_id` distinct = same Telegram IDs/null. `channel_id ^= "yt:"` → **count 0**.
 
-### (5) Errors around /api/youtube/voice/ingest
-- **The endpoint was never hit in production.** No `POST /api/youtube/voice/ingest` line appears anywhere in 24h of logs. No errors — because no request ever arrived. The browser /listen tab has never posted voice data to production.
+There has never been a YouTube signal or YouTube trade in this production database.
 
-## Root cause
-In production the YouTube pipeline is receiving **no input**: the user has configured **no YouTube channels** (`settings.yt_channels` is absent), the backend YouTube monitor shows no `find_live`/live-detection activity, and the browser `/listen` tab has **never POSTed to `/api/youtube/voice/ingest`**. With zero youtube signals ever written, there is nothing to place a bet on. This is a configuration/usage gap in production, not a backend crash or a 5xx on the ingest path.
+## Secondary findings (would block ALL trades even if YT signals flowed)
 
-The preview-observed "GOLD rejected as unknown" asset-parsing issue **cannot be confirmed in production** — no voice signal has ever reached the parser here. It is flagged as a probable code-level issue to fix so that, once input flows, GOLD/XAUUSD signals are not silently dropped.
+### A. Pocket Option is not connected in prod
+Latest Telegram signals (source=telegram, 20:49–20:57) are parsed fine (`parsed.po_asset` e.g. `CHFNOK_otc`, `AUDCAD_otc`, `USDCHF_otc`) but closed with:
+- `note: "Pocket Option: не подключен"` (not connected), and
+- `note: "Pocket Option: ставки для этого канала выключены"` (bets disabled for this channel).
+So even existing Telegram signals place no PO trades. SSIDs exist in settings but no live PO session is established (and/or per-channel trading toggle is off).
 
-## Evidence summary
-- `settings` doc for user_d867dfde2593: has tg_channels, no yt_channels / po_mode / vol_filter; auto_trade=true.
-- `signals`: count source=youtube → 0; distinct source → ["manual","telegram"]; distinct origin → [] (no origin field); total 73.
-- `channel_registry`: 2 telegram channels only.
-- Pod logs (24h): no youtube monitor lines, no find_live, no "Sign in"/403; no POST /api/youtube/voice/ingest; Telegram session dead (AuthKeyDuplicatedError).
+### B. Telegram session is dead (matches previous AuthKeyDuplicatedError)
+- `settings.tg_session = ""`, `settings.tg_session_error = "Telegram завершил сессию (использовалась с другого IP или была отозвана). Войдите заново — желательно по QR-коду."`
+- Backend logs: continuous `telegram - WARNING - tg watchdog: Cannot send requests while disconnected` (every ~60s, 21:32→22:51+). The Telegram client is disconnected. (This affects Telegram ingestion, not YouTube, but confirms session health is degraded.)
 
-## Suggested fixes
-1. **User** — In the production app, add/enable YouTube channels (YouTube settings) and keep the browser **/listen** tab open on https://tg-signal-hub.emergent.host so it streams voice chunks to `/api/youtube/voice/ingest`. Then confirm a youtube signal appears. Currently there are zero configured channels and the /listen tab has never posted to prod.
-2. **Code (E1)** — The voice parser rejected asset "GOLD" as unknown in preview. Add GOLD and its aliases (e.g. XAUUSD) to the asset mapping so trader voice signals are not dropped. Not reproducible in prod yet (no youtube signals have reached the parser), so verify after input (#1) is flowing.
-3. **User (context, separate)** — The Telegram session is dead (used from two IPs / revoked), which also blocks Telegram bets; re-login via QR if Telegram sourcing is wanted. Not the cause of the YouTube issue.
+### C. Preview-found code defects (downstream, not the prod cause)
+From preview the voice pipeline reaches PO and PO rejects with "Asset GBPUSD is not active: its market is closed" and "Asset with symbol BRAT not found", and the voice parser keeps the stale session pair. These are real bugs that will reject voice-driven trades *once signals actually flow*, but in production the pipeline is never exercised (see §2), so they are not the reason no YT trades open today. Not reproduced here (needs live PO + audio; no eph repro attempted).
+
+## Root cause (one line)
+In production the YouTube pipeline has no input: no `yt_channels` configured, no `kind:youtube` in channel_registry, and zero `/api/youtube/voice/ingest|audio` calls — so 0 `yt:` signals and 0 `yt:` trades. Secondarily, Pocket Option is not connected ("не подключен") so no trades (TG or YT) are being placed, and the Telegram session is revoked.
+
+## Fixes
+1. **User** — In production, actually use the YouTube voice path: open the `/listen` page in prod and run it (it is what calls `/api/youtube/voice/ingest` + `/audio`); and add/enable YouTube channels so `settings.yt_channels` is populated with their real/voice flags. Today neither exists in prod.
+2. **User** — Reconnect Pocket Option (verify SSID real/demo valid, confirm autoconnect establishes a session) and enable per-channel bets — current signals log "Pocket Option: не подключен" / "ставки для этого канала выключены", so no trades open at all.
+3. **User** — Re-login Telegram (QR) to clear the revoked session (`tg_session` empty, watchdog "Cannot send requests while disconnected").
+4. **Code (E1)** — Fix the voice/PO defects found in preview so trades aren't rejected once the pipeline is fed: voice parser retaining the stale session pair; asset mapping for market-closed assets (GBPUSD → OTC fallback) and unknown symbols (BRAT "not found"). These block YT voice trades even after the user enables the pipeline.

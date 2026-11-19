@@ -7,13 +7,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, call, STRATEGY_LABELS } from "@/lib/api";
 import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 
-const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour"];
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses"];
 
 function Num({ k, label, f, set }) {
   return (
     <Field label={label}>
       <Input data-testid={`setting-${k}`} type="number" step="any" className={inputCls} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} />
     </Field>
+  );
+}
+
+function PriorityBox({ f, set }) {
+  const man = f.priority === "manual";
+  return (
+    <div data-testid="priority-box" className={`flex flex-col gap-2 border p-2 ${man ? "border-sky-500/40 bg-sky-500/5" : "border-zinc-800"}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold">{man ? "Приоритет: ручные настройки" : "Приоритет: условия из сигнала"}</div>
+          <div className="text-[11px] text-zinc-400">{man
+            ? "Из сигнала берутся только пара и направление. Экспирация, вход сразу, сумма перекрытия (×мартин) и стоп после проигрышей — ваши."
+            : "Экспирация, время входа и множитель перекрытия берутся из сигнала; если их нет — из настроек."}</div>
+        </div>
+        <Switch data-testid="priority-switch" checked={man} onCheckedChange={(v) => set("priority", v ? "manual" : "signal")} className="data-[state=checked]:bg-sky-500" />
+      </div>
+      {man && <Num k="manual_stop_losses" label="Стоп канала после N проигрышей подряд (0 — нет)" f={f} set={set} />}
+      <p className="text-[10px] text-zinc-500">Свой приоритет можно задать каналу в его строке (Telegram и YouTube). Не забудьте «Сохранить».</p>
+    </div>
   );
 }
 
@@ -31,7 +50,7 @@ export default function BotPanel({ status, settings, refresh }) {
     refresh();
   };
   const save = async () => {
-    const body = { strategy: f.strategy, signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
+    const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
     if (r) setF(r);
@@ -48,6 +67,7 @@ export default function BotPanel({ status, settings, refresh }) {
           </div>
           <Switch data-testid="auto-trade-switch" checked={auto} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
         </div>
+        <PriorityBox f={f} set={set} />
         <Field label="Стратегия для Pocket Option">
           <Select value={f.strategy} onValueChange={(v) => set("strategy", v)}>
             <SelectTrigger data-testid="strategy-select" className="h-8 rounded-sm bg-zinc-950 border-zinc-800 text-sm"><SelectValue /></SelectTrigger>

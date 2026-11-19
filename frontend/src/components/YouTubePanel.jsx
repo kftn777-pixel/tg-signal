@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { Panel, StatusDot, inputCls, btnGhost } from "@/components/kit";
+import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { DialectDialog } from "@/components/DialectDialog";
 
@@ -63,6 +64,8 @@ function Row({ c, save, list, tgChannels, settings }) {
         <label className="flex items-center gap-1">PO <Switch data-testid={`yt-real-${c.id}`} checked={c.real !== false} onCheckedChange={(v) => upd({ real: v })} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
         <label className="flex items-center gap-1">весь чат <Switch data-testid={`yt-chatall-${c.id}`} checked={!!c.chat_all} onCheckedChange={(v) => upd({ chat_all: v })} className="scale-75" /></label>
         <label className="flex items-center gap-1">голос <Switch data-testid={`yt-voice-${c.id}`} checked={!!c.voice} onCheckedChange={(v) => upd({ voice: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
+        <label className="flex items-center gap-1" title="Бот смотрит на экран трейдера через вкладку «Слушать эфир» и копирует открытые сделки">видео <Switch data-testid={`yt-video-${c.id}`} checked={!!c.video} onCheckedChange={(v) => upd({ video: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
+        <PrioritySelect testId={`yt-priority-${c.id}`} value={c.priority} onChange={(v) => upd({ priority: v })} />
         <label className="flex items-center gap-0.5">×<input data-testid={`yt-mult-${c.id}`} defaultValue={c.mult ?? 1}
           onBlur={(e) => { const n = Number(e.target.value.replace(",", ".")); if (n > 0 && n <= 20 && n !== c.mult) upd({ mult: n }); }}
           className="w-9 h-5 bg-zinc-950 border border-zinc-800 text-center font-mono text-zinc-100" /></label>
@@ -120,7 +123,7 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   const strip = (c) => ({ id: c.id, title: c.title, url: c.url, real: c.real !== false, mult: c.mult ?? 1, chat_all: !!c.chat_all, preset: c.preset || null,
-    preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null, voice: !!c.voice, learn: c.learn !== false, lang: c.lang || "auto", schedule: c.schedule || "always", hours: c.hours || [] });
+    preset_enabled: !!c.preset_enabled, merge_with: c.merge_with ?? null, voice: !!c.voice, video: !!c.video, priority: c.priority || "", learn: c.learn !== false, lang: c.lang || "auto", schedule: c.schedule || "always", hours: c.hours || [] });
   const save = async (next) => { await call(() => api.put("/youtube/channels", { channels: next.map(strip) })); load(); };
   const add = async () => {
     const r = await call(() => api.post("/youtube/channels/add", { link }), "YouTube-канал добавлен");

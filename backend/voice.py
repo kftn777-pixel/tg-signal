@@ -46,8 +46,27 @@ BUILTIN = [
 ]
 NUM_EXP = [(re.compile(r"(?<!\w)(\d{1,3}) ?(?:минут\w*|мин|minutes?|mins?)(?!\w)"), "мин"),
            (re.compile(r"(?<!\w)(\d{1,3}) ?(?:секунд\w*|сек|seconds?|secs?)(?!\w)"), "сек")]
-_C = "eur|usd|gbp|jpy|aud|cad|chf|nzd|btc|eth|xau"
-CUR = re.compile(rf"(?<!\w)({_C}) ?/? ?({_C})(?!\w)")
+SPOKEN = [
+    (r"australian dollar|aussie dollar|австралийск\w* доллар\w*", "aud"), (r"canadian dollar|канадск\w* доллар\w*", "cad"),
+    (r"new zealand dollar|новозеландск\w* доллар\w*", "nzd"), (r"singapore dollar|сингапурск\w* доллар\w*", "sgd"),
+    (r"hong kong dollar|гонконгск\w* доллар\w*", "hkd"), (r"indonesian rupiah|индонезийск\w* рупи\w*|rupiah\w*", "idr"),
+    (r"brazilian real|бразильск\w* реал\w*", "brl"), (r"mexican peso|мексиканск\w* песо|peso\w*", "mxn"),
+    (r"swiss franc|швейцарск\w* франк\w*|franc\w*|франк\w*|swissy", "chf"), (r"dollar\w*|доллар\w*|бакс\w*|buck\w*", "usd"),
+    (r"euro\w*|евро", "eur"), (r"pound\w*|sterling|фунт\w*", "gbp"), (r"yen|иен\w*|йен\w*", "jpy"),
+    (r"canadian|loonie|канадец|канадск\w*", "cad"), (r"aussie|australian|австрал\w*", "aud"), (r"kiwi|киви|новозел\w*", "nzd"),
+    (r"yuan|юан\w*", "cnh"), (r"rupee\w*|рупи\w*", "inr"), (r"lira|lirah|лир[аыу]", "try"), (r"rand|рэнд\w*", "zar"),
+    (r"rub(?:le|el)\w*|rouble\w*|рубл\w*", "rub"), (r"hryvnia|гривн\w*", "uah"), (r"bitcoin|биткоин\w*|биток", "btc"),
+    (r"ethereum|эфириум\w*", "eth"),
+]
+_CODES = sorted({"eur", "usd", "gbp", "jpy", "aud", "cad", "chf", "nzd", "btc", "eth", "xau", "xag", "cnh", "sgd", "hkd", "nok",
+                 "sek", "zar", "mxn", "pln", "rub", "inr", "brl", "aed", "sar", "qar", "kes", "egp", "ngn", "uah", "thb", "idr",
+                 "myr", "php", "vnd", "lbp", "jod", "omr", "bhd", "tnd", "dzd", "clp", "ars", "huf", "czk", "dkk", "bdt", "pkr", "yer"})
+_W = "|".join([p for p, _ in SPOKEN] + _CODES)
+CUR = re.compile(rf"(?<!\w)({_W}) ?/? ?(?:(?:to|против|к) )?({_W})(?!\w)")
+
+
+def code(w: str) -> str:
+    return w if w in _CODES else next(c for p, c in SPOKEN if re.fullmatch(p, w))
 HINT = re.compile(r"(вверх|вниз|покуп|прода|перекр|открыва|открыл|заход|вход|ставл|минут|доллар|евро|фунт|колл|пут|отс|buy|sell|call|put|minute|dollar|euro|pound|entry|enter|martingale)", re.I)
 
 
@@ -63,7 +82,7 @@ def canon(text: str, rules: list) -> str:
     t = f" {norm(text)} "
     for rx, unit in NUM_EXP:
         t = rx.sub(lambda m: f" ⟦{m.group(1)} {unit}⟧ ", t)
-    t = CUR.sub(lambda m: f" ⟦{m.group(1).upper()}/{m.group(2).upper()}⟧ ", t)
+    t = CUR.sub(lambda m: f" ⟦{code(m.group(1)).upper()}/{code(m.group(2)).upper()}⟧ " if code(m.group(1)) != code(m.group(2)) else m.group(0), t)
     for phrase, meaning in sorted(rules + BUILTIN, key=lambda r: -len(r[0])):
         p = norm(phrase)
         if p:
@@ -95,6 +114,7 @@ def detect(tk: list):
     return None
 
 
+COOLDOWN = 8
 _rules_cache: dict = {}
 
 
@@ -193,9 +213,18 @@ class VoiceListener:
             self.last_ai = time.time()
             asyncio.create_task(self._learn(pending, joined, ts))
 
+    async def peek(self, ts: float, text: str) -> None:
+        """Interim (not yet final) browser text: fire early without committing words."""
+        for uid, _ in self.users:
+            win = " ".join([c for t, c in self.buf if t > self.cut.get(uid, 0) and ts - t <= 15] + [text])
+            det = analyze(win, await get_rules(self.cid, uid))["detection"]
+            if det and det["kind"] == "open":
+                self.cut[uid] = ts
+                await self.fire(uid, det, ts, win)
+
     async def fire(self, uid: str, det: dict, ts: float, text: str) -> None:
         k = (uid, det["kind"], det.get("asset"), det.get("direction"), det.get("overlap"))
-        if time.time() - self.cool.get(k, 0) < 40:
+        if time.time() - self.cool.get(k, 0) < COOLDOWN:
             return
         self.cool[k] = time.time()
         self.state["detections"] += 1
@@ -223,13 +252,16 @@ async def _browser_detect(uid: str, cid: str, det: dict, ts: float, text: str) -
     asyncio.create_task(process_voice(uid, cid, det, ts, text))
 
 
-async def ingest(uid: str, cid: str, text: str, learn_on: bool) -> dict:
+async def ingest(uid: str, cid: str, text: str, learn_on: bool, interim: bool = False) -> dict:
     lst = BROWSER.get((uid, cid))
     if not lst:
         lst = BROWSER[(uid, cid)] = VoiceListener(cid, _browser_detect)
     lst.users = [(uid, learn_on)]
     lst.state.update(status="слушаю (вкладка браузера)", error=None, lang="ru", updated=time.time())
-    await lst.feed(time.time(), text, dedupe=False)
+    if interim:
+        await lst.peek(time.time(), text)
+    else:
+        await lst.feed(time.time(), text, dedupe=False)
     return lst.state
 
 

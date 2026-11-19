@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Radio } from "lucide-react";
+import { Eye, Mic, MicOff, Radio } from "lucide-react";
+import VideoWatch from "@/components/VideoWatch";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import TopBar from "@/components/TopBar";
@@ -8,12 +9,13 @@ import { LANGS, autoLang } from "@/components/YouTubePanel";
 
 const SR = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
-function useRecognizer(onFinal, lang) {
+function useRecognizer(onFinal, lang, onInterim) {
   const [on, setOn] = useState(false);
   const [interim, setInterim] = useState("");
   const [err, setErr] = useState(null);
   const rec = useRef(null);
   const want = useRef(false);
+  const lastInterim = useRef({ t: 0, text: "" });
   const start = () => {
     if (!SR) return setErr("Браузер не поддерживает распознавание речи — откройте страницу в Google Chrome");
     const r = new SR();
@@ -25,6 +27,8 @@ function useRecognizer(onFinal, lang) {
         if (e.results[i].isFinal) { if (t) onFinal.current(t); } else tmp += ` ${t}`;
       }
       setInterim(tmp.trim());
+      const li = lastInterim.current, now = Date.now();
+      if (tmp.trim() && tmp.trim() !== li.text && now - li.t > 300) { lastInterim.current = { t: now, text: tmp.trim() }; onInterim.current(tmp.trim()); }
     };
     r.onerror = (e) => {
       if (e.error === "no-speech" || e.error === "aborted") return;
@@ -45,18 +49,20 @@ function useRecognizer(onFinal, lang) {
   return { on, interim, err, start, stop };
 }
 
-const CHUNK_MS = 6000;
+const CHUNK_MS = 3000;
 
 function useTabAudio(onChunk) {
   const [on, setOn] = useState(false);
   const [err, setErr] = useState(null);
   const [secs, setSecs] = useState(0);
+  const [media, setMedia] = useState(null);
   const stream = useRef(null);
   const live = useRef(false);
   const stop = () => {
     live.current = false;
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = null;
+    setMedia(null);
     setOn(false);
   };
   const loop = (audio) => {
@@ -79,6 +85,7 @@ function useTabAudio(onChunk) {
       const tracks = st.getAudioTracks();
       if (!tracks.length) { st.getTracks().forEach((t) => t.stop()); return setErr("Звук не передан: выберите вкладку с эфиром и включите «Поделиться звуком вкладки»"); }
       stream.current = st;
+      setMedia(st.getVideoTracks().length ? new MediaStream(st.getVideoTracks()) : null);
       tracks[0].onended = stop;
       live.current = true;
       setOn(true);
@@ -88,7 +95,7 @@ function useTabAudio(onChunk) {
     }
   };
   useEffect(() => () => stop(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  return { on, err, start, stop, secs, interim: "" };
+  return { on, err, start, stop, secs, media, interim: "" };
 }
 
 export default function ListenPage() {
@@ -97,7 +104,7 @@ export default function ListenPage() {
   const [langPick, setLangPick] = useState("auto");
   const [log, setLog] = useState([]);
   const [mode, setMode] = useState(() => localStorage.getItem("listen_mode") || "tab");
-  const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice)); } catch { /* ignore */ } }, []);
+  const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice || c.video)); } catch { /* ignore */ } }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   const target = pick === "auto" ? chans.find((c) => c.live && c.video_id) : chans.find((c) => c.id === pick);
   const send = useRef(() => {});
@@ -106,10 +113,16 @@ export default function ListenPage() {
     setLog((l) => [{ t: new Date().toLocaleTimeString(), text, ch: target.title }, ...l].slice(0, 40));
     try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text }); } catch { /* ignore */ }
   };
+  const early = useRef(() => {});
+  early.current = async (text) => {
+    if (!target?.live || !target.voice) return;
+    try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text, interim: true }); } catch { /* ignore */ }
+  };
+  const onTrade = (t) => setLog((l) => [{ t: new Date().toLocaleTimeString(), text: `[видео] ${t.asset}${t.otc ? " OTC" : ""} ${t.direction === "call" ? "▲" : "▼"} ${t.amount ? `$${t.amount}` : ""}`, ch: target?.title }, ...l].slice(0, 40));
   const lang = langPick !== "auto" ? langPick : autoLang(target || chans[0]);
   const chunk = useRef(() => {});
   chunk.current = async (blob) => {
-    if (!target?.live) return;
+    if (!target?.live || !target.voice) return;
     const fd = new FormData();
     fd.append("channel_id", target.id); fd.append("lang", lang); fd.append("file", blob, "chunk.webm");
     try {
@@ -117,7 +130,7 @@ export default function ListenPage() {
       if (data.text) setLog((l) => [{ t: new Date().toLocaleTimeString(), text: data.text, ch: target.title }, ...l].slice(0, 40));
     } catch { /* ignore */ }
   };
-  const mic = useRecognizer(send, lang);
+  const mic = useRecognizer(send, lang, early);
   const tab = useTabAudio(chunk);
   const r = mode === "tab" ? tab : mic;
   const switchMode = (m) => { mic.stop(); tab.stop(); setMode(m); localStorage.setItem("listen_mode", m); };
@@ -142,6 +155,12 @@ export default function ListenPage() {
               </div>
             )}
           </Panel>
+          {mode === "tab" && (
+            <Panel testId="listen-video" title="Слежение за видео" icon={Eye}>
+              {tab.media ? <VideoWatch stream={tab.media} target={target} onTrade={onTrade} />
+                : <div className="text-[11px] text-zinc-400">Нажмите «Начать прослушивание» и выберите вкладку с эфиром — здесь появится картинка. Обведите рамкой место, где у трейдера видны открытые сделки: как только там появится новая сделка, бот откроет такую же (≈ 1,5–3 сек).</div>}
+            </Panel>
+          )}
           <Panel testId="listen-log" title="Что услышал бот" icon={Mic}>
             {r.interim && <div data-testid="listen-interim" className="text-xs text-zinc-400 italic mb-1">… {r.interim}</div>}
             <div className="flex flex-col gap-1 max-h-72 overflow-y-auto scroll-thin text-xs">
@@ -172,8 +191,9 @@ export default function ListenPage() {
               <div data-testid="listen-mode-hint" className="text-[11px] text-zinc-400 leading-snug">
                 {mode === "tab"
                   ? <>Звук идёт прямо в программу, без микрофона. После «Начать» выберите вкладку с эфиром (можно эту) и включите «Поделиться звуком вкладки». Распознаёт ИИ: ≈ $0.36 за час эфира с баланса ключа. Прослушано: {String(Math.floor(tab.secs / 60)).padStart(2, "0")}:{String(tab.secs % 60).padStart(2, "0")} (≈ ${(tab.secs / 60 * 0.006).toFixed(2)}).</>
-                  : <>Бесплатно, распознаёт Chrome. Чтобы звук шёл не через колонки, установите виртуальный кабель: Windows — VB-CABLE (vb-audio.com/Cable): вывод звука Chrome → «CABLE Input», микрофон сайта → «CABLE Output». Mac — BlackHole (existential.audio/blackhole): Multi-Output = колонки + BlackHole, микрофон → BlackHole.</>}
+                  : <>Самый быстрый: команда срабатывает уже по промежуточному тексту, до конца фразы. Бесплатно, распознаёт Chrome. Чтобы звук шёл не через колонки, установите виртуальный кабель: Windows — VB-CABLE (vb-audio.com/Cable): вывод звука Chrome → «CABLE Input», микрофон сайта → «CABLE Output». Mac — BlackHole (existential.audio/blackhole): Multi-Output = колонки + BlackHole, микрофон → BlackHole.</>}
               </div>
+              {r.on && target && !target.voice && <div data-testid="listen-no-voice" className="text-zinc-500">У канала выключен «голос» — работает только видео.</div>}
               {r.on
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
                 : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
@@ -181,7 +201,7 @@ export default function ListenPage() {
               <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (target?.live ? "on" : "wait") : "off"} />
                 {r.on ? (target?.live ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
               <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
-                {chans.length === 0 && <span className="text-zinc-500">Включите «голос» у YouTube-каналов на панели.</span>}
+                {chans.length === 0 && <span className="text-zinc-500">Включите «голос» или «видео» у YouTube-каналов на панели.</span>}
                 {chans.map((c) => (
                   <div key={c.id} data-testid={`listen-ch-${c.id}`} className="flex items-center gap-2">
                     <StatusDot state={c.live ? "on" : "off"} /><span className="flex-1 truncate">{c.title}</span>

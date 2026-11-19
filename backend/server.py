@@ -69,6 +69,8 @@ class SettingsIn(BaseModel):
     daily_report: Optional[bool] = None
     report_hour: Optional[int] = Field(None, ge=0, le=23)
     default_expiry: Optional[int] = Field(None, ge=5)
+    priority: Optional[str] = Field(None, pattern="^(signal|manual)$")
+    manual_stop_losses: Optional[int] = Field(None, ge=0, le=20)
     signal_tz: Optional[str] = None
     virtual_start_balance: Optional[float] = Field(None, ge=1)
     virtual_payout: Optional[int] = Field(None, ge=1, le=100)
@@ -95,6 +97,7 @@ class ChannelItem(BaseModel):
     preset: Optional[dict] = None
     preset_enabled: bool = False
     parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
+    priority: str = Field("", pattern="^(|signal|manual)$")
     schedule: str = Field("always", pattern="^(always|auto|custom)$")
     hours: List[Annotated[int, Field(ge=0, le=23)]] = []
 

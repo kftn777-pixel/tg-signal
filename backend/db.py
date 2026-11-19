@@ -42,6 +42,8 @@ DEFAULT_SETTINGS = {
     "report_hour": 21,
     "last_report_date": "",
     "default_expiry": 60,
+    "priority": "signal",
+    "manual_stop_losses": 2,
     "signal_tz": "Europe/Moscow",
     "virtual_start_balance": 50000.0,
     "virtual_payout": 85,

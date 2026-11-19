@@ -74,6 +74,10 @@ def effective(s: dict, ch) -> dict:
     return s
 
 
+def manual(s: dict, ch) -> bool:
+    return ((ch or {}).get("priority") or s.get("priority") or "signal") == "manual"
+
+
 def channel_meta(s: dict, chat_id):
     for c in s["tg_channels"] + s.get("yt_channels", []):
         if c["id"] == chat_id:
@@ -193,14 +197,16 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         if not prev:
             await set_signal(sig["id"], status="ignored", parsed=parsed, note="Перекрытие: нет исходного сигнала за 30 мин")
             return {**sig, "status": "ignored", "parsed": parsed}
-        mult = parsed.get("multiplier") or s["mg_multiplier"]
+        mult = s["mg_multiplier"] if manual(s, ch) else parsed.get("multiplier") or s["mg_multiplier"]
         depth = ((prev["parsed"].get("overlap") or {}).get("depth") or 0) + 1
         if depth > s["max_overlaps"]:
             note = f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed={**parsed, "depth": depth}, note=note)
             return {**sig, "status": "skipped", "note": note}
         p = {**prev["parsed"], "entry_time": None, "overlap": {"prev_signal_id": prev["id"], "multiplier": mult, "depth": depth}}
-        if parsed.get("expiry_seconds"):
+        if manual(s, ch):
+            p["expiry_seconds"] = s["default_expiry"]
+        elif parsed.get("expiry_seconds"):
             p["expiry_seconds"] = parsed["expiry_seconds"]
         await set_signal(sig["id"], status="executing", parsed=p)
         asyncio.create_task(execute(uid, sig["id"], p, ch))
@@ -209,6 +215,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if not parsed["is_signal"]:
         await set_signal(sig["id"], status="ignored", parsed=parsed, note="Не сигнал")
         return {**sig, "status": "ignored", "parsed": parsed}
+    if manual(s, ch):
+        parsed.update(expiry_seconds=s["default_expiry"], entry_time=None, manual=True)
     parsed["expiry_seconds"] = parsed["expiry_seconds"] or s["default_expiry"]
     parsed["po_asset"] = parsed["asset"] + ("_otc" if parsed["otc"] else "")
     st = "waiting" if parsed.get("entry_time") else "executing"
@@ -257,7 +265,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     mkey = msk_now(s).strftime("%Y%m%d") + minute.replace(":", "")
     result = {**sig, "status": "ignored"}
     if sp["type"] == "open":
-        if (sess.get("executed") or {}).get(mkey) == sp["direction"]:
+        if sig.get("origin") not in ("voice", "video") and (sess.get("executed") or {}).get(mkey) == sp["direction"]:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
         else:
             result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"))
@@ -275,7 +283,8 @@ async def close_session_log(log_id: str, reason: str) -> None:
 
 
 async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None) -> dict:
-    p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": expiry or 60,
+    expiry = s["default_expiry"] if manual(s, ch) else expiry or 60
+    p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": expiry,
          "entry_time": None, "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "session": True}
     step = 0
     if overlap and sess.get("last_signal_id"):
@@ -285,13 +294,18 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
             await set_signal(sig["id"], status="skipped", parsed=p, note=note)
             return {**sig, "status": "skipped", "note": note}
         p["overlap"] = {"prev_signal_id": sess["last_signal_id"], "multiplier": s["mg_multiplier"], "depth": step}
-    price, _ = await prices.get_price(po_for(uid), p["po_asset"], p["asset"])
-    await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": price,
+    asyncio.create_task(remember_open_price(uid, key, sig["id"], p))
+    await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None,
                                                         "last_direction": direction, "last_minute": minute, "updated_at": iso(),
                                                         f"executed.{msk_now(s).strftime('%Y%m%d')}{minute.replace(':', '')}": direction}})
     await set_signal(sig["id"], status="executing", parsed=p)
     asyncio.create_task(execute(uid, sig["id"], p, ch))
     return {**sig, "status": "executing", "parsed": p}
+
+
+async def remember_open_price(uid, key, sig_id, p) -> None:
+    price, _ = await prices.get_price(po_for(uid), p["po_asset"], p["asset"])
+    await db.channel_sessions.update_one({**key, "last_signal_id": sig_id}, {"$set": {"last_open_price": price}})
 
 
 async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
@@ -328,13 +342,23 @@ async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
     await session_trade(uid, sig, sess, key, plan["direction"], bool(plan.get("overlap")), plan_t, s, ch)
 
 
-async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False) -> list:
+_LAST_OPEN: dict = {}
+CROSS_DEDUPE = 8
+
+
+async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False, origin: str = "voice") -> list:
     s = await get_settings(uid)
     ch = channel_meta(s, cid)
-    if not ch or not (ch.get("voice") or force):
+    if not ch or not (ch.get(origin) or force):
         return []
+    if det["kind"] == "open":
+        k = (uid, cid, det["direction"])
+        last = _LAST_OPEN.get(k)
+        if last and last[1] != origin and ts - last[0] < CROSS_DEDUPE:
+            return []
+        _LAST_OPEN[k] = (ts, origin)
     key = {"user_id": uid, "channel_key": str(ch.get("merge_with") or cid)}
-    extra = {"origin": "voice", "transcript": transcript[-300:]}
+    extra = {"origin": origin, "transcript": transcript[-300:]}
     out = []
     if det.get("asset"):
         sess = await db.channel_sessions.find_one(key, {"_id": 0, "asset": 1, "otc": 1})
@@ -351,7 +375,7 @@ async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: st
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     s = effective(await get_settings(uid), ch)
-    skip = await wait_entry(p.get("entry_time"), s["signal_tz"])
+    skip = None if manual(s, ch) else await wait_entry(p.get("entry_time"), s["signal_tz"])
     if skip:
         await set_signal(sig_id, status="skipped", note=skip)
         return
@@ -359,7 +383,7 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None, "ch": ch,
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
-           "vol": await volatility.indicators(po_for(uid), p["po_asset"], p["asset"])}
+           "vol_task": asyncio.create_task(volatility.indicators(po_for(uid), p["po_asset"], p["asset"]))}
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))
@@ -367,6 +391,19 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
         await notify_virtual(uid, sig_id, p)
     if ch and s.get("auto_disable_wr"):
         await auto_disable(uid, ch, s)
+
+
+async def place_any(po, p: dict, amount: float, tid: str) -> str:
+    """Pairs that exist on PO only as OTC (e.g. USD/IDR) are placed on their OTC symbol."""
+    try:
+        return await po.place(p["po_asset"], p["direction"], amount, p["expiry_seconds"])
+    except Exception as e:
+        if "not found" not in str(e) or p["po_asset"].endswith("_otc"):
+            raise
+    otc = p["po_asset"] + "_otc"
+    trade_id = await po.place(otc, p["direction"], amount, p["expiry_seconds"])
+    await db.trades.update_one({"id": tid}, {"$set": {"asset": otc}})
+    return trade_id
 
 
 async def auto_disable(uid: str, ch: dict, s: dict) -> None:
@@ -417,6 +454,7 @@ async def wait_source_trades(uid: str, p: dict, kind: str) -> None:
 async def run_virtual(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
     po = po_for(uid)
+    ctx["vol"] = await ctx["vol_task"]
     if p.get("overlap"):
         await wait_source_trades(uid, p, "virtual")
     open_p, src = await prices.get_price(po, p["po_asset"], p["asset"])
@@ -473,13 +511,13 @@ async def daily_guard(uid: str, s: dict):
     return None
 
 
-async def channel_guard(uid: str, chan_id, s: dict, balance: float):
-    if chan_id is None or not (s.get("max_loss_streak") or s.get("daily_stop_pct")):
+async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: bool = False):
+    n = s.get("manual_stop_losses") if by_hand else s.get("max_loss_streak")
+    if chan_id is None or not (n or s.get("daily_stop_pct")):
         return None
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = await db.trades.find({"user_id": uid, "kind": "pocket", "channel_id": chan_id, "status": "closed",
                                  "opened_at": {"$gte": iso(start)}}, {"_id": 0, "result": 1, "profit": 1}).sort("opened_at", -1).to_list(500)
-    n = s.get("max_loss_streak")
     if n and len(rows) >= n and all(r["result"] == "loss" for r in rows[:n]):
         return f"канал на паузе до завтра: {n} проигрышей подряд"
     pct = s.get("daily_stop_pct")
@@ -505,11 +543,14 @@ async def run_real(ctx: dict, p: dict, s: dict):
         return "Pocket Option: нужна подписка"
     if not po.connected:
         return "Pocket Option: не подключен"
-    guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance())
+    guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance(), manual(s, ctx["ch"]))
     if guard:
         return f"Pocket Option: {guard}"
-    vb = volatility.blocked_by(await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"]), ctx.get("vol"))
-    if vb and s.get("vol_filter"):
+    vb = None
+    if s.get("vol_filter"):
+        ctx["vol"] = await ctx["vol_task"]
+        vb = volatility.blocked_by(await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"]), ctx["vol"])
+    if vb:
         await set_signal(ctx["sig_id"], vol_skip=True)
         return f"Pocket Option: волатильность {p['asset']} выше порога серии проигрышей — пропуск"
     if p.get("overlap"):
@@ -528,11 +569,20 @@ async def run_real(ctx: dict, p: dict, s: dict):
          "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb}
     await db.trades.insert_one(dict(t))
     try:
-        trade_id = await po.place(p["po_asset"], p["direction"], amount, p["expiry_seconds"])
+        trade_id = await place_any(po, p, amount, t["id"])
     except Exception as e:
-        await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "error": str(e), "closed_at": iso()}})
+        msg = str(e)
+        if "market is closed" in msg or "not active" in msg or "not found" in msg:
+            await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "skipped", "error": msg, "closed_at": iso()}})
+            why = "рынок закрыт" if "not found" not in msg else "пары нет в Pocket Option"
+            return f"Pocket Option: {p['po_asset']} — {why}, сигнал пропущен"
+        await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "error": msg, "closed_at": iso()}})
         return f"Pocket Option: ошибка ставки — {e}"
-    await db.trades.update_one({"id": t["id"]}, {"$set": {"po_trade_id": trade_id}})
+    upd = {"po_trade_id": trade_id}
+    if not s.get("vol_filter"):
+        vol = await ctx["vol_task"]
+        upd.update(vol=vol, vol_blocked=volatility.blocked_by(await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"]), vol))
+    await db.trades.update_one({"id": t["id"]}, {"$set": upd})
     try:
         r = await po.check_win(trade_id, p["expiry_seconds"] + 90)
     except Exception as e:
