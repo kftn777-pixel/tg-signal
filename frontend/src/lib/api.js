@@ -1,9 +1,36 @@
 import axios from "axios";
 import { toast } from "sonner";
 
-export const api = axios.create({ baseURL: `${process.env.REACT_APP_BACKEND_URL}/api` });
+export const api = axios.create({ baseURL: `${process.env.REACT_APP_BACKEND_URL}/api`, withCredentials: true });
 
-export const errMsg = (e) => e?.response?.data?.detail || e?.message || "Ошибка";
+let refreshing = null;
+api.interceptors.response.use(
+  (r) => r,
+  async (err) => {
+    const cfg = err.config;
+    if (err.response?.status === 401 && !cfg._retry && !cfg.url.startsWith("/auth/")) {
+      cfg._retry = true;
+      try {
+        refreshing = refreshing || api.post("/auth/refresh").finally(() => (refreshing = null));
+        await refreshing;
+        return api(cfg);
+      } catch (e) {
+        window.dispatchEvent(new Event("auth:expired"));
+      }
+    }
+    return Promise.reject(err);
+  }
+);
+
+export function formatDetail(detail) {
+  if (detail == null) return "Что-то пошло не так";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((e) => (e && typeof e.msg === "string" ? e.msg : JSON.stringify(e))).join(" ");
+  if (typeof detail.msg === "string") return detail.msg;
+  return String(detail);
+}
+
+export const errMsg = (e) => formatDetail(e?.response?.data?.detail ?? e?.message);
 
 export async function call(fn, okText) {
   try {
@@ -11,7 +38,7 @@ export async function call(fn, okText) {
     if (okText) toast.success(okText);
     return r?.data ?? true;
   } catch (e) {
-    toast.error(typeof errMsg(e) === "string" ? errMsg(e) : JSON.stringify(errMsg(e)));
+    toast.error(errMsg(e));
     return null;
   }
 }
@@ -29,3 +56,6 @@ export const fmt = (n, d = 2) =>
 
 export const fmtTime = (iso) =>
   iso ? new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+
+export const fmtDate = (iso) =>
+  iso ? new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";

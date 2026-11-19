@@ -37,6 +37,16 @@ DEFAULT_SETTINGS = {
     "virtual_payout": 85,
 }
 
+DEFAULT_CONFIG = {
+    "plans": {
+        "week": {"title": "Неделя", "days": 7, "price": 10.0},
+        "month": {"title": "Месяц", "days": 30, "price": 30.0},
+        "quarter": {"title": "3 месяца", "days": 90, "price": 75.0},
+    },
+    "trial_days": 3,
+    "trc20_wallet": "",
+}
+
 
 def now():
     return datetime.now(timezone.utc)
@@ -46,25 +56,30 @@ def iso(d=None):
     return (d or now()).isoformat()
 
 
-async def get_settings() -> dict:
-    doc = await db.settings.find_one({"_id": "main"}, {"_id": 0})
+async def get_settings(uid: str) -> dict:
+    doc = await db.settings.find_one({"_id": uid}, {"_id": 0})
     if not doc:
-        await db.settings.insert_one({"_id": "main", **DEFAULT_SETTINGS})
+        await db.settings.insert_one({"_id": uid, **DEFAULT_SETTINGS})
         return dict(DEFAULT_SETTINGS)
     return {**DEFAULT_SETTINGS, **doc}
 
 
-async def update_settings(fields: dict) -> None:
-    await db.settings.update_one({"_id": "main"}, {"$set": fields}, upsert=True)
+async def update_settings(uid: str, fields: dict) -> None:
+    await db.settings.update_one({"_id": uid}, {"$set": fields}, upsert=True)
 
 
-async def ensure_virtual_accounts(reset: bool = False) -> None:
-    s = await get_settings()
+async def get_config() -> dict:
+    doc = await db.app_config.find_one({"_id": "main"}, {"_id": 0})
+    return {**DEFAULT_CONFIG, **(doc or {})}
+
+
+async def ensure_virtual_accounts(uid: str, reset: bool = False) -> None:
+    s = await get_settings(uid)
     for st in STRATEGIES:
         if reset:
-            await db.virtual_accounts.delete_one({"strategy": st})
+            await db.virtual_accounts.delete_one({"user_id": uid, "strategy": st})
         await db.virtual_accounts.update_one(
-            {"strategy": st},
-            {"$setOnInsert": {"strategy": st, "balance": s["virtual_start_balance"], "mg_step": 0}},
+            {"user_id": uid, "strategy": st},
+            {"$setOnInsert": {"user_id": uid, "strategy": st, "balance": s["virtual_start_balance"], "mg_step": 0}},
             upsert=True,
         )

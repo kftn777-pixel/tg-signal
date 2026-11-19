@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from db import db, get_settings, update_settings, now, iso, STRATEGIES
 from signal_parser import parse_signal
-from po_client import po
+from hub import po_for
+from auth import access_info
 import prices
 
 log = logging.getLogger("engine")
@@ -62,80 +63,131 @@ async def wait_entry(entry_time, tz: str):
     return None
 
 
-async def process_signal(text: str, channel: str, source: str = "telegram") -> dict:
-    sig = {"id": str(uuid.uuid4()), "text": text, "channel": channel, "source": source,
+def channel_meta(s: dict, chat_id):
+    for c in s["tg_channels"]:
+        if c["id"] == chat_id:
+            return c
+    return None
+
+
+async def process_signal(uid: str, text: str, chat_id=None) -> dict:
+    s = await get_settings(uid)
+    ch = channel_meta(s, chat_id)
+    title = ch["title"] if ch else ("Ручной тест" if chat_id is None else str(chat_id))
+    sig = {"id": str(uuid.uuid4()), "user_id": uid, "text": text, "channel": title, "channel_id": chat_id,
+           "source": "telegram" if chat_id is not None else "manual",
            "received_at": iso(), "status": "parsing", "parsed": None, "note": ""}
     await db.signals.insert_one(dict(sig))
     try:
         parsed = await parse_signal(text)
     except Exception as e:
         log.exception("parse failed")
-        await set_signal(sig["id"], status="error", note=f"Ошибка распознавания: {e}")
-        return {**sig, "status": "error", "note": f"Ошибка распознавания: {e}"}
+        note = f"Ошибка распознавания: {e}"
+        await set_signal(sig["id"], status="error", note=note)
+        return {**sig, "status": "error", "note": note}
+
+    if parsed.get("is_overlap"):
+        since = iso(now() - timedelta(minutes=30))
+        prev = await db.signals.find_one(
+            {"user_id": uid, "channel_id": chat_id, "parsed.is_signal": True, "received_at": {"$gte": since}, "id": {"$ne": sig["id"]}},
+            {"_id": 0}, sort=[("received_at", -1)])
+        if not prev:
+            await set_signal(sig["id"], status="ignored", parsed=parsed, note="Перекрытие: нет исходного сигнала за 30 мин")
+            return {**sig, "status": "ignored", "parsed": parsed}
+        mult = parsed.get("multiplier") or s["mg_multiplier"]
+        p = {**prev["parsed"], "entry_time": None, "overlap": {"prev_signal_id": prev["id"], "multiplier": mult}}
+        await set_signal(sig["id"], status="executing", parsed=p)
+        asyncio.create_task(execute(uid, sig["id"], p, ch))
+        return {**sig, "status": "executing", "parsed": p}
+
     if not parsed["is_signal"]:
         await set_signal(sig["id"], status="ignored", parsed=parsed, note="Не сигнал")
         return {**sig, "status": "ignored", "parsed": parsed}
-    s = await get_settings()
     parsed["expiry_seconds"] = parsed["expiry_seconds"] or s["default_expiry"]
     parsed["po_asset"] = parsed["asset"] + ("_otc" if parsed["otc"] else "")
     st = "waiting" if parsed.get("entry_time") else "executing"
     await set_signal(sig["id"], status=st, parsed=parsed)
-    asyncio.create_task(execute(sig["id"], parsed))
+    asyncio.create_task(execute(uid, sig["id"], parsed, ch))
     return {**sig, "status": st, "parsed": parsed}
 
 
-async def execute(sig_id: str, p: dict) -> None:
-    s = await get_settings()
+async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
+    s = await get_settings(uid)
     skip = await wait_entry(p.get("entry_time"), s["signal_tz"])
     if skip:
         await set_signal(sig_id, status="skipped", note=skip)
         return
     await set_signal(sig_id, status="executing")
-    results = await asyncio.gather(run_virtual(sig_id, p, s), run_real(sig_id, p, s), return_exceptions=True)
+    ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None,
+           "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True}
+    results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))
 
 
-async def run_virtual(sig_id: str, p: dict, s: dict):
-    open_p, src = await prices.get_price(p["po_asset"], p["asset"])
+def base_trade(ctx: dict, p: dict, kind: str, strategy: str, amount: float, mg_step) -> dict:
+    return {"id": str(uuid.uuid4()), "user_id": ctx["uid"], "signal_id": ctx["sig_id"], "kind": kind,
+            "channel_id": ctx["channel_id"], "channel": ctx["channel"], "strategy": strategy,
+            "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
+            "amount": amount, "mg_step": mg_step, "overlap": bool(p.get("overlap")),
+            "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None}
+
+
+async def overlap_amount(uid: str, p: dict, kind: str, strategy, balance: float):
+    q = {"user_id": uid, "signal_id": p["overlap"]["prev_signal_id"], "kind": kind}
+    if strategy:
+        q["strategy"] = strategy
+    prev = await db.trades.find_one(q, {"_id": 0})
+    if not prev:
+        return None
+    return round(min(prev["amount"] * p["overlap"]["multiplier"], balance), 2)
+
+
+async def run_virtual(ctx: dict, p: dict, s: dict):
+    uid = ctx["uid"]
+    po = po_for(uid)
+    open_p, src = await prices.get_price(po, p["po_asset"], p["asset"])
     if open_p is None:
         return f"Виртуально: нет цены для {p['asset']}"
-    payout = await prices.get_payout(p["po_asset"], s["virtual_payout"])
+    payout = await prices.get_payout(po, p["po_asset"], s["virtual_payout"])
     trades = []
     for st in STRATEGIES:
-        acc = await db.virtual_accounts.find_one({"strategy": st}, {"_id": 0})
-        amount = calc_amount(st, s, acc["balance"], acc["mg_step"])
-        if amount < 1:
+        acc = await db.virtual_accounts.find_one({"user_id": uid, "strategy": st}, {"_id": 0})
+        if p.get("overlap"):
+            amount = await overlap_amount(uid, p, "virtual", st, acc["balance"])
+        else:
+            amount = calc_amount(st, s, acc["balance"], acc["mg_step"])
+        if not amount or amount < 1:
             continue
-        t = {"id": str(uuid.uuid4()), "signal_id": sig_id, "kind": "virtual", "strategy": st,
-             "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
-             "amount": amount, "payout": payout, "mg_step": acc["mg_step"] if st == "martingale" else None,
-             "open_price": open_p, "close_price": None, "price_source": src, "status": "open",
-             "result": None, "profit": None, "balance_after": None, "opened_at": iso(), "closed_at": None}
+        t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st == "martingale" else None),
+             "payout": payout, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
         await db.trades.insert_one(dict(t))
         trades.append(t)
+    if not trades:
+        return "Виртуально: нет исходных ставок для перекрытия" if p.get("overlap") else None
     await asyncio.sleep(p["expiry_seconds"])
-    close_p, _ = await prices.get_price(p["po_asset"], p["asset"])
+    close_p, _ = await prices.get_price(po, p["po_asset"], p["asset"])
     for t in trades:
         if close_p is None:
             await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "closed_at": iso()}})
             continue
         res = outcome(t["direction"], open_p, close_p)
         profit = round(t["amount"] * payout / 100, 2) if res == "win" else (-t["amount"] if res == "loss" else 0.0)
-        acc = await db.virtual_accounts.find_one({"strategy": t["strategy"]}, {"_id": 0})
-        new_step = next_mg_step(acc["mg_step"], res, s["mg_max_steps"])
+        upd = {"$inc": {"balance": profit}}
+        if not t["overlap"]:
+            acc = await db.virtual_accounts.find_one({"user_id": uid, "strategy": t["strategy"]}, {"_id": 0})
+            upd["$set"] = {"mg_step": next_mg_step(acc["mg_step"], res, s["mg_max_steps"])}
         acc = await db.virtual_accounts.find_one_and_update(
-            {"strategy": t["strategy"]}, {"$inc": {"balance": profit}, "$set": {"mg_step": new_step}},
-            projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+            {"user_id": uid, "strategy": t["strategy"]}, upd, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
         await db.trades.update_one({"id": t["id"]}, {"$set": {
             "close_price": close_p, "status": "closed", "result": res, "profit": profit,
             "balance_after": round(acc["balance"], 2), "closed_at": iso()}})
     return None
 
 
-async def daily_guard(s: dict):
+async def daily_guard(uid: str, s: dict):
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    q = {"kind": "pocket", "opened_at": {"$gte": iso(start)}}
+    q = {"user_id": uid, "kind": "pocket", "opened_at": {"$gte": iso(start)}}
     if await db.trades.count_documents(q) >= s["max_trades_per_day"]:
         return "достигнут дневной лимит сделок"
     agg = await db.trades.aggregate([{"$match": {**q, "status": "closed"}},
@@ -145,23 +197,33 @@ async def daily_guard(s: dict):
     return None
 
 
-async def run_real(sig_id: str, p: dict, s: dict):
+async def run_real(ctx: dict, p: dict, s: dict):
+    uid = ctx["uid"]
+    po = po_for(uid)
     if not s["auto_trade"]:
         return "Pocket Option: автоторговля выключена"
+    if not ctx["real_enabled"]:
+        return "Pocket Option: ставки для этого канала выключены"
+    user = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not access_info(user)["full_access"]:
+        return "Pocket Option: нужна подписка"
     if not po.connected:
         return "Pocket Option: не подключен"
-    guard = await daily_guard(s)
+    guard = await daily_guard(uid, s)
     if guard:
         return f"Pocket Option: {guard}"
     balance = await po.balance()
     step = s.get("real_mg_step", 0)
-    amount = calc_amount(s["strategy"], s, balance, step)
+    if p.get("overlap"):
+        amount = await overlap_amount(uid, p, "pocket", None, balance)
+        if not amount:
+            return "Pocket Option: нет исходной ставки для перекрытия"
+    else:
+        amount = calc_amount(s["strategy"], s, balance, step)
     if amount < 1:
         return "Pocket Option: недостаточно средств"
-    t = {"id": str(uuid.uuid4()), "signal_id": sig_id, "kind": "pocket", "strategy": s["strategy"],
-         "account": po.account, "asset": p["po_asset"], "direction": p["direction"], "expiry": p["expiry_seconds"],
-         "amount": amount, "mg_step": step if s["strategy"] == "martingale" else None, "status": "open",
-         "result": None, "profit": None, "po_trade_id": None, "error": None, "opened_at": iso(), "closed_at": None}
+    t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
+         "account": po.account, "po_trade_id": None, "error": None}
     await db.trades.insert_one(dict(t))
     try:
         trade_id = await po.place(p["po_asset"], p["direction"], amount, p["expiry_seconds"])
@@ -176,10 +238,9 @@ async def run_real(sig_id: str, p: dict, s: dict):
         return f"Pocket Option: результат не получен — {e}"
     profit = round(float(r.get("profit", 0)), 2)
     res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
-    await db.trades.update_one({"id": t["id"]}, {"$set": {
-        "status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
-    if s["strategy"] == "martingale":
-        await update_settings({"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
+    await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+    if s["strategy"] == "martingale" and not p.get("overlap"):
+        await update_settings(uid, {"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
     return None
 
 

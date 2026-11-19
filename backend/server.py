@@ -2,33 +2,43 @@ import asyncio
 import logging
 import os
 from contextlib import suppress
-from typing import Optional, List
-from fastapi import FastAPI, APIRouter, HTTPException, Query
+from datetime import timedelta
+from typing import Optional, List, Dict
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
-from db import db, client, get_settings, update_settings, ensure_virtual_accounts, STRATEGIES
-from tg_client import tg
-from po_client import po
+from db import db, client, get_settings, update_settings, ensure_virtual_accounts, get_config, now, iso, STRATEGIES
+from auth import router as auth_router, get_current_user, require_admin, seed_admin, public_user, _parse_dt
+from billing import router as billing_router, poller, methods, cryptopay_secret
+from hub import tg_for, po_for, set_message_handler, all_managers
 import engine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 INDEXES = {
+    "users": [IndexModel([("email", ASCENDING)], name="email", unique=True),
+              IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
+    "login_attempts": [IndexModel([("identifier", ASCENDING)], name="identifier")],
     "signals": [IndexModel([("id", ASCENDING)], name="id", unique=True),
-                IndexModel([("received_at", DESCENDING)], name="received_desc")],
+                IndexModel([("user_id", ASCENDING), ("received_at", DESCENDING)], name="user_received")],
     "trades": [IndexModel([("id", ASCENDING)], name="id", unique=True),
-               IndexModel([("kind", ASCENDING), ("opened_at", DESCENDING)], name="kind_opened"),
+               IndexModel([("user_id", ASCENDING), ("kind", ASCENDING), ("opened_at", DESCENDING)], name="user_kind_opened"),
                IndexModel([("status", ASCENDING)], name="status")],
-    "virtual_accounts": [IndexModel([("strategy", ASCENDING)], name="strategy", unique=True)],
+    "virtual_accounts": [IndexModel([("user_id", ASCENDING), ("strategy", ASCENDING)], name="user_strategy", unique=True)],
+    "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
+               IndexModel([("status", ASCENDING), ("method", ASCENDING)], name="status_method")],
 }
 
 SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real"]
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
+admin = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
+
+set_message_handler(engine.process_signal)
 
 
 class SettingsIn(BaseModel):
@@ -48,10 +58,10 @@ class SettingsIn(BaseModel):
     po_ssid_real: Optional[str] = None
 
 
-class SendCodeIn(BaseModel):
+class TgKeysIn(BaseModel):
     api_id: str
-    api_hash: str
-    phone: str
+    api_hash: str = ""
+    phone: str = ""
 
 
 class VerifyIn(BaseModel):
@@ -62,10 +72,15 @@ class VerifyIn(BaseModel):
 class ChannelItem(BaseModel):
     id: int
     title: str = ""
+    real: bool = True
 
 
 class ChannelsIn(BaseModel):
     channels: List[ChannelItem]
+
+
+class LinkIn(BaseModel):
+    link: str = Field(min_length=2)
 
 
 class ToggleIn(BaseModel):
@@ -80,6 +95,22 @@ class TestSignalIn(BaseModel):
     text: str = Field(min_length=1)
 
 
+class PlanIn(BaseModel):
+    title: str
+    days: int = Field(ge=1)
+    price: float = Field(gt=0)
+
+
+class ConfigIn(BaseModel):
+    plans: Optional[Dict[str, PlanIn]] = None
+    trial_days: Optional[int] = Field(None, ge=0, le=60)
+    trc20_wallet: Optional[str] = None
+
+
+class ExtendIn(BaseModel):
+    days: int
+
+
 def public_settings(s: dict) -> dict:
     out = {k: v for k, v in s.items() if k not in SECRET_FIELDS}
     for k in SECRET_FIELDS:
@@ -87,11 +118,8 @@ def public_settings(s: dict) -> dict:
     return out
 
 
-async def on_tg_message(text: str, channel: str) -> None:
-    await engine.process_signal(text, channel)
-
-
-tg.on_message = on_tg_message
+def uid_of(u: dict) -> str:
+    return u["user_id"]
 
 
 @api.get("/")
@@ -100,136 +128,186 @@ async def root():
 
 
 @api.get("/status")
-async def status():
-    s = await get_settings()
+async def status(u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    s = await get_settings(uid)
+    tg, po = tg_for(uid), po_for(uid)
     bal = None
     if po.connected:
         with suppress(Exception):
             bal = await po.balance()
     return {
-        "telegram": {"authorized": tg.authorized, "awaiting_code": tg.pending is not None,
-                     "need_password": bool(tg.pending and tg.pending["need_password"]),
-                     "user": (tg.me.first_name or tg.me.username) if tg.me else None,
-                     "channels": s["tg_channels"]},
+        "telegram": {"authorized": tg.authorized, **tg.pending_info(),
+                     "user": (tg.me.first_name or tg.me.username) if tg.me else None, "channels": s["tg_channels"]},
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
-        "auto_trade": s["auto_trade"], "strategy": s["strategy"],
+        "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
     }
 
 
 @api.get("/settings")
-async def read_settings():
-    return public_settings(await get_settings())
+async def read_settings(u: dict = Depends(get_current_user)):
+    return public_settings(await get_settings(uid_of(u)))
 
 
 @api.put("/settings")
-async def write_settings(body: SettingsIn):
+async def write_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
     fields = body.model_dump(exclude_none=True)
     if "strategy" in fields and fields["strategy"] not in STRATEGIES:
         raise HTTPException(400, "Неизвестная стратегия")
     if "strategy" in fields:
         fields["real_mg_step"] = 0
     if "po_ssid_demo" in fields or "po_ssid_real" in fields:
-        po.error = None
-    await update_settings(fields)
-    return public_settings(await get_settings())
+        po_for(uid).error = None
+    await update_settings(uid, fields)
+    return public_settings(await get_settings(uid))
 
 
 # Telegram
+async def _tg_keys(uid: str, body: TgKeysIn):
+    s = await get_settings(uid)
+    api_hash = body.api_hash.strip() or s["tg_api_hash"]
+    if not body.api_id.strip() or not api_hash:
+        raise HTTPException(400, "Укажите API ID и API Hash")
+    await update_settings(uid, {"tg_api_id": body.api_id.strip(), "tg_api_hash": api_hash,
+                                "tg_phone": body.phone.strip() or s["tg_phone"]})
+    return body.api_id.strip(), api_hash
+
+
 @api.post("/telegram/send-code")
-async def tg_send_code(body: SendCodeIn):
+async def tg_send_code(body: TgKeysIn, u: dict = Depends(get_current_user)):
+    api_id, api_hash = await _tg_keys(uid_of(u), body)
+    if not body.phone.strip():
+        raise HTTPException(400, "Укажите номер телефона")
     try:
-        await tg.send_code(body.api_id.strip(), body.api_hash.strip(), body.phone.strip())
+        via = await tg_for(uid_of(u)).send_code(api_id, api_hash, body.phone.strip())
     except Exception as e:
         raise HTTPException(400, f"Не удалось отправить код: {e}")
-    await update_settings({"tg_api_id": body.api_id.strip(), "tg_api_hash": body.api_hash.strip(), "tg_phone": body.phone.strip()})
+    return {"ok": True, "code_via": via}
+
+
+@api.post("/telegram/resend-code")
+async def tg_resend(u: dict = Depends(get_current_user)):
+    try:
+        return {"ok": True, "code_via": await tg_for(uid_of(u)).resend_code()}
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/telegram/qr-start")
+async def tg_qr(body: TgKeysIn, u: dict = Depends(get_current_user)):
+    api_id, api_hash = await _tg_keys(uid_of(u), body)
+    try:
+        await tg_for(uid_of(u)).qr_start(api_id, api_hash)
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось создать QR-код: {e}")
     return {"ok": True}
 
 
 @api.post("/telegram/verify")
-async def tg_verify(body: VerifyIn):
+async def tg_verify(body: VerifyIn, u: dict = Depends(get_current_user)):
     try:
-        session = await tg.verify(body.code.strip(), body.password)
+        ok = await tg_for(uid_of(u)).verify(body.code, body.password)
     except Exception as e:
-        raise HTTPException(400, f"Ошибка входа: {e}")
-    if session is None:
-        return {"ok": False, "need_password": True}
-    await update_settings({"tg_session": session})
-    return {"ok": True}
+        raise HTTPException(400, str(e))
+    return {"ok": ok, "need_password": not ok}
 
 
 @api.post("/telegram/cancel")
-async def tg_cancel():
-    await tg.cancel()
+async def tg_cancel(u: dict = Depends(get_current_user)):
+    await tg_for(uid_of(u)).cancel()
     return {"ok": True}
 
 
 @api.get("/telegram/dialogs")
-async def tg_dialogs():
+async def tg_dialogs(u: dict = Depends(get_current_user)):
+    tg = tg_for(uid_of(u))
     if not tg.authorized:
         raise HTTPException(400, "Telegram не подключен")
     return await tg.dialogs()
 
 
+async def _save_channels(uid: str, channels: list) -> list:
+    await update_settings(uid, {"tg_channels": channels})
+    tg_for(uid).channels = {c["id"] for c in channels}
+    return channels
+
+
 @api.put("/telegram/channels")
-async def tg_channels(body: ChannelsIn):
-    channels = [{"id": c.id, "title": c.title or str(c.id)} for c in body.channels]
-    await update_settings({"tg_channels": channels})
-    tg.channels = {c["id"] for c in channels}
-    return {"channels": channels}
+async def tg_channels(body: ChannelsIn, u: dict = Depends(get_current_user)):
+    chans = [{"id": c.id, "title": c.title or str(c.id), "real": c.real} for c in body.channels]
+    return {"channels": await _save_channels(uid_of(u), chans)}
+
+
+@api.post("/telegram/channels/add")
+async def tg_add_channel(body: LinkIn, u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    tg = tg_for(uid)
+    if not tg.authorized:
+        raise HTTPException(400, "Telegram не подключен")
+    try:
+        ch = await tg.resolve(body.link)
+    except Exception as e:
+        raise HTTPException(400, f"Канал не найден: {e}")
+    s = await get_settings(uid)
+    chans = [c for c in s["tg_channels"] if c["id"] != ch["id"]] + [{**ch, "real": True}]
+    return {"channels": await _save_channels(uid, chans), "added": ch}
 
 
 @api.post("/telegram/logout")
-async def tg_logout():
-    await tg.logout()
-    await update_settings({"tg_session": ""})
+async def tg_logout(u: dict = Depends(get_current_user)):
+    await tg_for(uid_of(u)).logout()
+    await update_settings(uid_of(u), {"tg_session": ""})
     return {"ok": True}
 
 
 # Pocket Option
 @api.post("/pocket/connect")
-async def po_connect(body: AccountIn):
+async def po_connect(body: AccountIn, u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
     if body.account not in ("demo", "real"):
         raise HTTPException(400, "account: demo | real")
-    s = await get_settings()
+    s = await get_settings(uid)
     ssid = s["po_ssid_demo"] if body.account == "demo" else s["po_ssid_real"]
     if not ssid:
         raise HTTPException(400, "Сначала сохраните SSID для этого счёта")
+    po = po_for(uid)
     try:
         await po.connect(ssid, body.account)
     except Exception as e:
         raise HTTPException(400, f"Не удалось подключиться к Pocket Option: {po.error or e}")
-    await update_settings({"po_account": body.account, "po_autoconnect": True})
+    await update_settings(uid, {"po_account": body.account, "po_autoconnect": True})
     return {"ok": True, "is_demo": po.is_demo, "balance": await po.balance()}
 
 
 @api.post("/pocket/disconnect")
-async def po_disconnect():
-    await po.disconnect()
-    await update_settings({"po_autoconnect": False})
+async def po_disconnect(u: dict = Depends(get_current_user)):
+    await po_for(uid_of(u)).disconnect()
+    await update_settings(uid_of(u), {"po_autoconnect": False})
     return {"ok": True}
 
 
 @api.post("/bot/auto-trade")
-async def bot_toggle(body: ToggleIn):
-    await update_settings({"auto_trade": body.enabled})
+async def bot_toggle(body: ToggleIn, u: dict = Depends(get_current_user)):
+    await update_settings(uid_of(u), {"auto_trade": body.enabled})
     return {"auto_trade": body.enabled}
 
 
 # Signals & trades
 @api.post("/signals/test")
-async def signal_test(body: TestSignalIn):
-    return await engine.process_signal(body.text, "Ручной тест", source="manual")
+async def signal_test(body: TestSignalIn, u: dict = Depends(get_current_user)):
+    return await engine.process_signal(uid_of(u), body.text, None)
 
 
 @api.get("/signals")
-async def signals(limit: int = Query(50, ge=1, le=200)):
-    return await db.signals.find({}, {"_id": 0}).sort("received_at", -1).limit(limit).to_list(limit)
+async def signals(limit: int = Query(50, ge=1, le=200), u: dict = Depends(get_current_user)):
+    return await db.signals.find({"user_id": uid_of(u)}, {"_id": 0}).sort("received_at", -1).limit(limit).to_list(limit)
 
 
 @api.get("/trades")
-async def trades(kind: Optional[str] = None, limit: int = Query(100, ge=1, le=500)):
-    q = {"kind": kind} if kind else {}
+async def trades(kind: Optional[str] = None, limit: int = Query(100, ge=1, le=500), u: dict = Depends(get_current_user)):
+    q = {"user_id": uid_of(u), **({"kind": kind} if kind else {})}
     return await db.trades.find(q, {"_id": 0}).sort("opened_at", -1).limit(limit).to_list(limit)
 
 
@@ -246,10 +324,11 @@ def summarize(rows: list) -> dict:
 
 
 @api.get("/stats")
-async def stats():
-    s = await get_settings()
-    accounts = {a["strategy"]: a for a in await db.virtual_accounts.find({}, {"_id": 0}).to_list(10)}
-    vrows = await db.trades.find({"kind": "virtual"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+async def stats(u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    s = await get_settings(uid)
+    accounts = {a["strategy"]: a for a in await db.virtual_accounts.find({"user_id": uid}, {"_id": 0}).to_list(10)}
+    vrows = await db.trades.find({"user_id": uid, "kind": "virtual"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
     strategies = {}
     for st in STRATEGIES:
         rows = [r for r in vrows if r["strategy"] == st]
@@ -262,20 +341,85 @@ async def stats():
         if r["status"] == "closed" and r.get("balance_after") is not None:
             cur[r["strategy"]] = r["balance_after"]
             equity.append({"n": len(equity), "time": r["closed_at"], **cur})
-    prows = await db.trades.find({"kind": "pocket"}, {"_id": 0}).to_list(5000)
+    prows = await db.trades.find({"user_id": uid, "kind": "pocket"}, {"_id": 0}).to_list(5000)
     return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows)}
 
 
+@api.get("/stats/channels")
+async def channel_stats(u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    s = await get_settings(uid)
+    rows = await db.trades.find({"user_id": uid}, {"_id": 0}).to_list(20000)
+    sig_counts = {}
+    async for d in db.signals.aggregate([{"$match": {"user_id": uid, "parsed.is_signal": True}},
+                                         {"$group": {"_id": "$channel_id", "n": {"$sum": 1}, "title": {"$last": "$channel"}}}]):
+        sig_counts[d["_id"]] = d
+    keys = {r.get("channel_id") for r in rows} | set(sig_counts) | {c["id"] for c in s["tg_channels"]}
+    titles = {c["id"]: c["title"] for c in s["tg_channels"]}
+    out = []
+    for k in keys:
+        cr = [r for r in rows if r.get("channel_id") == k]
+        title = titles.get(k) or (sig_counts.get(k) or {}).get("title") or (cr[0]["channel"] if cr and cr[0].get("channel") else None)
+        out.append({"channel_id": k, "title": title or ("Ручной тест" if k is None else str(k)),
+                    "signals": (sig_counts.get(k) or {}).get("n", 0),
+                    "virtual": {st: summarize([r for r in cr if r["kind"] == "virtual" and r["strategy"] == st]) for st in STRATEGIES},
+                    "pocket": summarize([r for r in cr if r["kind"] == "pocket"])})
+    out.sort(key=lambda x: x["virtual"]["fixed"]["profit"], reverse=True)
+    return out
+
+
 @api.post("/virtual/reset")
-async def virtual_reset():
-    await db.trades.delete_many({"kind": "virtual", "status": {"$ne": "open"}})
-    await ensure_virtual_accounts(reset=True)
+async def virtual_reset(u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    await db.trades.delete_many({"user_id": uid, "kind": "virtual", "status": {"$ne": "open"}})
+    await ensure_virtual_accounts(uid, reset=True)
     return {"ok": True}
 
 
+# Admin
+@admin.get("/config")
+async def admin_config():
+    cfg = await get_config()
+    return {**cfg, "methods": await methods(), "cryptopay_webhook_path": f"/api/webhooks/cryptopay/{cryptopay_secret()}"}
+
+
+@admin.put("/config")
+async def admin_config_put(body: ConfigIn):
+    fields = body.model_dump(exclude_none=True)
+    await db.app_config.update_one({"_id": "main"}, {"$set": fields}, upsert=True)
+    return await admin_config()
+
+
+@admin.get("/users")
+async def admin_users():
+    users = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(2000)
+    paid = {d["_id"]: d["sum"] async for d in db.orders.aggregate(
+        [{"$match": {"status": "paid"}}, {"$group": {"_id": "$user_id", "sum": {"$sum": "$amount"}}}])}
+    return [{**public_user(x), "created_at": x.get("created_at"), "paid_total": paid.get(x["user_id"], 0)} for x in users]
+
+
+@admin.post("/users/{user_id}/extend")
+async def admin_extend(user_id: str, body: ExtendIn):
+    x = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not x:
+        raise HTTPException(404, "Пользователь не найден")
+    base = max(_parse_dt(x.get("sub_until")) or now(), now())
+    until = base + timedelta(days=body.days)
+    await db.users.update_one({"user_id": user_id}, {"$set": {"sub_until": iso(until) if until > now() else None}})
+    return public_user(await db.users.find_one({"user_id": user_id}, {"_id": 0}))
+
+
+@admin.get("/orders")
+async def admin_orders():
+    return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).limit(300).to_list(300)
+
+
+app.include_router(auth_router)
+app.include_router(billing_router)
 app.include_router(api)
+app.include_router(admin)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
-                   allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+                   allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
 
@@ -288,37 +432,58 @@ async def ensure_indexes():
                 logger.error("index %s.%s: %s", coll, m.document["name"], exc)
 
 
+async def migrate_legacy(admin_uid: str):
+    old = await db.settings.find_one({"_id": "main"})
+    if old:
+        old.pop("_id")
+        if not await db.settings.find_one({"_id": admin_uid}):
+            await db.settings.insert_one({"_id": admin_uid, **old})
+        await db.settings.delete_one({"_id": "main"})
+    for coll in ("signals", "trades"):
+        await db[coll].update_many({"user_id": {"$exists": False}}, {"$set": {"user_id": admin_uid}})
+    await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
+    with suppress(Exception):
+        await db.virtual_accounts.drop_index("strategy")
+
+
 async def autostart():
-    s = await get_settings()
-    tg.channels = {c["id"] for c in s["tg_channels"]}
-    if s["tg_session"] and s["tg_api_id"]:
-        try:
-            ok = await tg.start(s["tg_session"], s["tg_api_id"], s["tg_api_hash"])
-            logger.info("Telegram autostart: %s", ok)
-        except Exception as e:
-            logger.error("Telegram autostart failed: %s", e)
-    if s["po_autoconnect"]:
-        ssid = s["po_ssid_demo"] if s["po_account"] == "demo" else s["po_ssid_real"]
-        if ssid:
-            with suppress(Exception):
-                await po.connect(ssid, s["po_account"])
+    async for s in db.settings.find({}):
+        uid = s["_id"]
+        tg_for(uid).channels = {c["id"] for c in s.get("tg_channels", [])}
+        if s.get("tg_session") and s.get("tg_api_id"):
+            try:
+                await tg_for(uid).start(s["tg_session"], s["tg_api_id"], s["tg_api_hash"])
+            except Exception as e:
+                logger.error("Telegram autostart %s: %s", uid, e)
+        if s.get("po_autoconnect"):
+            ssid = s.get("po_ssid_demo") if s.get("po_account") == "demo" else s.get("po_ssid_real")
+            if ssid:
+                with suppress(Exception):
+                    await po_for(uid).connect(ssid, s["po_account"])
 
 
 @app.on_event("startup")
 async def startup():
-    await get_settings()
-    await ensure_virtual_accounts()
+    with suppress(Exception):
+        await db.virtual_accounts.drop_index("strategy")
+    await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
+    admin_uid = await seed_admin()
+    await migrate_legacy(admin_uid)
+    async for x in db.users.find({}, {"user_id": 1}):
+        await ensure_virtual_accounts(x["user_id"])
     await engine.cleanup_interrupted()
-    app.state.index_task = asyncio.create_task(ensure_indexes())
-    app.state.auto_task = asyncio.create_task(autostart())
+    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller())]
 
 
 @app.on_event("shutdown")
 async def shutdown():
-    for t in (app.state.index_task, app.state.auto_task):
+    for t in app.state.tasks:
         t.cancel()
-    with suppress(Exception):
-        await tg.stop()
-    with suppress(Exception):
-        await po.disconnect()
+    tgs, pos = all_managers()
+    for m in tgs:
+        with suppress(Exception):
+            await m.stop()
+    for m in pos:
+        with suppress(Exception):
+            await m.disconnect()
     client.close()

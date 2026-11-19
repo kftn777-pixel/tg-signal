@@ -2,9 +2,37 @@ import asyncio
 import logging
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import (
+    SessionPasswordNeededError, PhoneCodeInvalidError, PhoneCodeExpiredError,
+    PasswordHashInvalidError, FloodWaitError, PhoneNumberInvalidError, ApiIdInvalidError,
+)
 
 log = logging.getLogger("telegram")
+
+CODE_TYPES = {
+    "SentCodeTypeApp": "в приложение Telegram (чат «Telegram»)",
+    "SentCodeTypeSms": "по SMS",
+    "SentCodeTypeCall": "звонком",
+    "SentCodeTypeFlashCall": "звонком",
+    "SentCodeTypeFragmentSms": "через Fragment",
+    "SentCodeTypeEmailCode": "на e-mail",
+}
+
+
+def friendly(e: Exception) -> str:
+    if isinstance(e, PhoneCodeInvalidError):
+        return "Неверный код. Введите самый последний код из чата «Telegram» (не пересылайте его никому) или войдите по QR-коду."
+    if isinstance(e, PhoneCodeExpiredError):
+        return "Код истёк. Запросите новый код или войдите по QR-коду."
+    if isinstance(e, PasswordHashInvalidError):
+        return "Неверный пароль двухэтапной проверки."
+    if isinstance(e, FloodWaitError):
+        return f"Слишком много попыток. Подождите {e.seconds} сек."
+    if isinstance(e, PhoneNumberInvalidError):
+        return "Неверный номер телефона (формат +79991234567)."
+    if isinstance(e, ApiIdInvalidError):
+        return "Неверные API ID / API Hash."
+    return str(e)
 
 
 class TelegramManager:
@@ -14,48 +42,117 @@ class TelegramManager:
         self.me = None
         self.channels = set()
         self.on_message = None
+        self.on_session = None
 
     @property
     def authorized(self) -> bool:
         return self.client is not None and self.me is not None
 
+    def pending_info(self) -> dict:
+        p = self.pending
+        if not p:
+            return {"awaiting_code": False, "need_password": False, "mode": None, "qr_url": None, "code_via": None, "error": None}
+        return {"awaiting_code": True, "need_password": p["need_password"], "mode": p["mode"],
+                "qr_url": p["qr"].url if p["mode"] == "qr" and not p["need_password"] else None,
+                "code_via": p.get("code_via"), "error": p.get("error")}
+
     async def cancel(self) -> None:
-        if self.pending:
-            await self.pending["client"].disconnect()
-        self.pending = None
+        p, self.pending = self.pending, None
+        if p:
+            if p.get("task"):
+                p["task"].cancel()
+            await p["client"].disconnect()
 
-    async def send_code(self, api_id: str, api_hash: str, phone: str) -> None:
-        await self.cancel()
+    async def _new_client(self, api_id: str, api_hash: str):
         c = TelegramClient(StringSession(), int(api_id), api_hash)
-        try:
-            await c.connect()
-            r = await c.send_code_request(phone)
-        except Exception:
-            await c.disconnect()
-            raise
-        await self.stop()
-        self.pending = {"client": c, "phone": phone, "hash": r.phone_code_hash, "need_password": False}
+        await c.connect()
+        return c
 
-    async def verify(self, code: str, password: str):
+    async def send_code(self, api_id: str, api_hash: str, phone: str) -> str:
+        await self.cancel()
+        c = await self._new_client(api_id, api_hash)
+        try:
+            r = await c.send_code_request(phone)
+        except Exception as e:
+            await c.disconnect()
+            raise RuntimeError(friendly(e))
+        via = CODE_TYPES.get(type(r.type).__name__, "в Telegram")
+        self.pending = {"client": c, "mode": "code", "phone": phone, "hash": r.phone_code_hash,
+                        "need_password": False, "code_via": via}
+        return via
+
+    async def resend_code(self) -> str:
+        p = self.pending
+        if not p or p["mode"] != "code":
+            raise RuntimeError("Сначала запросите код")
+        try:
+            r = await p["client"].send_code_request(p["phone"], force_sms=False)
+        except Exception as e:
+            raise RuntimeError(friendly(e))
+        p["hash"] = r.phone_code_hash
+        p["code_via"] = CODE_TYPES.get(type(r.type).__name__, "в Telegram")
+        return p["code_via"]
+
+    async def qr_start(self, api_id: str, api_hash: str) -> None:
+        await self.cancel()
+        c = await self._new_client(api_id, api_hash)
+        try:
+            qr = await c.qr_login()
+        except Exception as e:
+            await c.disconnect()
+            raise RuntimeError(friendly(e))
+        p = {"client": c, "mode": "qr", "qr": qr, "need_password": False}
+        self.pending = p
+        p["task"] = asyncio.create_task(self._qr_wait(p))
+
+    async def _qr_wait(self, p: dict) -> None:
+        while self.pending is p:
+            try:
+                await p["qr"].wait(timeout=25)
+                await self._complete(p)
+                return
+            except asyncio.TimeoutError:
+                await p["qr"].recreate()
+            except SessionPasswordNeededError:
+                p["need_password"] = True
+                return
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                p["error"] = friendly(e)
+                return
+
+    async def _complete(self, p: dict) -> None:
+        self.pending = None
+        await self._attach(p["client"])
+        if self.on_session:
+            await self.on_session(p["client"].session.save())
+
+    async def verify(self, code: str, password: str) -> bool:
+        """True when logged in, False when a 2FA password is still needed."""
         p = self.pending
         if not p:
             raise RuntimeError("Сначала запросите код")
         c = p["client"]
-        if p["need_password"]:
-            if not password:
-                return None
-            await c.sign_in(password=password)
-        else:
-            try:
-                await c.sign_in(phone=p["phone"], code=code, phone_code_hash=p["hash"])
-            except SessionPasswordNeededError:
-                p["need_password"] = True
+        code = "".join(ch for ch in (code or "") if ch.isdigit())
+        try:
+            if not p["need_password"]:
+                if p["mode"] != "code":
+                    raise RuntimeError("Отсканируйте QR-код в приложении Telegram")
+                try:
+                    await c.sign_in(phone=p["phone"], code=code, phone_code_hash=p["hash"])
+                except SessionPasswordNeededError:
+                    p["need_password"] = True
+            if p["need_password"]:
                 if not password:
-                    return None
+                    return False
                 await c.sign_in(password=password)
-        self.pending = None
-        await self._attach(c)
-        return c.session.save()
+        except RuntimeError:
+            raise
+        except Exception as e:
+            raise RuntimeError(friendly(e))
+        await self._complete(p)
+        return True
 
     async def start(self, session: str, api_id: str, api_hash: str) -> bool:
         c = TelegramClient(StringSession(session), int(api_id), api_hash)
@@ -74,16 +171,25 @@ class TelegramManager:
     async def _handler(self, event) -> None:
         if event.chat_id not in self.channels or not event.raw_text or not self.on_message:
             return
-        chat = await event.get_chat()
-        title = getattr(chat, "title", None) or str(event.chat_id)
-        asyncio.create_task(self.on_message(event.raw_text, title))
+        asyncio.create_task(self.on_message(event.raw_text, event.chat_id))
 
     async def dialogs(self) -> list:
         out = []
-        async for d in self.client.iter_dialogs(limit=300):
+        async for d in self.client.iter_dialogs(limit=500):
             if d.is_channel or d.is_group:
                 out.append({"id": d.id, "title": d.name or str(d.id)})
         return out
+
+    async def resolve(self, link: str) -> dict:
+        from telethon.utils import get_peer_id
+        from telethon.tl.functions.channels import JoinChannelRequest
+        ref = link.strip().replace("https://", "").replace("http://", "").replace("t.me/", "").lstrip("@").split("?")[0]
+        ent = await self.client.get_entity(ref)
+        try:
+            await self.client(JoinChannelRequest(ent))
+        except Exception as e:
+            log.info("join skipped: %s", e)
+        return {"id": get_peer_id(ent), "title": getattr(ent, "title", None) or ref}
 
     async def stop(self) -> None:
         if self.client:

@@ -25,6 +25,7 @@ function SignalRow({ s }) {
         <span className="text-[11px] text-zinc-400 truncate max-w-[160px]">{s.channel}</span>
         {p.is_signal && (
           <>
+            {p.overlap && <span data-testid={`signal-overlap-${s.id}`} className="text-[10px] font-mono font-semibold px-1.5 py-0.5 border border-amber-500/40 text-[#F5A623]">ПЕРЕКРЫТИЕ ×{p.overlap.multiplier}</span>}
             <span className="font-mono text-xs font-semibold">{p.po_asset}</span>
             <DirBadge dir={p.direction} />
             <span className="font-mono text-[11px] text-zinc-400">{p.expiry_seconds}с</span>

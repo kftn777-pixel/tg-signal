@@ -1,0 +1,74 @@
+import { useState } from "react";
+import { Navigate } from "react-router-dom";
+import { Activity } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { api, errMsg } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { Field, inputCls, btnPrimary, btnGhost } from "@/components/kit";
+
+function googleLogin() {
+  // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+  const redirectUrl = window.location.origin + "/";
+  window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+}
+
+export default function LoginPage() {
+  const { user, setUser } = useAuth();
+  const [mode, setMode] = useState("login");
+  const [f, setF] = useState({ email: "", password: "", name: "" });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (user) return <Navigate to="/" replace />;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await api.post(mode === "login" ? "/auth/login" : "/auth/register", f);
+      setUser(data);
+    } catch (err) {
+      setError(errMsg(err));
+    }
+    setBusy(false);
+  };
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 grid place-items-center p-4">
+      <div className="w-full max-w-sm panel p-6 fade-in" data-testid="login-page">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-8 h-8 bg-white text-black grid place-items-center"><Activity size={18} /></div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tighter leading-none">SIGNAL//TRADER</h1>
+            <p className="text-[11px] text-zinc-400">Telegram-сигналы → Pocket Option</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 border border-zinc-800 mb-4">
+          {[["login", "Вход"], ["register", "Регистрация"]].map(([k, l]) => (
+            <button key={k} data-testid={`auth-tab-${k}`} onClick={() => { setMode(k); setError(""); }}
+              className={`h-8 text-xs font-semibold ${mode === k ? "bg-white text-black" : "text-zinc-400 hover:bg-zinc-800"}`}>{l}</button>
+          ))}
+        </div>
+        <form onSubmit={submit} className="flex flex-col gap-3">
+          {mode === "register" && (
+            <Field label="Имя"><Input data-testid="auth-name-input" className={inputCls} value={f.name} onChange={set("name")} /></Field>
+          )}
+          <Field label="E-mail"><Input data-testid="auth-email-input" type="email" required className={inputCls} value={f.email} onChange={set("email")} /></Field>
+          <Field label="Пароль"><Input data-testid="auth-password-input" type="password" required minLength={6} className={inputCls} value={f.password} onChange={set("password")} /></Field>
+          {error && <p data-testid="auth-error" className="text-xs text-[#FF3B30]">{error}</p>}
+          <Button data-testid="auth-submit-btn" type="submit" disabled={busy} className={btnPrimary}>
+            {mode === "login" ? "Войти" : "Создать аккаунт"}
+          </Button>
+        </form>
+        <div className="flex items-center gap-2 my-4 text-[10px] text-zinc-500 uppercase tracking-widest">
+          <span className="flex-1 h-px bg-zinc-800" /> или <span className="flex-1 h-px bg-zinc-800" />
+        </div>
+        <Button data-testid="google-login-btn" onClick={googleLogin} className={`${btnGhost} w-full`}>Войти через Google</Button>
+        {mode === "register" && <p className="text-[11px] text-zinc-400 mt-4">После регистрации — бесплатный пробный период с полным доступом.</p>}
+      </div>
+    </div>
+  );
+}

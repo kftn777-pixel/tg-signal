@@ -1,14 +1,91 @@
 import { useEffect, useRef, useState } from "react";
+import { Send, LogOut, RefreshCw, QrCode, Plus, Trash2 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
-import { Send, LogOut, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
 
-function LoginForm({ settings, tgState, refresh }) {
+function KeysForm({ settings, f, setF }) {
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="API ID"><Input data-testid="tg-api-id-input" className={inputCls} value={f.api_id} onChange={set("api_id")} /></Field>
+        <Field label="Телефон"><Input data-testid="tg-phone-input" className={inputCls} value={f.phone} onChange={set("phone")} placeholder="+7..." /></Field>
+      </div>
+      <Field label={`API Hash${settings?.has_tg_api_hash ? " · сохранён" : ""}`}>
+        <Input data-testid="tg-api-hash-input" className={inputCls} value={f.api_hash} onChange={set("api_hash")} placeholder={settings?.has_tg_api_hash ? "можно не вводить повторно" : ""} />
+      </Field>
+    </>
+  );
+}
+
+function PendingView({ t, refresh }) {
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const verify = async () => {
+    setBusy(true);
+    const r = await call(() => api.post("/telegram/verify", { code, password }));
+    setBusy(false);
+    if (r?.need_password) toast.warning("Введите облачный пароль двухэтапной проверки");
+    else if (r?.ok) toast.success("Telegram подключен");
+    refresh();
+  };
+  const resend = async () => {
+    const r = await call(() => api.post("/telegram/resend-code"));
+    if (r) toast.success(`Новый код отправлен ${r.code_via}`);
+    setCode("");
+    refresh();
+  };
+  const cancel = async () => {
+    await call(() => api.post("/telegram/cancel"));
+    refresh();
+  };
+  const qr = t.mode === "qr" && !t.need_password;
+  return (
+    <div className="flex flex-col gap-2">
+      {qr ? (
+        <div className="flex flex-col items-center gap-2">
+          {t.qr_url ? (
+            <div data-testid="tg-qr" className="bg-white p-2"><QRCodeSVG value={t.qr_url} size={168} /></div>
+          ) : <div className="text-xs text-zinc-400">Создаю QR-код...</div>}
+          <p className="text-[11px] text-zinc-400 text-center">Telegram на телефоне → Настройки → Устройства → Подключить устройство → отсканируйте код.</p>
+          {t.error && <p className="text-[11px] text-[#FF9500]">{t.error}</p>}
+        </div>
+      ) : (
+        <>
+          {!t.need_password && (
+            <>
+              <p data-testid="tg-code-hint" className="text-[11px] text-zinc-400">Код отправлен {t.code_via || "в Telegram"}. Вводите самый последний код.</p>
+              <Field label="Код из Telegram">
+                <Input data-testid="tg-code-input" inputMode="numeric" className={inputCls} value={code} onChange={(e) => setCode(e.target.value)} placeholder="12345" />
+              </Field>
+            </>
+          )}
+          {t.need_password && (
+            <Field label="Облачный пароль (2FA)">
+              <Input data-testid="tg-password-input" type="password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          )}
+          <Button data-testid="tg-verify-btn" disabled={busy || (!t.need_password && !code) || (t.need_password && !password)} onClick={verify} className={btnPrimary}>Войти</Button>
+        </>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Button data-testid="tg-cancel-btn" onClick={cancel} className={btnGhost}>Назад</Button>
+        {t.mode === "code" && !t.need_password && <Button data-testid="tg-resend-btn" onClick={resend} className={btnGhost}>Новый код</Button>}
+      </div>
+    </div>
+  );
+}
+
+function LoginForm({ settings, refresh }) {
   const [f, setF] = useState({ api_id: "", api_hash: "", phone: "" });
+  const [busy, setBusy] = useState(false);
   const loaded = useRef(false);
   useEffect(() => {
     if (settings && !loaded.current) {
@@ -16,112 +93,80 @@ function LoginForm({ settings, tgState, refresh }) {
       setF((p) => ({ ...p, api_id: settings.tg_api_id || "", phone: settings.tg_phone || "" }));
     }
   }, [settings]);
-  const [code, setCode] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-
-  const sendCode = async () => {
+  const hasKeys = f.api_id && (f.api_hash || settings?.has_tg_api_hash);
+  const run = async (path, ok) => {
     setBusy(true);
-    await call(() => api.post("/telegram/send-code", f), "Код отправлен в Telegram");
+    await call(() => api.post(path, f), ok);
     setBusy(false);
     refresh();
   };
-  const verify = async () => {
-    setBusy(true);
-    const r = await call(() => api.post("/telegram/verify", { code, password }));
-    setBusy(false);
-    if (r?.need_password) toast.warning("Введите пароль двухэтапной проверки");
-    else if (r?.ok) toast.success("Telegram подключен");
-    refresh();
-  };
-  const cancel = async () => {
-    await call(() => api.post("/telegram/cancel"));
-    setCode("");
-    setPassword("");
-    refresh();
-  };
-
-  if (tgState.awaiting_code) {
-    return (
-      <div className="flex flex-col gap-2">
-        <Field label="Код из Telegram">
-          <Input data-testid="tg-code-input" className={inputCls} value={code} onChange={(e) => setCode(e.target.value)} placeholder="12345" />
-        </Field>
-        {tgState.need_password && (
-          <Field label="Пароль 2FA">
-            <Input data-testid="tg-password-input" type="password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          <Button data-testid="tg-cancel-btn" onClick={cancel} className={btnGhost}>Назад</Button>
-          <Button data-testid="tg-verify-btn" disabled={busy} onClick={verify} className={btnPrimary}>Войти</Button>
-        </div>
-        {tgState.need_password && <p className="text-xs text-[#F5A623]">Включена двухэтапная проверка — введите облачный пароль.</p>}
-      </div>
-    );
-  }
   return (
     <div className="flex flex-col gap-2">
+      <KeysForm settings={settings} f={f} setF={setF} />
       <div className="grid grid-cols-2 gap-2">
-        <Field label="API ID"><Input data-testid="tg-api-id-input" className={inputCls} value={f.api_id} onChange={set("api_id")} /></Field>
-        <Field label="Телефон"><Input data-testid="tg-phone-input" className={inputCls} value={f.phone} onChange={set("phone")} placeholder="+7..." /></Field>
+        <Button data-testid="tg-send-code-btn" disabled={busy || !hasKeys || !f.phone} onClick={() => run("/telegram/send-code", "Код отправлен")} className={btnPrimary}>
+          <Send size={13} className="mr-1" /> По коду
+        </Button>
+        <Button data-testid="tg-qr-btn" disabled={busy || !hasKeys} onClick={() => run("/telegram/qr-start")} className={btnGhost}>
+          <QrCode size={13} className="mr-1" /> По QR-коду
+        </Button>
       </div>
-      <Field label="API Hash">
-        <Input data-testid="tg-api-hash-input" className={inputCls} value={f.api_hash} onChange={set("api_hash")} placeholder={settings?.has_tg_api_hash ? "сохранён — введите снова" : ""} />
-      </Field>
-      <Button data-testid="tg-send-code-btn" disabled={busy || !f.api_id || !f.api_hash || !f.phone} onClick={sendCode} className={btnPrimary}>
-        <Send size={14} className="mr-1" /> Получить код
-      </Button>
       <p className="text-[11px] text-zinc-400 leading-snug">
-        API ID и Hash создаются на <a className="underline text-zinc-200" href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">my.telegram.org/apps</a>. Используется ваш личный аккаунт.
+        API ID и Hash: <a className="underline text-zinc-200" href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">my.telegram.org/apps</a>. Если код «неверный» — используйте вход по QR-коду.
       </p>
     </div>
   );
 }
 
-function ChannelPicker({ selected, refresh }) {
+function ChannelManager({ selected, refresh }) {
   const [dialogs, setDialogs] = useState(null);
-  const [sel, setSel] = useState(() => new Map(selected.map((c) => [c.id, c.title])));
-
-  const load = async () => {
-    const r = await call(() => api.get("/telegram/dialogs"));
-    if (r) setDialogs(r);
-  };
-  const toggle = (d) => {
-    const m = new Map(sel);
-    m.has(d.id) ? m.delete(d.id) : m.set(d.id, d.title);
-    setSel(m);
-  };
-  const save = async () => {
-    const channels = [...sel.entries()].map(([id, title]) => ({ id, title }));
-    await call(() => api.put("/telegram/channels", { channels }), "Каналы сохранены");
+  const [link, setLink] = useState("");
+  const save = async (channels, ok) => {
+    await call(() => api.put("/telegram/channels", { channels }), ok);
     refresh();
   };
-
+  const toggleDialog = (d) => {
+    const exists = selected.some((c) => c.id === d.id);
+    save(exists ? selected.filter((c) => c.id !== d.id) : [...selected, { ...d, real: true }]);
+  };
+  const add = async () => {
+    const r = await call(() => api.post("/telegram/channels/add", { link }), "Канал добавлен");
+    if (r) setLink("");
+    refresh();
+  };
   return (
     <div className="flex flex-col gap-2">
-      <div className="label-x">Слушаем каналы ({selected.length})</div>
-      <div data-testid="tg-selected-channels" className="flex flex-wrap gap-1">
-        {selected.length === 0 && <span className="text-xs text-zinc-500 font-mono">[ НЕ ВЫБРАНО ]</span>}
+      <div className="label-x">Каналы ({selected.length}) · ставки PO вкл/выкл</div>
+      <div data-testid="tg-selected-channels" className="flex flex-col border border-zinc-800 divide-y divide-zinc-800">
+        {selected.length === 0 && <span className="text-xs text-zinc-500 font-mono p-2">[ НЕ ВЫБРАНО ]</span>}
         {selected.map((c) => (
-          <span key={c.id} className="text-[11px] border border-zinc-700 px-1.5 py-0.5 text-zinc-200">{c.title}</span>
+          <div key={c.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
+            <span className="truncate flex-1">{c.title}</span>
+            <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
+              onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />
+            <button data-testid={`tg-channel-remove-${c.id}`} onClick={() => save(selected.filter((x) => x.id !== c.id))} className="text-zinc-500 hover:text-[#FF3B30]">
+              <Trash2 size={13} />
+            </button>
+          </div>
         ))}
       </div>
+      <div className="flex gap-1">
+        <Input data-testid="tg-channel-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@channel или t.me/..." />
+        <Button data-testid="tg-channel-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
+      </div>
       {dialogs === null ? (
-        <Button data-testid="tg-load-dialogs-btn" onClick={load} className={btnGhost}><RefreshCw size={13} className="mr-1" /> Выбрать каналы</Button>
+        <Button data-testid="tg-load-dialogs-btn" onClick={async () => { const r = await call(() => api.get("/telegram/dialogs")); if (r) setDialogs(r); }} className={btnGhost}>
+          <RefreshCw size={13} className="mr-1" /> Выбрать из моих каналов
+        </Button>
       ) : (
-        <>
-          <div data-testid="tg-dialogs-list" className="max-h-48 overflow-y-auto scroll-thin border border-zinc-800 divide-y divide-zinc-800">
-            {dialogs.map((d) => (
-              <label key={d.id} className="flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-zinc-800/60 cursor-pointer">
-                <Checkbox data-testid={`tg-dialog-${d.id}`} checked={sel.has(d.id)} onCheckedChange={() => toggle(d)} className="rounded-none" />
-                <span className="truncate">{d.title}</span>
-              </label>
-            ))}
-          </div>
-          <Button data-testid="tg-save-channels-btn" onClick={save} className={btnPrimary}>Сохранить выбор</Button>
-        </>
+        <div data-testid="tg-dialogs-list" className="max-h-48 overflow-y-auto scroll-thin border border-zinc-800 divide-y divide-zinc-800">
+          {dialogs.map((d) => (
+            <label key={d.id} className="flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-zinc-800/60 cursor-pointer">
+              <Checkbox data-testid={`tg-dialog-${d.id}`} checked={selected.some((c) => c.id === d.id)} onCheckedChange={() => toggleDialog(d)} className="rounded-none" />
+              <span className="truncate">{d.title}</span>
+            </label>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -135,24 +180,22 @@ export default function TelegramPanel({ status, settings, refresh }) {
     refresh();
   };
   return (
-    <Panel
-      testId="telegram-panel"
-      title="Telegram"
-      icon={Send}
+    <Panel testId="telegram-panel" title="Telegram" icon={Send}
       right={
         <div className="flex items-center gap-1.5 text-[11px] text-zinc-300">
           <StatusDot state={state} testId="tg-status-dot" />
-          <span data-testid="tg-status-text">{t.authorized ? `Подключено · ${t.user || ""}` : t.awaiting_code ? "Ожидание кода" : "Отключено"}</span>
+          <span data-testid="tg-status-text">{t.authorized ? `Подключено · ${t.user || ""}` : t.awaiting_code ? "Вход..." : "Отключено"}</span>
         </div>
-      }
-    >
+      }>
       {t.authorized ? (
         <div className="flex flex-col gap-3">
-          <ChannelPicker selected={t.channels || []} refresh={refresh} />
-          <Button data-testid="tg-logout-btn" onClick={logout} className={btnDanger}><LogOut size={13} className="mr-1" /> Выйти</Button>
+          <ChannelManager selected={t.channels || []} refresh={refresh} />
+          <Button data-testid="tg-logout-btn" onClick={logout} className={btnDanger}><LogOut size={13} className="mr-1" /> Выйти из Telegram</Button>
         </div>
+      ) : t.awaiting_code ? (
+        <PendingView t={t} refresh={refresh} />
       ) : (
-        <LoginForm settings={settings} tgState={t} refresh={refresh} />
+        <LoginForm settings={settings} refresh={refresh} />
       )}
     </Panel>
   );

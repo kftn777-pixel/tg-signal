@@ -73,6 +73,11 @@ export default function PocketPanel({ status, settings, refresh }) {
       }
     >
       <div className="flex flex-col gap-2">
+        {status?.user && !status.user.full_access && (
+          <p data-testid="po-no-access" className="text-[11px] text-[#F5A623] border border-amber-500/40 p-2">
+            Реальные ставки по сигналам доступны по подписке. Виртуальный демо-счёт работает всегда.
+          </p>
+        )}
         {p.connected && (
           <div className="border border-zinc-800 p-2 flex items-baseline justify-between">
             <span className="label-x">Баланс</span>
