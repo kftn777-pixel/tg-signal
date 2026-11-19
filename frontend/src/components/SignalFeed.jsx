@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { Radio, Play } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { api, call, fmtTime } from "@/lib/api";
+import { Panel, DirBadge, btnPrimary } from "@/components/kit";
+
+const STATUS = {
+  parsing: ["Распознаю", "text-zinc-300"],
+  waiting: ["Ждёт вход", "text-[#F5A623]"],
+  executing: ["В работе", "text-[#F5A623]"],
+  done: ["Готово", "text-[#00E676]"],
+  ignored: ["Не сигнал", "text-zinc-500"],
+  skipped: ["Пропущен", "text-[#FF9500]"],
+  error: ["Ошибка", "text-[#FF3B30]"],
+};
+
+function SignalRow({ s }) {
+  const [label, cls] = STATUS[s.status] || [s.status, "text-zinc-400"];
+  const p = s.parsed || {};
+  return (
+    <div data-testid={`signal-row-${s.id}`} className="px-3 py-2 border-b border-zinc-800 fade-in hover:bg-zinc-900">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{fmtTime(s.received_at)}</span>
+        <span className="text-[11px] text-zinc-400 truncate max-w-[160px]">{s.channel}</span>
+        {p.is_signal && (
+          <>
+            <span className="font-mono text-xs font-semibold">{p.po_asset}</span>
+            <DirBadge dir={p.direction} />
+            <span className="font-mono text-[11px] text-zinc-400">{p.expiry_seconds}с</span>
+            {p.entry_time && <span className="font-mono text-[11px] text-zinc-400">вход {p.entry_time}</span>}
+          </>
+        )}
+        <span data-testid={`signal-status-${s.id}`} className={`ml-auto text-[10px] uppercase tracking-wider font-semibold ${cls}`}>{label}</span>
+      </div>
+      <p className="text-[11px] text-zinc-400 mt-1 whitespace-pre-line line-clamp-2">{s.text}</p>
+      {s.note && <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{s.note}</p>}
+    </div>
+  );
+}
+
+export default function SignalFeed({ signals, refresh }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    const r = await call(() => api.post("/signals/test", { text }));
+    setBusy(false);
+    if (r) setText("");
+    refresh();
+  };
+  return (
+    <Panel testId="signal-feed" title="Лента сигналов" icon={Radio} className="flex flex-col">
+      <div className="flex gap-2 mb-3">
+        <Textarea
+          data-testid="test-signal-input"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={"Тестовый сигнал, например:\nEUR/USD OTC ⬆️ ВВЕРХ 1 мин"}
+          className="rounded-sm bg-zinc-950 border-zinc-800 text-xs font-mono min-h-[60px]"
+        />
+        <Button data-testid="test-signal-btn" disabled={busy || !text.trim()} onClick={send} className={`${btnPrimary} h-auto`}>
+          <Play size={13} className="mr-1" /> {busy ? "..." : "Тест"}
+        </Button>
+      </div>
+      <div data-testid="signal-list" className="-mx-3 -mb-3 max-h-[420px] overflow-y-auto scroll-thin border-t border-zinc-800">
+        {signals.length === 0 && <div className="p-6 text-center text-xs font-mono text-zinc-500">[ СИГНАЛОВ ПОКА НЕТ ]</div>}
+        {signals.map((s) => <SignalRow key={s.id} s={s} />)}
+      </div>
+    </Panel>
+  );
+}

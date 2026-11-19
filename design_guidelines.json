@@ -1,0 +1,112 @@
+{
+  "theme": "dark",
+  "design_context": "DASHBOARDS & ADMIN PANELS (Trading Terminal)",
+  "typography": {
+    "primary_font": "Manrope, sans-serif",
+    "mono_font": "JetBrains Mono, monospace",
+    "rules": {
+      "headings": "Manrope, font-bold, tracking-tight. BANNED: Inter for headings.",
+      "numbers": "JetBrains Mono for ALL balances, trades, logs, and timestamps. MUST use tabular-nums utility.",
+      "body": "Manrope, text-sm for density.",
+      "labels": "Uppercase, text-xs, tracking-[0.1em], text-muted-foreground",
+      "cyrillic": "Both Manrope and JetBrains Mono support Cyrillic, which is mandatory for the Russian UI."
+    },
+    "hierarchy": {
+      "h1": "text-2xl font-bold tracking-tighter",
+      "h2": "text-xl font-semibold",
+      "h3": "text-lg font-medium",
+      "h4": "text-base font-medium",
+      "body": "text-sm",
+      "small": "text-xs"
+    }
+  },
+  "colors": {
+    "archetype": "The Performance Pro (Tactical Terminal)",
+    "background": "#09090B",
+    "surface": "#18181B",
+    "border": "#27272A",
+    "primary": "#FFFFFF",
+    "primary_foreground": "#000000",
+    "muted": "#27272A",
+    "muted_foreground": "#A1A1AA",
+    "signals": {
+      "call_up_profit": "#00E676",
+      "put_down_loss": "#FF3B30",
+      "draw": "#F5A623",
+      "warning": "#FF9500"
+    },
+    "chart_lines": {
+      "strategy_1": "#3B82F6",
+      "strategy_2": "#A855F7",
+      "strategy_3": "#F59E0B"
+    },
+    "rules": "Near-monochrome surfaces. Reserve accent colors EXCLUSIVELY for market directions (Call/Put), PnL (Profit/Loss), and critical statuses. Avoid generic blue everywhere."
+  },
+  "grids": {
+    "strategy": "High Density Grid (MODE B)",
+    "container": "w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100",
+    "gap": "gap-4 lg:gap-6",
+    "columns": "grid-cols-1 md:grid-cols-12"
+  },
+  "layouts": {
+    "sidebar": "col-span-1 md:col-span-4 lg:col-span-3 flex flex-col gap-4. Contains: Telegram Connect, Pocket Option Connect, Bot Control.",
+    "main_content": "col-span-1 md:col-span-8 lg:col-span-9 flex flex-col gap-4. Contains: Virtual Demo (Cards + Recharts), Live Signal Feed.",
+    "bottom_panel": "col-span-full mt-4. Contains: Trades Table (Logs)."
+  },
+  "surface_and_borders": {
+    "style": "Grid Borders (The Technical Look)",
+    "border_radius": "rounded-sm. STRICTLY NO large rounded corners (rounded-lg/xl are BANNED).",
+    "shadows": "NO soft shadows. Use 1px solid borders (border-zinc-800) to define hierarchy.",
+    "glassmorphism": "BANNED. Use solid backgrounds to prevent visual refraction of dense data."
+  },
+  "component_rules": {
+    "cards": "bg-zinc-900/50 border border-zinc-800 rounded-sm p-4. No shadows.",
+    "buttons": "h-8 or h-9 (compact). Sharp edges (rounded-sm). Primary: bg-white text-black hover:bg-zinc-200. Danger: border border-red-500/50 text-red-500 hover:bg-red-500/10.",
+    "inputs": "bg-zinc-950 border-zinc-800 rounded-sm h-8 text-sm focus-visible:ring-1 focus-visible:ring-zinc-500",
+    "tables": "Dense layout. py-2 instead of py-4. Tabular-nums for all number columns.",
+    "badges": "Square (rounded-none). uppercase text-[10px] px-1.5 py-0.5. Call=bg-green-500/10 text-green-500 border border-green-500/20. Put=bg-red-500/10 text-red-500 border border-red-500/20.",
+    "switch": "Scale down slightly for density. Use green for active 'Auto-trade ON', muted for OFF."
+  },
+  "visual_enhancers": {
+    "status_indicators": "Use pulsing 6px dots for connection statuses (Green = Подключено, Red = Отключено, Yellow = Подключение...).",
+    "icons": "lucide-react. Keep them small (size 14 or 16). Stroke width 1.5.",
+    "empty_states": "Muted text, dashed borders, ASCII art or simple monospace brackets like [ НЕТ ДАННЫХ ] for empty tables."
+  },
+  "motion": {
+    "rules": "Utilitarian. No bouncy animations. Instant or 100ms fade-ins for tables and charts. Hover states should be immediate color shifts."
+  },
+  "accessibility": {
+    "contrast": "Ensure text meets APCA standards. Gray text on black must be at least text-zinc-400.",
+    "focus": "focus-visible:ring-1 focus-visible:ring-white/50 focus-visible:outline-none"
+  },
+  "media": {
+    "rules": "No imagery required. This is a functional data terminal."
+  },
+  "3d_libraries": {
+    "charts": "Recharts (2D). Use standard LineChart for Equity. Style with dark mode tooltip (bg-zinc-900, border-zinc-800) and sharp edges."
+  },
+  "image_urls": {},
+  "steps": [
+    "Setup Tailwind config with Zinc colors as base, remove default border radii.",
+    "Implement core layout grid (Sidebar + Main + Bottom Table).",
+    "Build Telegram Panel (API ID, Hash, Phone input, Code input, Channel list).",
+    "Build Pocket Option Panel (SSID inputs, Connect btn, Balance, Demo/Real switch with AlertDialog warning).",
+    "Build Bot Control Panel (Master switch, Strategy selector [fixed/percent/martingale], Limits).",
+    "Build Virtual Demo Section (3 Stat Cards for strategies + Recharts LineChart comparing them).",
+    "Build Live Signal Feed (Feed list + Manual test textarea).",
+    "Build Trades Table with virtual vs real distinction, Result (win/loss/draw), and PnL coloring."
+  ],
+  "instructions_to_main_agent": "Implement a high-density, dark-mode-only trading terminal using React JS (not TSX). Ensure UI language is entirely in Russian. Prioritize data legibility using JetBrains Mono for numbers. Avoid unnecessary whitespace; optimize for compactness.",
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "CRITICAL: The UI language MUST be Russian. All labels, buttons, tooltips, and placeholders must be in Russian.",
+    "CRITICAL: Use standard React JS (.js/.jsx) for all components. DO NOT use TypeScript (.tsx).",
+    "CRITICAL: Enforce a strict dark terminal aesthetic. DO NOT use light mode or generic blue SaaS colors. The terminal must feel like a tactical command center.",
+    "CRITICAL: Use tabular-nums in Tailwind for all numeric data (balances, prices, times).",
+    "CRITICAL: Include data-testid on ALL interactive elements (e.g., data-testid='tg-connect-btn', data-testid='strategy-select').",
+    "Avoid excessive padding. This is a trading dashboard, optimize for data density (use p-2, p-3, p-4 max for internal elements).",
+    "Do not use generic center alignment. Left-align all dense content and tabular data.",
+    "Use Shadcn UI components but override their default rounded-md to rounded-sm or rounded-none in your CSS/Tailwind classes.",
+    "Do not use transparent backgrounds over content. Ensure dropdowns and popovers have solid bg-zinc-950.",
+    "DO NOT use Inter font for headings. Use Manrope for text, JetBrains Mono for numbers."
+  ]
+}

@@ -1,0 +1,127 @@
+import { useState } from "react";
+import { Wallet, Plug, Unplug } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { api, call, fmt } from "@/lib/api";
+import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
+
+function AccountSwitch({ account, onPick }) {
+  return (
+    <div className="grid grid-cols-2 border border-zinc-800" data-testid="po-account-switch">
+      {["demo", "real"].map((a) => (
+        <button
+          key={a}
+          data-testid={`po-account-${a}`}
+          onClick={() => onPick(a)}
+          className={`h-8 text-xs font-semibold uppercase tracking-wider transition-colors ${
+            account === a ? (a === "real" ? "bg-[#FF3B30] text-black" : "bg-white text-black") : "text-zinc-400 hover:bg-zinc-800"
+          }`}
+        >
+          {a === "demo" ? "Демо" : "Реальный"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function PocketPanel({ status, settings, refresh }) {
+  const p = status?.pocket || {};
+  const [account, setAccount] = useState(p.account || "demo");
+  const [ssid, setSsid] = useState({ demo: "", real: "" });
+  const [busy, setBusy] = useState(false);
+  const [confirmReal, setConfirmReal] = useState(false);
+  const hasSsid = account === "demo" ? settings?.has_po_ssid_demo : settings?.has_po_ssid_real;
+
+  const pick = (a) => (a === "real" && account !== "real" ? setConfirmReal(true) : setAccount(a));
+
+  const saveSsid = async () => {
+    const key = account === "demo" ? "po_ssid_demo" : "po_ssid_real";
+    await call(() => api.put("/settings", { [key]: ssid[account].trim() }), "SSID сохранён");
+    setSsid({ ...ssid, [account]: "" });
+    refresh();
+  };
+  const connect = async () => {
+    setBusy(true);
+    await call(() => api.post("/pocket/connect", { account }), "Pocket Option подключен");
+    setBusy(false);
+    refresh();
+  };
+  const disconnect = async () => {
+    await call(() => api.post("/pocket/disconnect"), "Отключено");
+    refresh();
+  };
+
+  const state = p.connected ? "on" : busy || p.connecting ? "wait" : "off";
+  return (
+    <Panel
+      testId="pocket-panel"
+      title="Pocket Option"
+      icon={Wallet}
+      right={
+        <div className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+          <StatusDot state={state} testId="po-status-dot" />
+          <span data-testid="po-status-text">{p.connected ? `Подключено · ${p.account === "real" ? "РЕАЛ" : "ДЕМО"}` : state === "wait" ? "Подключение..." : "Отключено"}</span>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        {p.connected && (
+          <div className="border border-zinc-800 p-2 flex items-baseline justify-between">
+            <span className="label-x">Баланс</span>
+            <span data-testid="po-balance" className="font-mono tabular-nums text-lg">${fmt(p.balance)}</span>
+          </div>
+        )}
+        <AccountSwitch account={account} onPick={pick} />
+        <Field label={`SSID ${account === "demo" ? "демо" : "реального"} счёта ${hasSsid ? "· сохранён" : ""}`}>
+          <div className="flex gap-1">
+            <Input
+              data-testid="po-ssid-input"
+              className={inputCls}
+              value={ssid[account]}
+              onChange={(e) => setSsid({ ...ssid, [account]: e.target.value })}
+              placeholder='42["auth",{"session":"...","isDemo":1,...}]'
+            />
+            <Button data-testid="po-save-ssid-btn" disabled={!ssid[account]} onClick={saveSsid} className={btnGhost}>OK</Button>
+          </div>
+        </Field>
+        {p.connected ? (
+          <Button data-testid="po-disconnect-btn" onClick={disconnect} className={btnDanger}><Unplug size={13} className="mr-1" /> Отключить</Button>
+        ) : (
+          <Button data-testid="po-connect-btn" disabled={busy || !hasSsid} onClick={connect} className={btnPrimary}>
+            <Plug size={13} className="mr-1" /> {busy ? "Подключение..." : "Подключить"}
+          </Button>
+        )}
+        {p.error && !p.connected && <p data-testid="po-error" className="text-[11px] text-[#FF9500] break-words">{p.error}</p>}
+        <details className="text-[11px] text-zinc-400">
+          <summary className="cursor-pointer hover:text-zinc-200">Как получить SSID?</summary>
+          <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+            <li>Откройте pocketoption.com и войдите (нужный счёт: демо или реальный).</li>
+            <li>F12 → Network → фильтр WS → выберите соединение.</li>
+            <li>Во вкладке Messages найдите строку, начинающуюся с <code>42["auth"</code>.</li>
+            <li>Скопируйте её целиком и вставьте сюда.</li>
+          </ol>
+        </details>
+      </div>
+      <AlertDialog open={confirmReal} onOpenChange={setConfirmReal}>
+        <AlertDialogContent className="rounded-sm bg-zinc-950 border-zinc-800">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Переключиться на реальный счёт?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ставки будут совершаться реальными деньгами автоматически по каждому сигналу. Бинарные опционы — высокорисковый инструмент.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="po-real-cancel" className="rounded-sm">Отмена</AlertDialogCancel>
+            <AlertDialogAction data-testid="po-real-confirm" onClick={() => setAccount("real")} className="rounded-sm bg-[#FF3B30] text-black hover:bg-red-400">
+              Да, реальный счёт
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Panel>
+  );
+}

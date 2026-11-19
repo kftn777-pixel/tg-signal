@@ -1,0 +1,75 @@
+import { useEffect, useState } from "react";
+import { Bot, Save } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api, call, STRATEGY_LABELS } from "@/lib/api";
+import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
+
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout"];
+
+function Num({ k, label, f, set }) {
+  return (
+    <Field label={label}>
+      <Input data-testid={`setting-${k}`} type="number" step="any" className={inputCls} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} />
+    </Field>
+  );
+}
+
+export default function BotPanel({ status, settings, refresh }) {
+  const [f, setF] = useState({});
+  useEffect(() => { if (settings) setF(settings); }, [settings]);
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const auto = !!status?.auto_trade;
+
+  const toggle = async (v) => {
+    await call(() => api.post("/bot/auto-trade", { enabled: v }), v ? "Автоторговля включена" : "Автоторговля выключена");
+    refresh();
+  };
+  const save = async () => {
+    const body = { strategy: f.strategy, signal_tz: f.signal_tz };
+    NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
+    await call(() => api.put("/settings", body), "Настройки сохранены");
+    refresh();
+  };
+
+  return (
+    <Panel testId="bot-panel" title="Управление ботом" icon={Bot}>
+      <div className="flex flex-col gap-3">
+        <div className={`flex items-center justify-between border p-2 ${auto ? "border-green-500/40 bg-green-500/5" : "border-zinc-800"}`}>
+          <div>
+            <div className="text-sm font-semibold">Автоторговля</div>
+            <div className="text-[11px] text-zinc-400">Ставки в Pocket Option по сигналам</div>
+          </div>
+          <Switch data-testid="auto-trade-switch" checked={auto} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
+        </div>
+        <Field label="Стратегия для Pocket Option">
+          <Select value={f.strategy} onValueChange={(v) => set("strategy", v)}>
+            <SelectTrigger data-testid="strategy-select" className="h-8 rounded-sm bg-zinc-950 border-zinc-800 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent className="rounded-sm bg-zinc-950 border-zinc-800">
+              {Object.entries(STRATEGY_LABELS).map(([k, v]) => (
+                <SelectItem key={k} value={k} data-testid={`strategy-option-${k}`}>{v}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Num k="fixed_amount" label="Фикс. сумма $" f={f} set={set} />
+          <Num k="percent" label="% от баланса" f={f} set={set} />
+          <Num k="mg_base" label="Мартин: база $" f={f} set={set} />
+          <Num k="mg_multiplier" label="Мартин: множ." f={f} set={set} />
+          <Num k="mg_max_steps" label="Мартин: шагов" f={f} set={set} />
+          <Num k="default_expiry" label="Экспирация, сек" f={f} set={set} />
+          <Num k="max_trades_per_day" label="Лимит сделок/день" f={f} set={set} />
+          <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
+          <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />
+          <Field label="Часовой пояс сигналов">
+            <Input data-testid="setting-signal_tz" className={inputCls} value={f.signal_tz || ""} onChange={(e) => set("signal_tz", e.target.value)} />
+          </Field>
+        </div>
+        <Button data-testid="save-settings-btn" onClick={save} className={btnPrimary}><Save size={13} className="mr-1" /> Сохранить</Button>
+      </div>
+    </Panel>
+  );
+}

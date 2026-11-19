@@ -1,0 +1,60 @@
+export function StatusDot({ state, testId }) {
+  const color = state === "on" ? "bg-[#00E676]" : state === "wait" ? "bg-[#F5A623]" : "bg-[#FF3B30]";
+  return <span data-testid={testId} className={`inline-block w-1.5 h-1.5 rounded-full ${color} dot-pulse`} />;
+}
+
+export function Panel({ title, icon: Icon, right, children, testId, className = "" }) {
+  return (
+    <section data-testid={testId} className={`panel fade-in ${className}`}>
+      <header className="flex items-center justify-between px-3 py-2 border-b border-zinc-800">
+        <div className="flex items-center gap-2">
+          {Icon && <Icon size={14} strokeWidth={1.5} className="text-zinc-400" />}
+          <h2 className="label-x !text-zinc-200">{title}</h2>
+        </div>
+        {right}
+      </header>
+      <div className="p-3">{children}</div>
+    </section>
+  );
+}
+
+export function Field({ label, children }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="label-x">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function DirBadge({ dir, testId }) {
+  if (!dir) return null;
+  const call = dir === "call";
+  return (
+    <span
+      data-testid={testId}
+      className={`text-[10px] uppercase px-1.5 py-0.5 border font-mono font-semibold ${
+        call ? "bg-green-500/10 text-[#00E676] border-green-500/20" : "bg-red-500/10 text-[#FF3B30] border-red-500/20"
+      }`}
+    >
+      {call ? "▲ CALL" : "▼ PUT"}
+    </span>
+  );
+}
+
+export function ResultBadge({ result, status }) {
+  const map = {
+    win: ["WIN", "text-[#00E676] border-green-500/30"],
+    loss: ["LOSS", "text-[#FF3B30] border-red-500/30"],
+    draw: ["DRAW", "text-[#F5A623] border-amber-500/30"],
+  };
+  if (status === "open") return <span className="text-[10px] font-mono text-zinc-300 border border-zinc-700 px-1.5 py-0.5 dot-pulse">OPEN</span>;
+  if (status === "error") return <span className="text-[10px] font-mono text-[#FF9500] border border-orange-500/30 px-1.5 py-0.5">ERR</span>;
+  const [t, c] = map[result] || ["—", "text-zinc-500 border-zinc-800"];
+  return <span className={`text-[10px] font-mono border px-1.5 py-0.5 ${c}`}>{t}</span>;
+}
+
+export const inputCls = "bg-zinc-950 border-zinc-800 rounded-sm h-8 text-sm font-mono focus-visible:ring-1 focus-visible:ring-zinc-500";
+export const btnPrimary = "h-8 rounded-sm bg-white text-black hover:bg-zinc-200 text-xs font-semibold";
+export const btnGhost = "h-8 rounded-sm border border-zinc-800 bg-transparent text-zinc-200 hover:bg-zinc-800 text-xs";
+export const btnDanger = "h-8 rounded-sm border border-red-500/50 bg-transparent text-[#FF3B30] hover:bg-red-500/10 text-xs";
