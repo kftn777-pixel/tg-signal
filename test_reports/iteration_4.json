@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the fix for Telegram sessions killed by Telegram (AuthKeyDuplicated). Backend: 17/17 pytest pass. Admin GET /api/status at test start: telegram.authorized=false and session_error contained 'Telegram завершил сессию'. GET /api/telegram/dialogs and POST /api/telegram/channels/add return 400 JSON {detail:'Telegram не подключен'}, with CORS headers. Fake keys on qr-start and send-code return readable 400 errors ('Неверные API ID / API Hash.'). verify and resend without a pending login return 400. Empty link returns 422. Admin's saved keys are kept (has_tg_api_hash true, has_tg_session false). Admin Pocket Option is still connected to demo (balance 48167.22). Frontend: the session-error UI was tested with a TEST user whose own settings had tg_session_error set in Mongo. tg-session-error shows above the login form, the API ID is prefilled, and QR is disabled until a hash is entered. Fake-key QR and send-code clicks show Russian toasts; no 'Request failed with status code 500' appeared. While I was testing, the real admin user started a QR login themselves (my tests never called qr-start/send-code on the admin), reached the 2FA step, and finished it. By the end, admin telegram.authorized=true, which shows the recovery flow works end to end. Because of that I did not interact with the admin's Telegram panel in the UI.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "global @app.exception_handler(Exception)", "issue": "The handler runs in ServerErrorMiddleware, outside CORSMiddleware, so the 500 JSON has no Access-Control-Allow-Origin. Verified with a local TestClient: ACAO=None. Today frontend and API share one origin, so it is harmless. On a cross-origin deploy the browser would block the response and the toast would show 'Network Error' instead of the detail. It also sends the raw exception text to the client."},
+      {"endpoint": "/api/telegram/qr-start, /api/telegram/send-code", "issue": "A non-numeric api_id leaks a Python error: 'Не удалось создать QR-код: invalid literal for int() with base 10: 'abc''. Validate that api_id is digits in TgKeysIn or _tg_keys."},
+      {"endpoint": "/api/telegram/qr-start, /api/telegram/send-code (_tg_keys)", "issue": "Keys are saved to settings before Telegram checks them. A typo in API ID or Hash overwrites the user's working keys, and the UI then shows 'API HASH · СОХРАНЁН' for invalid keys. Consider saving keys only after a successful login (in _complete)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_tg_dead_session.py", "/app/test_reports/pytest/pytest_iter4.xml"],
+  "action_items": [
+    "Optional: validate that api_id is numeric before int() (it currently returns a Python error message)",
+    "Optional: save tg_api_id/tg_api_hash only after a successful login so invalid keys don't overwrite working ones",
+    "Optional: add CORS headers to the global 500 handler, or catch errors in a middleware inside CORS, for cross-origin deploys"
+  ],
+  "critical_code_review_comments": [
+    "tg_client.logout() leaves self.error set and does not cancel the _watch task. stop() cancels it, logout doesn't. The watchdog loop exits on its own because client is None, so this is low impact.",
+    "tg_logout does not clear tg_session_error. This is fine because the form shows anyway, but the old 'session killed' message will stay after a manual logout.",
+    "If the QR is scanned but 2FA is required, the pending state stays until the user acts or cancels. There is no timeout, which is acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_tg_dead_session.py"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100%"},
+  "test_credentials": "Admin kftn777@gmail.com from /app/memory/test_credentials.md works",
+  "seed_data_creation": "Created TEST users test_tg_*@example.com (pytest) and test_tgui_b36e69@example.com (UI). Set tg_session_error only in the UI test user's own settings. All were deleted by user_id afterwards; 0 test_tg* users remain. Admin data was not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin Telegram is now re-authorized: the real user logged in by QR during iteration 4. Do not run the admin-specific session_error tests in test_tg_dead_session.py (test_admin_status_session_error, test_admin_dialogs_400, test_admin_channels_add_400, has_tg_session False); they assume a dead session and will now fail as expected. Never call qr-start, send-code or logout for the admin. Run pytest with '-n 0' if xdist arguments cause problems.",
+  "rca of the issue": "Telethon raised AuthKeyDuplicatedError because the same session was used from two IPs. Before the fix it propagated as a plain 500. Now it is mapped through DEAD_SESSION: invalidate() clears the session and saves tg_session_error, the status endpoint shows it, and endpoints return 400 with Russian text. Verified."
+}

@@ -172,6 +172,8 @@ async def _tg_keys(uid: str, body: TgKeysIn):
     api_hash = body.api_hash.strip() or s["tg_api_hash"]
     if not body.api_id.strip() or not api_hash:
         raise HTTPException(400, "Укажите API ID и API Hash")
+    if not body.api_id.strip().isdigit():
+        raise HTTPException(400, "API ID должен состоять только из цифр")
     await update_settings(uid, {"tg_api_id": body.api_id.strip(), "tg_api_hash": api_hash,
                                 "tg_phone": body.phone.strip() or s["tg_phone"]})
     return body.api_id.strip(), api_hash
@@ -428,7 +430,9 @@ async def admin_orders():
 @app.exception_handler(Exception)
 async def unhandled(request, exc):
     logger.exception("Unhandled error on %s", request.url.path)
-    return JSONResponse(status_code=500, content={"detail": f"Внутренняя ошибка сервера: {exc}"})
+    origin = request.headers.get("origin")
+    headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true", "Vary": "Origin"} if origin else {}
+    return JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера, попробуйте ещё раз"}, headers=headers)
 
 
 app.include_router(auth_router)
