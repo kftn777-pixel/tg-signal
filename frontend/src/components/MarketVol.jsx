@@ -32,7 +32,7 @@ export default function MarketVol() {
     const t = setInterval(load, 60000);
     return () => clearInterval(t);
   }, []);
-  if (!d) return null;
+  if (!d) return <div data-testid="market-vol-loading" className="text-[11px] text-zinc-500 font-mono">Волатильность рынков: загрузка…</div>;
   return (
     <>
       <button data-testid="market-vol" onClick={() => setOpen(true)} title="Открыть графики за сегодня"

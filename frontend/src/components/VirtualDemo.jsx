@@ -4,6 +4,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import { Button } from "@/components/ui/button";
 import { api, call, fmt, STRATEGY_LABELS, STRATEGY_COLORS } from "@/lib/api";
 import { Panel, btnGhost } from "@/components/kit";
+import VolBars from "@/components/VolBars";
 
 function StratCard({ k, d, start }) {
   const pnl = (d?.balance ?? start) - start;
@@ -49,7 +50,7 @@ export default function VirtualDemo({ stats, refresh }) {
       </div>
       <div className="h-56 border border-zinc-800 p-2" data-testid="equity-chart">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={stats?.equity || []}>
+          <LineChart data={stats?.equity || []} syncId="equity">
             <CartesianGrid stroke="#27272a" strokeDasharray="2 4" />
             <XAxis dataKey="n" stroke="#71717a" fontSize={10} tickLine={false} />
             <YAxis stroke="#71717a" fontSize={10} tickLine={false} domain={["auto", "auto"]} width={50} />
@@ -64,6 +65,7 @@ export default function VirtualDemo({ stats, refresh }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+      <VolBars data={stats?.equity || []} summary={stats?.vol_link} />
     </Panel>
   );
 }

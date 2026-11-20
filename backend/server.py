@@ -419,12 +419,55 @@ async def stats(u: dict = Depends(get_current_user)):
     start = s["virtual_start_balance"]
     cur = {st: start for st in STRATEGIES}
     equity = [{"n": 0, **cur}]
+    vbar = vol_bars([r for r in vrows if r["strategy"] == "fixed"])
     for r in vrows:
         if r["status"] == "closed" and r.get("balance_after") is not None:
             cur[r["strategy"]] = r["balance_after"]
-            equity.append({"n": len(equity), "time": r["closed_at"], **cur})
+            equity.append({"n": len(equity), "time": r["closed_at"], **cur, **vbar["by_id"].get(r["id"], {})})
     prows = await db.trades.find({"user_id": uid, "kind": "pocket"}, {"_id": 0}).to_list(5000)
-    return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows)}
+    return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"]}
+
+
+def vol_bars(rows: list) -> dict:
+    """One bar per signal (fixed strategy): volatility at entry relative to the instrument's own loss-history level."""
+    import volatility
+    from statistics import median
+    rows = [r for r in rows if r.get("status") == "closed" and r.get("vol")]
+    by_asset: dict = {}
+    for r in rows:
+        by_asset.setdefault(r["asset"].replace("_otc", ""), []).append(r)
+    import prices
+    by_cat: dict = {}
+    for r in rows:
+        by_cat.setdefault(prices.category(r["asset"]), []).append(r)
+    cat_learned = {c: volatility.learn(rs) for c, rs in by_cat.items()}
+    learned = {}
+    for a, rs in by_asset.items():
+        th = volatility.learn(rs)
+        has = th.get("threshold") or th.get("loss_series_bbw")
+        learned[a] = (th, "asset") if has else (cat_learned[prices.category(a)], "market")
+    med = median(r["vol"]["bbw"] for r in rows) if rows else None
+    out, cnt = {}, {"pattern": 0, "exception": 0, "red": 0, "red_loss": 0, "green": 0, "green_loss": 0, "unknown": 0}
+    for r in rows:
+        th, src = learned[r["asset"].replace("_otc", "")]
+        z = volatility.zone(th, r["vol"])
+        res = r.get("result")
+        if z["basis"] in ("threshold", "loss_series") and z["limit"]:
+            ratio, danger = (r["vol"][z["ind"]]) / z["limit"], z["danger"]
+        else:
+            ratio, danger = (r["vol"]["bbw"] / med if med else None), None
+        if danger is None:
+            cnt["unknown"] += 1
+        elif res in ("win", "loss"):
+            k = "red" if danger else "green"
+            cnt[k] += 1
+            cnt[k + "_loss"] += res == "loss"
+            cnt["pattern" if danger == (res == "loss") else "exception"] += 1
+        out[r["id"]] = {"vr": round(ratio, 3) if ratio is not None else None, "vz": danger, "vres": res, "vasset": r["asset"],
+                        "vval": r["vol"][z["ind"]], "vind": z["ind"], "vlimit": z["limit"] if danger is not None else None,
+                        "vsrc": src if danger is not None else None}
+    pct = lambda a, b: round(cnt[a] / cnt[b] * 100, 1) if cnt[b] else None  # noqa: E731
+    return {"by_id": out, "summary": {**cnt, "red_loss_rate": pct("red_loss", "red"), "green_loss_rate": pct("green_loss", "green")}}
 
 
 @api.get("/stats/channels")

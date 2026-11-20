@@ -58,6 +58,10 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Daily Telegram report: "Волатильность: 🟢/🔴 Forex …" line.
 - i18n.js doAttrs no longer loops on partially translated attributes (EN freeze fix).
 
+## Implemented (2026-11-20, iteration 27)
+- Volatility bars under the virtual equity chart (VolBars.jsx, synced crosshair): 1 bar per signal (fixed strategy trade), height = vol at entry / instrument loss-history limit (fallback market category learn), colour red/green by zone, bright = loss, pale = win; summary red/green loss rates, pattern vs exception (/api/stats → equity[].vr/vz/vres…, vol_link).
+- Market strip shows "загрузка…" placeholder while loading.
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
