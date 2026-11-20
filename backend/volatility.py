@@ -21,7 +21,9 @@ def compute(closes: list, highs: list, lows: list) -> dict:
     sma = mean(c)
     bbw = 4 * pstdev(c) / sma * 100 if sma else 0
     trs = [max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])) for i in range(len(closes) - 14, len(closes))]
-    return {"bbw": round(bbw, 5), "atr": round(mean(trs) / closes[-1] * 100, 5)}
+    hist = [4 * pstdev(closes[i - 20:i]) / mean(closes[i - 20:i]) * 100 for i in range(20, len(closes) + 1) if mean(closes[i - 20:i])]
+    pctl = round(sum(h < bbw for h in hist) / len(hist) * 100) if len(hist) >= 20 else None
+    return {"bbw": round(bbw, 5), "atr": round(mean(trs) / closes[-1] * 100, 5), "pctl": pctl}
 
 
 async def _po_candles(po, asset: str):
@@ -85,6 +87,21 @@ def learn(rows: list) -> dict:
     starts = [rows[i]["vol"]["bbw"] for i in range(1, n - 1) if rows[i]["result"] == "loss" and rows[i + 1]["result"] == "loss" and rows[i - 1]["result"] != "loss"]
     out.update(threshold=best, avg_bbw=round(mean(r["vol"]["bbw"] for r in rows), 5),
                loss_series_bbw=round(mean(starts), 5) if starts else None, loss_series=len(starts))
+    return out
+
+
+def zone(th: dict, vol) -> dict | None:
+    """Current level vs the bot's own win/loss history: danger True (red) / False (green) / None (no history)."""
+    if not vol:
+        return None
+    out = {"bbw": vol["bbw"], "atr": vol["atr"], "danger": None, "basis": None, "limit": None, "ind": "bbw"}
+    t = (th or {}).get("threshold")
+    if t:
+        out.update(danger=vol[t["indicator"]] >= t["value"], basis="threshold", limit=t["value"], ind=t["indicator"])
+    elif (th or {}).get("loss_series_bbw"):
+        out.update(danger=vol["bbw"] >= th["loss_series_bbw"], basis="loss_series", limit=th["loss_series_bbw"])
+    elif vol.get("pctl") is not None:
+        out.update(danger=vol["pctl"] >= 80, basis="day", limit=vol["pctl"])
     return out
 
 
@@ -183,6 +200,9 @@ async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_cu
         {"$group": {"_id": {"asset": "$asset", "channel_id": "$channel_id", "strategy": "$strategy", "kind": "$kind"},
                     "channel": {"$last": "$channel"}, "n": {"$sum": 1}, "last_vol": {"$last": "$vol"}}},
         {"$sort": {"n": -1, "_id.asset": 1, "_id.strategy": 1, "_id.kind": 1}}, {"$limit": 60}]).to_list(60)
+    from hub import po_for
+    assets = list({k["_id"]["asset"] for k in keys})
+    cur = dict(zip(assets, await asyncio.gather(*(indicators(po_for(uid), a, a.replace("_otc", "")) for a in assets))))
     out = []
     for k in keys:
         i = k["_id"]
@@ -191,12 +211,45 @@ async def overview(days: int = Query(90, ge=7, le=365), u: dict = Depends(get_cu
         real_flag = [r for r in rows if r.get("vol_blocked")]
         out.append({"asset": i["asset"], "channel_id": i["channel_id"], "channel": k["channel"], "strategy": i["strategy"], "kind": i["kind"],
                     "learn": th, "eval": flag_eval(rows) if i["kind"] == "pocket" else walk_forward(rows), "last_vol": k["last_vol"], "blocked_now": blocked_by(th, k["last_vol"]),
-                    "flagged": len(real_flag), "flagged_profit": round(sum(r.get("profit") or 0 for r in real_flag), 2)})
+                    "flagged": len(real_flag), "flagged_profit": round(sum(r.get("profit") or 0 for r in real_flag), 2),
+                    "now": zone(th, cur.get(i["asset"]))})
     skipped = await db.signals.count_documents({"user_id": uid, "vol_skip": True, "received_at": {"$gte": since}})
     tot = {kind: {"without": round(sum(x["eval"]["profit_without"] for x in out if x["kind"] == kind), 2),
                   "with": round(sum(x["eval"]["profit_with"] for x in out if x["kind"] == kind), 2)} for kind in ("virtual", "pocket")}
     res = {"keys": out, "min_trades": MIN_TRADES, "real_skipped": skipped, "totals": tot}
     _ov_cache[uid] = (time.time(), days, res)
+    return res
+
+
+MARKETS = [("forex", "Forex", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD"]), ("stocks", "Акции", ["#AAPL", "#MSFT", "#TSLA", "#AMZN"]),
+           ("crypto", "Крипта", ["BTCUSD", "ETHUSD"]), ("commodities", "Сырьё", ["XAUUSD", "USCRUDE"]),
+           ("indices", "Индексы", ["SP500", "NASUSD", "DJI30"])]
+_mk_cache: dict = {}
+_NO_PO = type("NoPO", (), {"connected": False})()
+
+
+@router.get("/volatility/markets")
+async def markets(u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    hit = _mk_cache.get(uid)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    rows = await db.trades.find({"user_id": uid, "status": "closed", "kind": "virtual", "vol": {"$ne": None},
+                                 "opened_at": {"$gte": iso(now() - timedelta(days=90))}},
+                                {"_id": 0, "asset": 1, "vol": 1, "result": 1, "profit": 1}).sort("opened_at", 1).to_list(20000)
+    by_cat: dict = {}
+    for r in rows:
+        by_cat.setdefault(prices.category(r["asset"]), []).append(r)
+    out = []
+    for key, title, members in MARKETS:
+        vals = [v for v in await asyncio.gather(*(indicators(_NO_PO, a, a) for a in members)) if v]
+        th = learn(by_cat.get(key, []))
+        pc = [v["pctl"] for v in vals if v.get("pctl") is not None]
+        vol = {"bbw": round(mean(v["bbw"] for v in vals), 5), "atr": round(mean(v["atr"] for v in vals), 5),
+               "pctl": round(mean(pc)) if pc else None} if vals else None
+        out.append({"key": key, "title": title, "members": members, "trades": th["n"], **(zone(th, vol) or {"bbw": None, "danger": None})})
+    res = {"markets": out, "at": iso()}
+    _mk_cache[uid] = (time.time(), res)
     return res
 
 

@@ -1,3 +1,4 @@
+import { VolNum } from "@/components/MarketVol";
 import { useState } from "react";
 import { Radio, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ function SignalRow({ s }) {
           <>
             {p.overlap && <span data-testid={`signal-overlap-${s.id}`} className="text-[10px] font-mono font-semibold px-1.5 py-0.5 border border-amber-500/40 text-[#F5A623]">ПЕРЕКРЫТИЕ ×{p.overlap.multiplier}</span>}
             <span className="font-mono text-xs font-semibold">{p.po_asset}</span>
+            {s.vol && <VolNum z={s.vol} testId={`signal-vol-${s.id}`} label="σ" />}
             <DirBadge dir={p.direction} />
             <span className="font-mono text-[11px] text-zinc-400">{p.expiry_seconds}с</span>
             {p.entry_time && <span className="font-mono text-[11px] text-zinc-400">вход {p.entry_time}</span>}

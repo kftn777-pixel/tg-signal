@@ -9,9 +9,31 @@ CRYPTO = {"BTC", "ETH", "LTC", "XRP", "SOL", "DOGE", "BNB", "ADA", "DOT", "TRX",
 FUTURES = {"XAUUSD": "GC=F", "XAGUSD": "SI=F", "UKBRENT": "BZ=F", "USCRUDE": "CL=F", "XNGUSD": "NG=F", "XPTUSD": "PL=F", "XPDUSD": "PA=F"}
 
 
+INDICES = {"SP500": "^GSPC", "NASUSD": "^NDX", "DJI30": "^DJI", "D30EUR": "^GDAXI", "100GBP": "^FTSE", "JPN225": "^N225",
+           "AUS200": "^AXJO", "F40EUR": "^FCHI", "E50EUR": "^STOXX50E", "E35EUR": "^IBEX", "CAC40": "^FCHI"}
+FX = {"EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNH", "SGD", "HKD", "NOK", "SEK", "ZAR", "MXN", "PLN", "RUB", "INR",
+      "BRL", "AED", "SAR", "QAR", "KES", "EGP", "NGN", "UAH", "THB", "IDR", "MYR", "PHP", "VND", "LBP", "JOD", "OMR", "BHD", "TND",
+      "DZD", "CLP", "ARS", "HUF", "CZK", "DKK", "BDT", "PKR", "YER", "TRY", "MAD", "COP", "CNY"}
+
+
+def category(asset: str) -> str:
+    a = asset.replace("_otc", "").upper()
+    if a in FUTURES:
+        return "commodities"
+    if a in INDICES:
+        return "indices"
+    if a.endswith("USD") and a[:-3] in CRYPTO:
+        return "crypto"
+    if len(a) == 6 and a[:3] in FX and a[3:] in FX:
+        return "forex"
+    return "stocks"
+
+
 def yahoo_symbol(asset: str) -> str:
     if asset in FUTURES:
         return FUTURES[asset]
+    if asset in INDICES:
+        return INDICES[asset]
     if asset.startswith("#"):
         return asset[1:]
     base = asset[:-3]

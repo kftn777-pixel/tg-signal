@@ -47,6 +47,11 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Video tracking (YT channel flag `video`): /listen tab-capture preview, user draws rectangle, changed frames → POST /api/youtube/video/frame → Gemini 2.5 Flash (~1.4s) → new open trades (count growth of asset+otc+direction) fire trade (origin video); bigger stake within 5 min = overlap; voice+video dedupe 8s.
 - Prod RCA (deployer): no YT channels configured in prod, /listen never used, PO not connected, Telegram session revoked → user must reconnect.
 
+## Implemented (2026-11-20, iteration 26)
+- Market volatility strip at the very top (TopBar → MarketVol.jsx, GET /api/volatility/markets, 60s cache): Forex, Акции, Крипта, Сырьё, Индексы = mean BBW/ATR of 2–4 Yahoo instruments. Colour by bot history per market category (learn() threshold → loss_series → fallback day percentile ≥80 = red).
+- Per-signal volatility: engine.tag_vol stores signals.vol = volatility.zone(threshold(asset,channel,strategy), indicators) → σ number in SignalFeed; VolatilityPanel "Сейчас" column = current level per pair (overview `now`).
+- prices.category() + INDICES Yahoo map.
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).

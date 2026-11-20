@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api, call, fmt } from "@/lib/api";
 import { Panel, btnGhost } from "@/components/kit";
+import { VolNum } from "@/components/MarketVol";
 
 const STRAT = { fixed: "Фикс.", percent: "% бал.", martingale: "Мартингейл" };
 const IND = { bbw: "ширина Боллинджера", atr: "ATR" };
@@ -38,7 +39,7 @@ function Row({ k, i, min }) {
         {k.learn.n}/{min}
       </td>
       <td className="px-2 py-1.5">{th && !k.learn.ready && <span className="text-[9px] border border-sky-500/40 text-sky-400 px-1 mr-1">обучение</span>}{th ? <span title={`WR выше порога ${th.wr_above}% / ниже ${th.wr_below}%`}>{IND[th.indicator]} ≥ {th.value.toFixed(4)}% <span className="text-zinc-500">({fmt(th.wr_above, 0)}% vs {fmt(th.wr_below, 0)}%)</span></span> : <span className="text-zinc-500">{k.learn.n < 20 ? "мало данных" : "опасной зоны нет"}</span>}</td>
-      <td className="px-2 py-1.5 font-mono text-zinc-300">{k.last_vol ? k.last_vol.bbw.toFixed(4) : "—"}</td>
+      <td className="px-2 py-1.5"><VolNum z={k.now} testId={`vol-now-${i}`} /></td>
       <td className="px-2 py-1.5">{k.blocked_now ? <span className="text-[#FF9500]">пауза</span> : <span className="text-zinc-500">норма</span>}</td>
       <td className={`px-2 py-1.5 font-mono text-right ${pnl(k.eval.gain)}`}>{k.eval.gain >= 0 ? "+" : ""}{fmt(k.eval.gain)}</td>
     </tr>
@@ -68,7 +69,7 @@ export default function VolatilityPanel({ settings, refresh }) {
         {d?.real_skipped > 0 && <div data-testid="vol-real-skipped" className="text-[11px] text-[#FF9500]">Пропущено реальных ставок фильтром: {d.real_skipped}</div>}
         <div className="-mx-3 overflow-x-auto scroll-thin max-h-[360px] overflow-y-auto">
           <table className="w-full text-left">
-            <thead><tr className="border-b border-zinc-800">{["Пара", "Канал", "Стратегия", "История", "Опасный уровень", "BBW сейчас", "Статус", "Выгода"].map((h) => <th key={h} className="label-x px-2 py-1.5">{h}</th>)}</tr></thead>
+            <thead><tr className="border-b border-zinc-800">{["Пара", "Канал", "Стратегия", "История", "Опасный уровень", "Сейчас", "Статус", "Выгода"].map((h) => <th key={h} className="label-x px-2 py-1.5">{h}</th>)}</tr></thead>
             <tbody>
               {(!d || d.keys.length === 0) && <tr><td colSpan={8} className="p-4 text-center text-xs text-zinc-500 font-mono">[ ИСТОРИЯ ПОКА ПУСТА ]</td></tr>}
               {d?.keys.map((k, i) => <Row key={`${k.asset}-${k.channel_id}-${k.strategy}-${k.kind}`} k={k} i={i} min={d.min_trades} />)}

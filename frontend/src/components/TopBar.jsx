@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, T
 import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
 import LangSwitch from "@/components/LangSwitch";
+import MarketVol from "@/components/MarketVol";
 
 function AccessBadge({ u }) {
   if (!u) return null;
@@ -27,6 +28,7 @@ export default function TopBar({ status }) {
   const real = status?.pocket?.connected && status?.pocket?.account === "real";
   return (
     <header className="flex flex-wrap gap-3 items-center justify-between border-b border-zinc-800 pb-3 mb-4">
+      <div className="basis-full border-b border-zinc-900 pb-2"><MarketVol /></div>
       <div className="flex items-center gap-3">
         <div className="w-7 h-7 bg-white text-black grid place-items-center"><Activity size={16} strokeWidth={2} /></div>
         <div>

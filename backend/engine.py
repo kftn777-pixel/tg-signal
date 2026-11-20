@@ -373,6 +373,12 @@ async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: st
     return out
 
 
+async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict) -> None:
+    vol = await ctx["vol_task"]
+    th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"])
+    await db.signals.update_one({"id": sig_id}, {"$set": {"vol": volatility.zone(th, vol)}})
+
+
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     s = effective(await get_settings(uid), ch)
     skip = None if manual(s, ch) else await wait_entry(p.get("entry_time"), s["signal_tz"])
@@ -384,6 +390,7 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
            "vol_task": asyncio.create_task(volatility.indicators(po_for(uid), p["po_asset"], p["asset"]))}
+    asyncio.create_task(tag_vol(uid, sig_id, ctx, p, s))
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))
