@@ -21,7 +21,7 @@ def compute(closes: list, highs: list, lows: list) -> dict:
     sma = mean(c)
     bbw = 4 * pstdev(c) / sma * 100 if sma else 0
     trs = [max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])) for i in range(len(closes) - 14, len(closes))]
-    hist = [4 * pstdev(closes[i - 20:i]) / mean(closes[i - 20:i]) * 100 for i in range(20, len(closes) + 1) if mean(closes[i - 20:i])]
+    hist = [4 * pstdev(closes[i - 20:i]) / mean(closes[i - 20:i]) * 100 for i in range(20, len(closes) + 1, 5) if mean(closes[i - 20:i])]
     pctl = round(sum(h < bbw for h in hist) / len(hist) * 100) if len(hist) >= 20 else None
     return {"bbw": round(bbw, 5), "atr": round(mean(trs) / closes[-1] * 100, 5), "pctl": pctl}
 
@@ -36,7 +36,7 @@ async def _yahoo_candles(asset: str):
     async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as c:
         r = await c.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{prices.yahoo_symbol(asset)}?interval=1m&range=1d")
     q = r.json()["chart"]["result"][0]["indicators"]["quote"][0]
-    rows = [(cl, h, lo) for cl, h, lo in zip(q["close"], q["high"], q["low"]) if None not in (cl, h, lo)][-120:]
+    rows = [(cl, h, lo) for cl, h, lo in zip(q["close"], q["high"], q["low"]) if None not in (cl, h, lo)]
     return [x[0] for x in rows], [x[1] for x in rows], [x[2] for x in rows]
 
 
@@ -100,8 +100,10 @@ def zone(th: dict, vol) -> dict | None:
         out.update(danger=vol[t["indicator"]] >= t["value"], basis="threshold", limit=t["value"], ind=t["indicator"])
     elif (th or {}).get("loss_series_bbw"):
         out.update(danger=vol["bbw"] >= th["loss_series_bbw"], basis="loss_series", limit=th["loss_series_bbw"])
+    elif vol.get("day_limit") is not None:
+        out.update(danger=vol["bbw"] >= vol["day_limit"], basis="day", limit=vol["day_limit"], pctl=vol.get("pctl"))
     elif vol.get("pctl") is not None:
-        out.update(danger=vol["pctl"] >= 80, basis="day", limit=vol["pctl"])
+        out.update(danger=vol["pctl"] >= 80, basis="day_pct", limit=80, pctl=vol["pctl"])
     return out
 
 
@@ -250,6 +252,11 @@ async def market_levels(uid: str) -> dict:
         pc = [v["pctl"] for v in vals if v.get("pctl") is not None]
         vol = {"bbw": round(mean(v["bbw"] for v in vals), 5), "atr": round(mean(v["atr"] for v in vals), 5),
                "pctl": round(mean(pc)) if pc else None} if vals else None
+        if vol:
+            day = await _avg_series(members, "bbw")
+            if len(day) >= 10:
+                vs = sorted(x["v"] for x in day)
+                vol["day_limit"] = vs[int(0.8 * (len(vs) - 1))]
         out.append({"key": key, "title": title, "members": members, "trades": th["n"], "learn": th, **(zone(th, vol) or {"bbw": None, "danger": None})})
     res = {"markets": out, "at": iso()}
     _mk_cache[uid] = (time.time(), res)
@@ -281,6 +288,14 @@ async def _day_series(asset: str) -> list:
     return out
 
 
+async def _avg_series(members: list, ind: str) -> list:
+    pts: dict = {}
+    for ser in await asyncio.gather(*(_day_series(a) for a in members)):
+        for t, b, a in ser:
+            pts.setdefault(t, []).append(a if ind == "atr" else b)
+    return [{"t": t, "v": round(mean(v), 5)} for t, v in sorted(pts.items())]
+
+
 @router.get("/volatility/markets/history")
 async def markets_history(u: dict = Depends(get_current_user)):
     lv = {m["key"]: m for m in (await market_levels(u["user_id"]))["markets"]}
@@ -288,15 +303,8 @@ async def markets_history(u: dict = Depends(get_current_user)):
     for key, title, members in MARKETS:
         m = lv[key]
         ind = m.get("ind") or "bbw"
-        pts: dict = {}
-        for ser in await asyncio.gather(*(_day_series(a) for a in members)):
-            for t, b, a in ser:
-                pts.setdefault(t, []).append(a if ind == "atr" else b)
-        series = [{"t": t, "v": round(mean(v), 5)} for t, v in sorted(pts.items())]
-        limit = m.get("limit") if m.get("basis") in ("threshold", "loss_series") else None
-        if limit is None and len(series) >= 10:
-            vals = sorted(x["v"] for x in series)
-            limit = vals[int(0.8 * (len(vals) - 1))]
+        series = await _avg_series(members, ind)
+        limit = m.get("limit") if m.get("basis") in ("threshold", "loss_series", "day") else None
         res.append({"key": key, "title": title, "ind": ind, "limit": limit, "basis": m.get("basis"), "series": series})
     return {"markets": res}
 

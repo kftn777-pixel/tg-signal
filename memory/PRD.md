@@ -52,6 +52,12 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Per-signal volatility: engine.tag_vol stores signals.vol = volatility.zone(threshold(asset,channel,strategy), indicators) → σ number in SignalFeed; VolatilityPanel "Сейчас" column = current level per pair (overview `now`).
 - prices.category() + INDICES Yahoo map.
 
+## Implemented (2026-11-20, iteration 26b)
+- settings.red_skip (default ON, switch red-skip-switch in Volatility panel): signal with red pair zone at entry is skipped fully (no real/virtual), note "Пропущен: красная зона волатильности"; waits max 4s for candles, else trades and tags late.
+- Clicking the top volatility strip opens MarketVolChart dialog (GET /api/volatility/markets/history, 5-min points, red zone area). Strip & chart use the same day-limit (80th pct of the averaged day series) when history is thin.
+- Daily Telegram report: "Волатильность: 🟢/🔴 Forex …" line.
+- i18n.js doAttrs no longer loops on partially translated attributes (EN freeze fix).
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).

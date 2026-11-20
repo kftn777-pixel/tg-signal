@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="12" time="133.309" timestamp="2026-11-20T10:08:14.178862+00:00" hostname="agent-env-90854297-fa5c-413a-9bfd-3d2c5f72c30b"><testcase classname="tests.test_iter26_market_vol_red_skip.TestMarkets" name="test_markets" time="1.397" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestMarkets" name="test_cached" time="0.067" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestMarkets" name="test_unauth" time="0.174" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestMarkets" name="test_history" time="2.186" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestSettings" name="test_default_and_persist" time="0.317" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestSignalE2E" name="test_red_skip_on" time="26.742"><failure message="AssertionError: assert ('executing' == 'done'&#10;  &#10;  - done&#10;  + executing)">tests/test_iter26_market_vol_red_skip.py:127: in test_red_skip_on
+    assert sig["status"] == "done" and n &gt; 0
+E   AssertionError: assert ('executing' == 'done'
+E     
+E     - done
+E     + executing)</failure></testcase><testcase classname="tests.test_iter26_market_vol_red_skip.TestSignalE2E" name="test_red_skip_off" time="29.860"><failure message="AssertionError: assert 'executing' == 'done'&#10;  &#10;  - done&#10;  + executing">tests/test_iter26_market_vol_red_skip.py:137: in test_red_skip_off
+    assert sig["status"] == "done"
+E   AssertionError: assert 'executing' == 'done'
+E     
+E     - done
+E     + executing</failure></testcase><testcase classname="tests.test_iter26_market_vol_red_skip.TestEngineUnit" name="test_red_on_skips" time="0.305" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestEngineUnit" name="test_red_off_trades" time="0.305" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestEngineUnit" name="test_green_on_trades" time="0.304" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestReport" name="test_build_report" time="0.001" /><testcase classname="tests.test_iter26_market_vol_red_skip.TestReport" name="test_build_report_live" time="70.817" /></testsuite></testsuites>

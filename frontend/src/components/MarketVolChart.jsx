@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Area, AreaChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, fmtTime } from "@/lib/api";
+import { api } from "@/lib/api";
+import { locale } from "@/lib/i18n";
+
+const hm = (t) => new Date(t).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 
 function MarketChart({ m }) {
   const data = m.series.map((x) => ({ t: x.t * 1000, v: x.v }));
@@ -16,11 +19,11 @@ function MarketChart({ m }) {
         {data.length ? (
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -20 }}>
-              <XAxis dataKey="t" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(t) => fmtTime(new Date(t).toISOString())} tick={{ fontSize: 9, fill: "#71717a" }} />
+              <XAxis dataKey="t" type="number" domain={["dataMin", "dataMax"]} tickFormatter={hm} minTickGap={30} tick={{ fontSize: 9, fill: "#71717a" }} />
               <YAxis domain={[0, max]} tick={{ fontSize: 9, fill: "#71717a" }} tickFormatter={(v) => v.toFixed(2)} />
               {m.limit != null && <ReferenceArea y1={m.limit} y2={max} fill="#FF3B30" fillOpacity={0.12} />}
               {m.limit != null && <ReferenceLine y={m.limit} stroke="#FF3B30" strokeDasharray="3 3" />}
-              <Tooltip contentStyle={{ background: "#09090b", border: "1px solid #27272a", fontSize: 11 }} labelFormatter={(t) => fmtTime(new Date(t).toISOString())} formatter={(v) => [v.toFixed(4), m.ind === "atr" ? "ATR" : "BBW"]} />
+              <Tooltip contentStyle={{ background: "#09090b", border: "1px solid #27272a", fontSize: 11 }} labelFormatter={hm} formatter={(v) => [v.toFixed(4), m.ind === "atr" ? "ATR" : "BBW"]} />
               <Area type="monotone" dataKey="v" stroke="#00E676" fill="#00E676" fillOpacity={0.08} strokeWidth={1.5} dot={false} isAnimationActive={false} />
             </AreaChart>
           </ResponsiveContainer>

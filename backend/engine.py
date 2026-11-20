@@ -373,11 +373,18 @@ async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: st
     return out
 
 
+async def tag_vol_late(uid: str, sig_id: str, ctx: dict, p: dict, s: dict) -> None:
+    vol = await ctx["vol_task"]
+    th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"])
+    await db.signals.update_one({"id": sig_id}, {"$set": {"vol": volatility.zone(th, vol), "vol_late": True}})
+
+
 async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict):
     """Store the pair's volatility zone on the signal; waits at most 3s so fast signals are not delayed."""
     try:
-        vol = await asyncio.wait_for(asyncio.shield(ctx["vol_task"]), 3)
+        vol = await asyncio.wait_for(asyncio.shield(ctx["vol_task"]), 4)
     except asyncio.TimeoutError:
+        asyncio.create_task(tag_vol_late(uid, sig_id, ctx, p, s))
         return None
     th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"])
     z = volatility.zone(th, vol)

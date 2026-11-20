@@ -42,16 +42,22 @@ function doText(n) {
   if (t !== n.nodeValue) n.nodeValue = t;
 }
 
+const outAttr = new WeakMap();
+
 function doAttrs(el) {
   if (el.closest?.("[data-no-i18n]")) return;
   const o = orig.get(el) || {};
+  const done = outAttr.get(el) || {};
   for (const a of ATTRS) {
     const v = el.getAttribute?.(a);
-    if (!v || !CYR.test(v)) continue;
+    if (!v || v === done[a] || !CYR.test(v)) continue;
     o[a] = v;
-    el.setAttribute(a, tr(v));
+    const t = tr(v);
+    done[a] = t;
+    if (t !== v) el.setAttribute(a, t);
   }
   orig.set(el, o);
+  outAttr.set(el, done);
 }
 
 function walk(root) {
