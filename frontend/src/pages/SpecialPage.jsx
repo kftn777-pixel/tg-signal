@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useState } from "react";
+import { Eye, Plus, Rocket, Settings2, BarChart3 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import TopBar from "@/components/TopBar";
+import VideoWatch from "@/components/VideoWatch";
+import ProjectSettings from "@/components/special/ProjectSettings";
+import ProjectStats from "@/components/special/ProjectStats";
+import { Panel, btnGhost, btnPrimary, inputCls } from "@/components/kit";
+import { api, call } from "@/lib/api";
+
+const ytId = (url) => (url || "").match(/(?:v=|youtu\.be\/|\/live\/|embed\/)([\w-]{11})/)?.[1];
+
+function useCapture() {
+  const [stream, setStream] = useState(null);
+  const [err, setErr] = useState(null);
+  const start = async () => {
+    try {
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false, preferCurrentTab: true });
+      st.getVideoTracks()[0].onended = () => setStream(null);
+      setErr(null); setStream(st);
+    } catch (e) { setErr(e.name === "NotAllowedError" ? "Доступ к экрану не дан" : `Захват экрана: ${e.message}`); }
+  };
+  const stop = () => { stream?.getTracks().forEach((t) => t.stop()); setStream(null); };
+  return { stream, err, start, stop };
+}
+
+function NewProject({ onDone }) {
+  const [name, setName] = useState("Rolan Best Strategy");
+  const [url, setUrl] = useState("");
+  const add = async () => { const r = await call(() => api.post("/special/projects", { name, url }), "Проект создан"); if (r) onDone(r.id); };
+  return (
+    <div data-testid="special-new" className="flex flex-col gap-2">
+      <Input data-testid="special-new-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Название" className={inputCls} />
+      <Input data-testid="special-new-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Ссылка на эфир YouTube" className={inputCls} />
+      <Button data-testid="special-new-btn" onClick={add} className={btnPrimary}><Plus size={12} className="mr-1" />Создать проект</Button>
+    </div>
+  );
+}
+
+function Copier({ p }) {
+  const cap = useCapture();
+  const [log, setLog] = useState([]);
+  const vid = ytId(p.url);
+  const post = useCallback((image, at) => api.post(`/special/projects/${p.id}/frame`, { image, captured_at: at }), [p.id]);
+  const onTrade = (t) => setLog((l) => [`${new Date().toLocaleTimeString()} ${t.asset}${t.otc ? " OTC" : ""} ${t.direction === "call" ? "▲" : "▼"} ${t.amount ? `$${t.amount}` : ""} → копирую`, ...l].slice(0, 30));
+  return (
+    <div className="flex flex-col gap-2">
+      {vid && <iframe data-testid="special-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media" src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1`} />}
+      <div className="flex items-center gap-2 text-[11px]">
+        {cap.stream
+          ? <Button data-testid="special-capture-stop" onClick={cap.stop} className={btnGhost}>Остановить копирование</Button>
+          : <Button data-testid="special-capture-start" onClick={cap.start} className={btnPrimary} disabled={!p.enabled}>Начать копирование</Button>}
+        <span className="text-zinc-400 flex-1">Выберите эту вкладку (или вкладку с эфиром) — бот смотрит на экран несколько раз в секунду и шлёт кадр ИИ, как только в рамке что-то изменилось.</span>
+      </div>
+      {cap.err && <div data-testid="special-capture-error" className="text-[#FF9500] text-xs">{cap.err}</div>}
+      {cap.stream && <VideoWatch stream={cap.stream} post={post} minGap={600} rectKey={`special_rect_${p.id}`} onTrade={onTrade} />}
+      {log.length > 0 && <div data-testid="special-log" className="text-[11px] font-mono text-zinc-400 max-h-28 overflow-y-auto">{log.map((x, i) => <div key={i}>{x}</div>)}</div>}
+    </div>
+  );
+}
+
+export default function SpecialPage() {
+  const [list, setList] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [stats, setStats] = useState(null);
+  const load = useCallback(async (pick) => {
+    const d = (await api.get("/special/projects")).data;
+    setList(d);
+    setSel((s) => (pick === true ? d[0]?.id : pick || s || d[0]?.id || null));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const p = list?.find((x) => x.id === sel);
+  useEffect(() => {
+    if (!sel) return undefined;
+    const f = async () => { try { setStats((await api.get(`/special/projects/${sel}/stats`)).data); } catch { /* ignore */ } };
+    f(); const t = setInterval(f, 4000);
+    return () => clearInterval(t);
+  }, [sel]);
+  return (
+    <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
+      <TopBar />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-3 flex flex-col gap-4">
+          <Panel testId="special-list" title="Спецпроекты" icon={Rocket}>
+            <div className="flex flex-col gap-1 mb-3">
+              {list?.length === 0 && <span className="text-xs text-zinc-500">Пока нет проектов.</span>}
+              {list?.map((x) => (
+                <button key={x.id} data-testid={`special-item-${x.id}`} onClick={() => setSel(x.id)}
+                  className={`text-left px-2 py-1.5 text-xs border transition-colors ${x.id === sel ? "border-white bg-zinc-900" : "border-zinc-800 hover:bg-zinc-900"}`}>
+                  <div className="font-semibold">{x.name}</div>
+                  <div className="font-mono text-[10px] text-zinc-500">{x.account === "real" ? "REAL" : "DEMO"} · {x.enabled ? "вкл" : "выкл"}</div>
+                </button>
+              ))}
+            </div>
+            <NewProject onDone={load} />
+          </Panel>
+          {p && <Panel testId="special-settings-panel" title="Настройки проекта" icon={Settings2}><ProjectSettings key={p.id + p.account + String(p.po.connected)} p={p} onChange={load} /></Panel>}
+        </div>
+        <div className="lg:col-span-9 flex flex-col gap-4">
+          {p ? (
+            <>
+              <Panel testId="special-copier" title={`Копирование · ${p.name}`} icon={Eye}><Copier p={p} /></Panel>
+              <Panel testId="special-ledger" title="Учёт проекта" icon={BarChart3}><ProjectStats s={stats} /></Panel>
+            </>
+          ) : (
+            <Panel testId="special-empty" title="Спецпроекты" icon={Rocket}>
+              <p className="text-xs text-zinc-400">Спецпроект — отдельный быстрый копировщик для одного трейдера: бот смотрит на экран его эфира и ставит в Pocket Option точно такие же сделки (пара, направление, время, та же доля депозита) со своим счётом и своим учётом. Создайте проект слева.</p>
+            </Panel>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

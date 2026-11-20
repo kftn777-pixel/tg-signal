@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
 const TICK = 400;
@@ -32,35 +32,36 @@ function useRect(key) {
   return [rect, save];
 }
 
-function useFrameLoop(video, rect, target, onResult) {
+function useFrameLoop(video, rect, post, onResult, minGap) {
   const busy = useRef(false), last = useRef(null), sentAt = useRef(0);
   useEffect(() => {
-    if (!target) return undefined;
+    if (!post) return undefined;
     const small = Object.assign(document.createElement("canvas"), { width: 48, height: 27 });
     const t = setInterval(async () => {
       const v = video.current;
-      if (!v || !v.videoWidth || busy.current || Date.now() - sentAt.current < MIN_GAP) return;
+      if (!v || !v.videoWidth || busy.current || Date.now() - sentAt.current < minGap) return;
       const r = rect || { x: 0, y: 0, w: 1, h: 1 };
       const sig = signature(v, r, small);
       if (diff(sig, last.current) < DIFF) return;
       busy.current = true; last.current = sig; sentAt.current = Date.now();
-      try { onResult.current((await api.post("/youtube/video/frame", { channel_id: target.id, image: snapshot(v, r) })).data); }
+      try { onResult.current((await post(snapshot(v, r), Date.now())).data); }
       catch (e) { onResult.current({ error: e?.response?.data?.detail || "ошибка кадра" }); }
       busy.current = false;
     }, TICK);
     return () => clearInterval(t);
-  }, [video, rect, target, onResult]);
+  }, [video, rect, post, onResult, minGap]);
 }
 
-export default function VideoWatch({ stream, target, onTrade }) {
+export default function VideoWatch({ stream, target, onTrade, post, minGap = MIN_GAP, rectKey, hint }) {
   const video = useRef(null);
-  const [rect, setRect] = useRect(`video_rect_${target?.id || "none"}`);
+  const [rect, setRect] = useRect(rectKey || `video_rect_${target?.id || "none"}`);
+  const ytPost = useMemo(() => (target?.video ? (image) => api.post("/youtube/video/frame", { channel_id: target.id, image }) : null), [target?.id, target?.video]);
   const [drag, setDrag] = useState(null);
   const [info, setInfo] = useState(null);
   const onResult = useRef(() => {});
   onResult.current = (d) => { setInfo(d); (d.new || []).forEach(onTrade); };
   useEffect(() => { if (video.current && stream) video.current.srcObject = stream; }, [stream]);
-  useFrameLoop(video, rect, stream && target?.video ? target : null, onResult);
+  useFrameLoop(video, rect, stream ? (post || ytPost) : null, onResult, minGap);
   const pos = (e) => { const b = e.currentTarget.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }; };
   const up = (e) => {
     if (!drag) return;
@@ -80,8 +81,8 @@ export default function VideoWatch({ stream, target, onTrade }) {
         {rect && <button data-testid="video-rect-reset" onClick={() => setRect(null)} className="border border-zinc-700 px-2 py-0.5 hover:bg-zinc-800">сбросить рамку</button>}
       </div>
       <div data-testid="video-status" className="font-mono text-zinc-400">
-        {!target?.video ? "Включите «видео» у канала на панели YouTube." : info?.error ? <span className="text-[#FF9500]">{info.error}</span>
-          : info ? `кадров ${info.frames} · открыто у трейдера ${info.open} · новых сделок ${info.detections} · ${info.ms} мс` : "жду изменений в рамке…"}
+        {!post && !target?.video ? hint || "Включите «видео» у канала на панели YouTube." : info?.error ? <span className="text-[#FF9500]">{info.error}</span>
+          : info ? `кадров ${info.frames} · открыто у трейдера ${info.open} · новых сделок ${info.detections}${info.trader_balance ? ` · баланс трейдера $${info.trader_balance}` : ""} · ${info.ms} мс` : "жду изменений в рамке…"}
       </div>
     </div>
   );

@@ -1,0 +1,197 @@
+"""Спецпроекты: dedicated high-speed copiers (screen → Pocket Option) with their own PO connection and own ledger."""
+import asyncio
+import logging
+import time
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+import prices
+import video
+from auth import get_current_user
+from db import db, get_settings, iso, now
+from po_client import PocketManager
+
+log = logging.getLogger("special")
+router = APIRouter(prefix="/api/special")
+_po: dict = {}
+_trader_bal: dict = {}
+
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    url: str = Field("", max_length=300)
+    enabled: bool = True
+    min_stake: float = Field(1, ge=1)
+    max_stake: float = Field(50, ge=1)
+    daily_stop: float = Field(0, ge=0)
+
+
+def po_of(pid: str) -> PocketManager:
+    return _po.setdefault(pid, PocketManager())
+
+
+async def _mine(uid: str, pid: str) -> dict:
+    p = await db.projects.find_one({"id": pid, "user_id": uid}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Проект не найден")
+    return p
+
+
+def _view(p: dict) -> dict:
+    po = po_of(p["id"])
+    return {**p, "po": {"connected": po.connected, "connecting": po.connecting, "account": po.account, "error": po.error}}
+
+
+@router.get("/projects")
+async def list_projects(u: dict = Depends(get_current_user)):
+    return [_view(p) for p in await db.projects.find({"user_id": u["user_id"]}, {"_id": 0}).sort("created_at", 1).to_list(50)]
+
+
+@router.post("/projects")
+async def create_project(body: ProjectIn, u: dict = Depends(get_current_user)):
+    p = {"id": str(uuid.uuid4()), "user_id": u["user_id"], **body.model_dump(), "account": "demo", "created_at": iso()}
+    await db.projects.insert_one(dict(p))
+    return _view(p)
+
+
+@router.put("/projects/{pid}")
+async def update_project(pid: str, body: ProjectIn, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    await db.projects.update_one({"id": pid}, {"$set": body.model_dump()})
+    return _view(await _mine(u["user_id"], pid))
+
+
+@router.delete("/projects/{pid}")
+async def delete_project(pid: str, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    await po_of(pid).disconnect()
+    await db.projects.delete_one({"id": pid})
+    return {"ok": True}
+
+
+async def _connect(uid: str, p: dict, account: str) -> None:
+    s = await get_settings(uid)
+    ssid = s.get("po_ssid_demo") if account == "demo" else s.get("po_ssid_real")
+    if not ssid:
+        raise HTTPException(400, f"Нет сохранённого SSID для {'Demo' if account == 'demo' else 'Real'} — вставьте его один раз на панели Pocket Option")
+    try:
+        await po_of(p["id"]).connect(ssid, account)
+    except Exception as e:
+        raise HTTPException(400, f"Pocket Option не подключился: {e}")
+
+
+class AccountIn(BaseModel):
+    account: str = Field(pattern="^(demo|real)$")
+
+
+@router.post("/projects/{pid}/account")
+async def switch_account(pid: str, body: AccountIn, u: dict = Depends(get_current_user)):
+    p = await _mine(u["user_id"], pid)
+    await db.projects.update_one({"id": pid}, {"$set": {"account": body.account}})
+    await _connect(u["user_id"], p, body.account)
+    po = po_of(pid)
+    return {**_view({**p, "account": body.account}), "balance": await po.balance()}
+
+
+def po_symbol(t: dict) -> str:
+    from engine import alias_asset
+    a = alias_asset(t["asset"])
+    if prices.category(a) == "stocks" and not a.startswith("#"):
+        a = "#" + a
+    return a + ("_otc" if t["otc"] else "")
+
+
+def stake(p: dict, t: dict, my_bal: float, tr_bal) -> tuple:
+    """Same share of the deposit as the trader: trader_amount / trader_balance × my balance."""
+    amt, why = p["min_stake"], "минимум (сумма трейдера не прочитана)"
+    if t.get("amount") and tr_bal:
+        amt, why = t["amount"] / tr_bal * my_bal, f"{t['amount']}/{tr_bal:.0f} × {my_bal:.0f}"
+    return round(min(max(amt, p["min_stake"]), p["max_stake"]), 2), why
+
+
+async def _day_loss(uid: str, pid: str) -> float:
+    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", "opened_at": {"$gte": iso(start)}},
+                                {"profit": 1}).to_list(5000)
+    return -sum(r.get("profit") or 0 for r in rows)
+
+
+async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
+    po = po_of(p["id"])
+    if p.get("daily_stop") and await _day_loss(uid, p["id"]) >= p["daily_stop"]:
+        return
+    asset = po_symbol(t)
+    exp = t.get("expiry") or 60
+    rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "special", "project_id": p["id"], "account": p.get("account", "demo"),
+           "asset": asset, "direction": t["direction"], "amount": None, "expiry_seconds": exp, "stake_basis": None,
+           "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
+           "opened_at": iso(), "closed_at": None, "error": None}
+    await db.trades.insert_one(dict(rec))
+    try:
+        if not po.connected:
+            try:
+                await _connect(uid, p, p.get("account", "demo"))
+            except HTTPException as e:
+                raise RuntimeError(e.detail)
+        amount, why = stake(p, t, await po.balance(), tr_bal)
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account}})
+        fn = po.client.buy if t["direction"] == "call" else po.client.sell
+        try:
+            tid, _ = await fn(asset, amount, exp)
+        except Exception as e:
+            if "not found" not in str(e) or asset.endswith("_otc"):
+                raise
+            asset += "_otc"
+            tid, _ = await fn(asset, amount, exp)
+        lat = int((time.time() - captured) * 1000)
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat}})
+        r = dict(await po.client.check_win(str(tid), timeout_seconds=exp + 90))
+        profit = round(float(r.get("profit", 0)), 2)
+        res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+    except Exception as e:
+        st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": st, "error": str(e)[:300], "closed_at": iso()}})
+
+
+class FrameIn(BaseModel):
+    image: str = Field(min_length=100, max_length=2_000_000)
+    captured_at: Optional[float] = None
+
+
+@router.post("/projects/{pid}/frame")
+async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    p = await _mine(uid, pid)
+    if not p.get("enabled"):
+        raise HTTPException(400, "Проект выключен")
+    captured = (body.captured_at or time.time() * 1000) / 1000
+    t0 = time.time()
+    try:
+        trades, bal = await video.read_frame_full(body.image.split(",", 1)[-1])
+    except Exception as e:
+        raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
+    if bal:
+        _trader_bal[pid] = bal
+    fresh = video.new_trades(uid, f"proj:{pid}", trades)
+    for t in fresh:
+        asyncio.create_task(copy_trade(uid, p, t, captured, _trader_bal.get(pid)))
+    return {"trades": trades, "new": fresh, "trader_balance": _trader_bal.get(pid), "ms": int((time.time() - t0) * 1000),
+            **video.state(uid, f"proj:{pid}")}
+
+
+@router.get("/projects/{pid}/stats")
+async def stats(pid: str, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    rows = await db.trades.find({"user_id": u["user_id"], "project_id": pid}, {"_id": 0}).sort("opened_at", -1).to_list(2000)
+    closed = [r for r in rows if r["status"] == "closed"]
+    w = sum(r["result"] == "win" for r in closed)
+    lo = sum(r["result"] == "loss" for r in closed)
+    lat = [r["latency_ms"] for r in rows if r.get("latency_ms")]
+    return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
+            "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") for r in rows),
+            "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50]}

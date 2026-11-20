@@ -22,6 +22,7 @@ from extras import router as extras_router, register_channel
 from optimizer import router as optimizer_router
 from journal import router as journal_router
 from volatility import router as volatility_router, zone_loop
+from special import router as special_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -579,6 +580,7 @@ app.include_router(extras_router)
 app.include_router(optimizer_router)
 app.include_router(journal_router)
 app.include_router(volatility_router)
+app.include_router(special_router)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])

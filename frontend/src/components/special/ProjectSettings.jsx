@@ -1,0 +1,63 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { api, call } from "@/lib/api";
+import { tr } from "@/lib/i18n";
+import { Field, StatusDot, btnDanger, btnPrimary, inputCls } from "@/components/kit";
+
+function AccountSwitch({ p, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const go = async (account) => {
+    if (account === "real" && !window.confirm(tr("Переключить проект на РЕАЛЬНЫЙ счёт? Сделки пойдут реальными деньгами."))) return;
+    setBusy(true);
+    const r = await call(() => api.post(`/special/projects/${p.id}/account`, { account }), account === "real" ? "Проект на Real-счёте" : "Проект на Demo-счёте");
+    setBusy(false);
+    if (r) onChange();
+  };
+  const st = p.po;
+  return (
+    <div data-testid="special-account" className="flex flex-col gap-1">
+      <div className="grid grid-cols-2 gap-1">
+        {[["demo", "DEMO"], ["real", "REAL"]].map(([k, l]) => (
+          <button key={k} data-testid={`special-account-${k}`} disabled={busy} onClick={() => go(k)}
+            className={`h-9 text-xs font-mono font-semibold border transition-colors ${p.account === k ? (k === "real" ? "bg-[#FF3B30] text-white border-[#FF3B30]" : "bg-white text-black border-white") : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"}`}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+        <StatusDot state={st.connected ? "on" : st.connecting || busy ? "wait" : "off"} />
+        {st.connected ? `Подключён: ${st.account === "real" ? "Real" : "Demo"}` : busy ? "подключаю…" : "не подключён — подключится сам при первой сделке"}
+        {st.error && <span className="text-[#FF9500] truncate">{st.error}</span>}
+      </div>
+      <p className="text-[10px] text-zinc-500">Используются SSID, сохранённые один раз на панели Pocket Option (Demo и Real) — копировать ключи через F12 каждый раз не нужно, только когда Pocket Option завершит сессию.</p>
+    </div>
+  );
+}
+
+export default function ProjectSettings({ p, onChange }) {
+  const [f, setF] = useState(p);
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const save = async () => {
+    const body = { name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop) };
+    if (await call(() => api.put(`/special/projects/${p.id}`, body), "Проект сохранён")) onChange();
+  };
+  const del = async () => { if (window.confirm(tr("Удалить проект?")) && await call(() => api.delete(`/special/projects/${p.id}`), "Проект удалён")) onChange(true); };
+  const num = (k, label) => <Field label={label}><Input data-testid={`special-${k}`} type="number" value={f[k]} onChange={(e) => set(k, e.target.value)} className={inputCls} /></Field>;
+  return (
+    <div data-testid="special-settings" className="flex flex-col gap-3 text-xs">
+      <AccountSwitch p={p} onChange={onChange} />
+      <label className="flex items-center justify-between">Копирование включено <Switch data-testid="special-enabled" checked={!!f.enabled} onCheckedChange={(v) => set("enabled", v)} /></label>
+      <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
+      <Field label="Ссылка на эфир / канал"><Input data-testid="special-url" value={f.url} onChange={(e) => set("url", e.target.value)} className={inputCls} /></Field>
+      <div className="grid grid-cols-3 gap-2">{num("min_stake", "Мин. ставка $")}{num("max_stake", "Макс. ставка $")}{num("daily_stop", "Стоп/день $ (0 — нет)")}</div>
+      <p className="text-[10px] text-zinc-500">Ставка = сумма трейдера ÷ баланс трейдера на экране × ваш баланс (та же доля депозита), в пределах мин./макс. Общие фильтры бота (красная зона, лимиты, расписание) здесь не действуют.</p>
+      <div className="flex gap-2">
+        <Button data-testid="special-save" onClick={save} className={`${btnPrimary} flex-1`}>Сохранить</Button>
+        <Button data-testid="special-delete" onClick={del} className={btnDanger}>Удалить</Button>
+      </div>
+      <p className="text-[10px] text-zinc-500">Баланс счёта проекта виден в Pocket Option; учёт проекта ведётся отдельно от остальных каналов.</p>
+    </div>
+  );
+}
