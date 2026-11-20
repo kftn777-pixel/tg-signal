@@ -373,10 +373,16 @@ async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: st
     return out
 
 
-async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict) -> None:
-    vol = await ctx["vol_task"]
+async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict):
+    """Store the pair's volatility zone on the signal; waits at most 3s so fast signals are not delayed."""
+    try:
+        vol = await asyncio.wait_for(asyncio.shield(ctx["vol_task"]), 3)
+    except asyncio.TimeoutError:
+        return None
     th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"])
-    await db.signals.update_one({"id": sig_id}, {"$set": {"vol": volatility.zone(th, vol)}})
+    z = volatility.zone(th, vol)
+    await db.signals.update_one({"id": sig_id}, {"$set": {"vol": z}})
+    return z
 
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
@@ -390,7 +396,15 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
            "vol_task": asyncio.create_task(volatility.indicators(po_for(uid), p["po_asset"], p["asset"]))}
-    asyncio.create_task(tag_vol(uid, sig_id, ctx, p, s))
+    z = None
+    if s.get("red_skip", True):
+        z = await tag_vol(uid, sig_id, ctx, p, s)
+    else:
+        asyncio.create_task(tag_vol(uid, sig_id, ctx, p, s))
+    if z and z.get("danger"):
+        v = z["atr"] if z["ind"] == "atr" else z["bbw"]
+        await set_signal(sig_id, status="skipped", vol_skip=True, note=f"Пропущен: красная зона волатильности (σ {v:.3f})")
+        return
     results = await asyncio.gather(run_virtual(ctx, p, s), run_real(ctx, p, s), return_exceptions=True)
     notes = [str(r) for r in results if r]
     await set_signal(sig_id, status="done", note="; ".join(notes))

@@ -37,6 +37,15 @@ async def build_report(uid: str, s: dict, day_start_iso: str) -> str:
                 if res["profit"] < 0:
                     line += "\n  ⚠️ на истории убыточен — стоит выключить ставки"
         lines.append(line)
+    try:
+        from volatility import market_levels
+        mk = (await market_levels(uid))["markets"]
+        cells = [f"{'🔴' if m.get('danger') else '🟢' if m.get('danger') is False else '⚪'} {m['title']} "
+                 f"{(m['atr'] if m.get('ind') == 'atr' else m['bbw']) or 0:.3f}" for m in mk if m.get("bbw") is not None]
+        if cells:
+            lines.append("Волатильность: " + " · ".join(cells))
+    except Exception:
+        pass
     return "\n".join(lines)
 
 

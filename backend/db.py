@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "notify_virtual": False,
     "auto_disable_wr": 0,
     "vol_filter": False,
+    "red_skip": True,
     "auto_disable_min": 20,
     "daily_report": True,
     "report_hour": 21,

@@ -65,6 +65,7 @@ class SettingsIn(BaseModel):
     notify_virtual: Optional[bool] = None
     auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
     vol_filter: Optional[bool] = None
+    red_skip: Optional[bool] = None
     auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
     daily_report: Optional[bool] = None
     report_hour: Optional[int] = Field(None, ge=0, le=23)

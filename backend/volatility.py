@@ -230,7 +230,10 @@ _NO_PO = type("NoPO", (), {"connected": False})()
 
 @router.get("/volatility/markets")
 async def markets(u: dict = Depends(get_current_user)):
-    uid = u["user_id"]
+    return await market_levels(u["user_id"])
+
+
+async def market_levels(uid: str) -> dict:
     hit = _mk_cache.get(uid)
     if hit and time.time() - hit[0] < 60:
         return hit[1]
@@ -247,10 +250,55 @@ async def markets(u: dict = Depends(get_current_user)):
         pc = [v["pctl"] for v in vals if v.get("pctl") is not None]
         vol = {"bbw": round(mean(v["bbw"] for v in vals), 5), "atr": round(mean(v["atr"] for v in vals), 5),
                "pctl": round(mean(pc)) if pc else None} if vals else None
-        out.append({"key": key, "title": title, "members": members, "trades": th["n"], **(zone(th, vol) or {"bbw": None, "danger": None})})
+        out.append({"key": key, "title": title, "members": members, "trades": th["n"], "learn": th, **(zone(th, vol) or {"bbw": None, "danger": None})})
     res = {"markets": out, "at": iso()}
     _mk_cache[uid] = (time.time(), res)
     return res
+
+
+_hist_cache: dict = {}
+
+
+async def _day_series(asset: str) -> list:
+    hit = _hist_cache.get(asset)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as c:
+            r = await c.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{prices.yahoo_symbol(asset)}?interval=1m&range=1d")
+        d = r.json()["chart"]["result"][0]
+        q = d["indicators"]["quote"][0]
+        rows = [(t, cl, h, lo) for t, cl, h, lo in zip(d["timestamp"], q["close"], q["high"], q["low"]) if None not in (cl, h, lo)]
+    except Exception as e:
+        log.warning("day series %s: %s", asset, e)
+        rows = []
+    out = []
+    for i in range(34, len(rows) + 1, 5):
+        w = rows[max(0, i - 40):i]
+        v = compute([x[1] for x in w], [x[2] for x in w], [x[3] for x in w])
+        out.append((w[-1][0] // 300 * 300, v["bbw"], v["atr"]))
+    _hist_cache[asset] = (time.time(), out)
+    return out
+
+
+@router.get("/volatility/markets/history")
+async def markets_history(u: dict = Depends(get_current_user)):
+    lv = {m["key"]: m for m in (await market_levels(u["user_id"]))["markets"]}
+    res = []
+    for key, title, members in MARKETS:
+        m = lv[key]
+        ind = m.get("ind") or "bbw"
+        pts: dict = {}
+        for ser in await asyncio.gather(*(_day_series(a) for a in members)):
+            for t, b, a in ser:
+                pts.setdefault(t, []).append(a if ind == "atr" else b)
+        series = [{"t": t, "v": round(mean(v), 5)} for t, v in sorted(pts.items())]
+        limit = m.get("limit") if m.get("basis") in ("threshold", "loss_series") else None
+        if limit is None and len(series) >= 10:
+            vals = sorted(x["v"] for x in series)
+            limit = vals[int(0.8 * (len(vals) - 1))]
+        res.append({"key": key, "title": title, "ind": ind, "limit": limit, "basis": m.get("basis"), "series": series})
+    return {"markets": res}
 
 
 STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
