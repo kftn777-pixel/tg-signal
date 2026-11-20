@@ -34,11 +34,13 @@ function useRecognizer(onFinal, lang, onInterim) {
       if (e.error === "no-speech" || e.error === "aborted") return;
       const fatal = ["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error);
       if (fatal) { want.current = false; setOn(false); }
-      setErr(fatal ? "Нет доступа к микрофону — разрешите микрофон для этого сайта в настройках Chrome" : `Микрофон: ${e.error}`);
+      setErr(fatal ? "Нет доступа к микрофону — разрешите микрофон для этого сайта в настройках Chrome (значок замка слева от адреса)"
+        : e.error === "network" ? "Chrome не достучался до своего сервиса распознавания речи — проверьте интернет/VPN или используйте «Звук вкладки (ИИ)»"
+          : `Микрофон: ${e.error}`);
     };
     r.onend = () => { if (want.current) { try { r.start(); } catch { /* restarting */ } } else setOn(false); };
     rec.current = r; want.current = true; setErr(null);
-    r.start(); setOn(true);
+    try { r.start(); setOn(true); } catch (e) { want.current = false; setErr(`Не удалось включить распознавание: ${e.message}`); }
   };
   const stop = () => { want.current = false; rec.current?.stop(); setOn(false); };
   useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
@@ -107,22 +109,23 @@ export default function ListenPage() {
   const load = useCallback(async () => { try { setChans((await api.get("/youtube/channels")).data.filter((c) => c.voice || c.video)); } catch { /* ignore */ } }, []);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   const target = pick === "auto" ? chans.find((c) => c.live && c.video_id) : chans.find((c) => c.id === pick);
+  const active = !!target && (target.live || pick !== "auto");
   const send = useRef(() => {});
   send.current = async (text) => {
-    if (!target?.live) return;
-    setLog((l) => [{ t: new Date().toLocaleTimeString(), text, ch: target.title }, ...l].slice(0, 40));
+    setLog((l) => [{ t: new Date().toLocaleTimeString(), text: active ? text : `${text}  — не отправлено: нет канала в эфире, выберите канал вручную`, ch: target?.title }, ...l].slice(0, 40));
+    if (!active) return;
     try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text }); } catch { /* ignore */ }
   };
   const early = useRef(() => {});
   early.current = async (text) => {
-    if (!target?.live || !target.voice) return;
+    if (!active || !target.voice) return;
     try { await api.post("/youtube/voice/ingest", { channel_id: target.id, text, interim: true }); } catch { /* ignore */ }
   };
   const onTrade = (t) => setLog((l) => [{ t: new Date().toLocaleTimeString(), text: `[видео] ${t.asset}${t.otc ? " OTC" : ""} ${t.direction === "call" ? "▲" : "▼"} ${t.amount ? `$${t.amount}` : ""}`, ch: target?.title }, ...l].slice(0, 40));
   const lang = langPick !== "auto" ? langPick : autoLang(target || chans[0]);
   const chunk = useRef(() => {});
   chunk.current = async (blob) => {
-    if (!target?.live || !target.voice) return;
+    if (!active || !target.voice) return;
     const fd = new FormData();
     fd.append("channel_id", target.id); fd.append("lang", lang); fd.append("file", blob, "chunk.webm");
     try {
@@ -198,8 +201,8 @@ export default function ListenPage() {
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
                 : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
               {r.err && <div data-testid="listen-error" className="text-[#FF9500]">{r.err}</div>}
-              <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (target?.live ? "on" : "wait") : "off"} />
-                {r.on ? (target?.live ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
+              <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (active ? "on" : "wait") : "off"} />
+                {r.on ? (active ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
               <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
                 {chans.length === 0 && <span className="text-zinc-500">Включите «голос» или «видео» у YouTube-каналов на панели.</span>}
                 {chans.map((c) => (
