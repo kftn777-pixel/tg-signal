@@ -62,6 +62,12 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Volatility bars under the virtual equity chart (VolBars.jsx, synced crosshair): 1 bar per signal (fixed strategy trade), height = vol at entry / instrument loss-history limit (fallback market category learn), colour red/green by zone, bright = loss, pale = win; summary red/green loss rates, pattern vs exception (/api/stats → equity[].vr/vz/vres…, vol_link).
 - Market strip shows "загрузка…" placeholder while loading.
 
+## Implemented (2026-11-20, iteration 28) — Спецпроекты
+- /special page (nav "Спецпроекты"), backend special.py (`projects` collection, own PocketManager per project, trades kind "special" + project_id + latency_ms, excluded from general stats/trade list).
+- Copier: tab/screen capture → VideoWatch (generalized: post/minGap/rectKey) → POST /api/special/projects/{id}/frame (Gemini 2.5 Flash reads trades + trader balance, ~1.4s) → new trades copied instantly: same pair/OTC/direction/expiry, stake = trader amount / trader balance × my balance (min/max clamp), no general filters, own daily stop.
+- One-button Demo/Real switch per project using stored SSIDs (account saved only after successful connect). Ledger KPIs: trades, WR, P/L, avg latency, table.
+- Pydantic errors shown in Russian (api.js ruMsg).
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).

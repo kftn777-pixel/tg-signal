@@ -390,7 +390,7 @@ async def signals(limit: int = Query(50, ge=1, le=200), u: dict = Depends(get_cu
 
 @api.get("/trades")
 async def trades(kind: Optional[str] = None, limit: int = Query(100, ge=1, le=500), u: dict = Depends(get_current_user)):
-    q = {"user_id": uid_of(u), **({"kind": kind} if kind else {})}
+    q = {"user_id": uid_of(u), "kind": kind or {"$ne": "special"}}
     return await db.trades.find(q, {"_id": 0}).sort("opened_at", -1).limit(limit).to_list(limit)
 
 
@@ -475,7 +475,7 @@ def vol_bars(rows: list) -> dict:
 async def channel_stats(u: dict = Depends(get_current_user)):
     uid = uid_of(u)
     s = await get_settings(uid)
-    rows = await db.trades.find({"user_id": uid}, {"_id": 0}).to_list(20000)
+    rows = await db.trades.find({"user_id": uid, "kind": {"$ne": "special"}}, {"_id": 0}).to_list(20000)
     sig_counts = {}
     async for d in db.signals.aggregate([{"$match": {"user_id": uid, "parsed.is_signal": True, "parsed.overlap": {"$exists": False}}},
                                          {"$group": {"_id": "$channel_id", "n": {"$sum": 1}, "title": {"$last": "$channel"}}}]):

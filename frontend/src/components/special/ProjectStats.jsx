@@ -17,7 +17,7 @@ export default function ProjectStats({ s }) {
         <Kpi label="Win rate" value={`${s.winrate}%`} testId="special-kpi-wr" />
         <Kpi label="Прибыль" value={`${s.profit >= 0 ? "+" : ""}$${fmt(s.profit)}`} cls={s.profit >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"} testId="special-kpi-profit" />
         <Kpi label="Задержка" value={s.latency_avg != null ? `${(s.latency_avg / 1000).toFixed(1)} с` : "—"} testId="special-kpi-latency" />
-        <Kpi label="Открыто / ошибок" value={`${s.open} / ${s.errors}`} testId="special-kpi-open" />
+        <Kpi label="Открыто / ошибки" value={`${s.open} / ${s.errors}`} testId="special-kpi-open" />
       </div>
       <div className="max-h-80 overflow-y-auto scroll-thin">
         <table className="w-full text-[11px]">

@@ -22,10 +22,23 @@ api.interceptors.response.use(
   }
 );
 
+const FIELD_RU = { min_stake: "Мин. ставка", max_stake: "Макс. ставка", daily_stop: "Стоп/день", name: "Название" };
+
+function ruMsg(e) {
+  const f = FIELD_RU[e.loc?.[e.loc.length - 1]] || "";
+  const m = e.msg.replace(/^Value error, /, "")
+    .replace(/Input should be greater than or equal to (\S+)/, "должно быть не меньше $1")
+    .replace(/Input should be less than or equal to (\S+)/, "должно быть не больше $1")
+    .replace(/Input should be a valid number.*/, "должно быть числом")
+    .replace(/String should have at least (\d+) characters?/, "слишком короткое значение")
+    .replace(/Field required/, "обязательное поле");
+  return f ? `${f}: ${m}` : m;
+}
+
 export function formatDetail(detail) {
   if (detail == null) return "Что-то пошло не так";
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map((e) => (e && typeof e.msg === "string" ? e.msg : JSON.stringify(e))).join(" ");
+  if (Array.isArray(detail)) return detail.map((e) => (e && typeof e.msg === "string" ? ruMsg(e) : JSON.stringify(e))).join(" ");
   if (typeof detail.msg === "string") return detail.msg;
   return String(detail);
 }

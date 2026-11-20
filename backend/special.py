@@ -6,7 +6,7 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 import prices
 import video
@@ -27,6 +27,12 @@ class ProjectIn(BaseModel):
     min_stake: float = Field(1, ge=1)
     max_stake: float = Field(50, ge=1)
     daily_stop: float = Field(0, ge=0)
+
+    @model_validator(mode="after")
+    def _range(self):
+        if self.min_stake > self.max_stake:
+            raise ValueError("Мин. ставка больше макс.")
+        return self
 
 
 def po_of(pid: str) -> PocketManager:
@@ -67,7 +73,9 @@ async def update_project(pid: str, body: ProjectIn, u: dict = Depends(get_curren
 @router.delete("/projects/{pid}")
 async def delete_project(pid: str, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
-    await po_of(pid).disconnect()
+    await _po.pop(pid, PocketManager()).disconnect()
+    _trader_bal.pop(pid, None)
+    video.STATE.pop((u["user_id"], f"proj:{pid}"), None)
     await db.projects.delete_one({"id": pid})
     return {"ok": True}
 
@@ -90,8 +98,8 @@ class AccountIn(BaseModel):
 @router.post("/projects/{pid}/account")
 async def switch_account(pid: str, body: AccountIn, u: dict = Depends(get_current_user)):
     p = await _mine(u["user_id"], pid)
-    await db.projects.update_one({"id": pid}, {"$set": {"account": body.account}})
     await _connect(u["user_id"], p, body.account)
+    await db.projects.update_one({"id": pid}, {"$set": {"account": body.account}})
     po = po_of(pid)
     return {**_view({**p, "account": body.account}), "balance": await po.balance()}
 
@@ -136,7 +144,10 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 await _connect(uid, p, p.get("account", "demo"))
             except HTTPException as e:
                 raise RuntimeError(e.detail)
-        amount, why = stake(p, t, await po.balance(), tr_bal)
+        my_bal = await po.balance()
+        if not my_bal:
+            raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
+        amount, why = stake(p, t, my_bal, tr_bal)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account}})
         fn = po.client.buy if t["direction"] == "call" else po.client.sell
         try:

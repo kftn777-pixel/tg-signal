@@ -28,7 +28,7 @@ function useCapture() {
 function NewProject({ onDone }) {
   const [name, setName] = useState("Rolan Best Strategy");
   const [url, setUrl] = useState("");
-  const add = async () => { const r = await call(() => api.post("/special/projects", { name, url }), "Проект создан"); if (r) onDone(r.id); };
+  const add = async () => { const r = await call(() => api.post("/special/projects", { name, url }), "Проект создан"); if (r) { setName(""); setUrl(""); onDone(r.id); } };
   return (
     <div data-testid="special-new" className="flex flex-col gap-2">
       <Input data-testid="special-new-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Название" className={inputCls} />
@@ -47,6 +47,7 @@ function Copier({ p }) {
   return (
     <div className="flex flex-col gap-2">
       {vid && <iframe data-testid="special-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media" src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1`} />}
+      {vid && <div className="text-[11px] text-zinc-400">Если видео не играет («Видео недоступно» — эфир закончился или встраивание запрещено), <a data-testid="special-open-youtube" href={`https://www.youtube.com/watch?v=${vid}`} target="_blank" rel="noreferrer" className="underline">откройте эфир на YouTube</a> в соседней вкладке и выберите её при «Начать копирование».</div>}
       <div className="flex items-center gap-2 text-[11px]">
         {cap.stream
           ? <Button data-testid="special-capture-stop" onClick={cap.stop} className={btnGhost}>Остановить копирование</Button>

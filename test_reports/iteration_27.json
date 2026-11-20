@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the new Спецпроекты feature end to end. Backend: 14 of 15 pytest checks pass (/app/backend/tests/test_iter27_special.py). They cover CRUD, validation, per-user isolation, 401 without auth, the account switch error, the frame endpoint with 2 Gemini calls, stats, ledger isolation, and the stake/po_symbol units. Frontend: all listed data-testids are present and the main flows work: create, select, Real confirm (dismissed), Demo error toast, save, validation error, capture start/stop, disable, delete, EN translations, and the /listen regression. One backend defect: a failed account switch still saves the new account.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/special/projects/{id}/account", "issue": "The account is saved to the DB BEFORE _connect() runs. When the switch to 'real' fails (no SSID, or PO error), the API returns 400 but the project stays account='real'. The UI does not reload on error, so it still shows DEMO until a refresh, then shows REAL in red. copy_trade will then try to connect to the REAL account on the next detected trade, possibly with a real SSID saved later. Fix: update account only after a successful connect, or roll it back on failure.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST/PUT /api/special/projects", "issue": "min_stake > max_stake is accepted without validation. stake() then always returns max_stake."},
+      {"endpoint": "GET /api/stats/channels", "issue": "Reads every trade without filtering by kind. Special trades (channel_id None) add a 'Ручной тест' row with empty stats. Filter out kind 'special'."},
+      {"endpoint": "GET /api/trades (no kind)", "issue": "Special trades are included in the unfiltered list (dashboard trade list could show them)."},
+      {"endpoint": "reports.build_report / volatility.backfill", "issue": "These query all trade kinds. They are harmless today because they filter by kind later or only use indicators, but worth checking."},
+      {"endpoint": "DELETE /api/special/projects/{id}", "issue": "Leaves the trades and the in-memory _po/_trader_bal/video.STATE entries behind (minor memory leak / orphaned ledger)."},
+      {"endpoint": "copy_trade", "issue": "If po.balance() returns None, stake() raises TypeError. It is recorded as a generic error rather than a clear message."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Real switch failure", "issue": "After a failed Real switch (no SSID), refreshing the list shows REAL (backend issue above)", "affected_selectors": ["special-account-real"]}
+    ],
+    "design_issues": [
+      {"screen": "/special", "issues": ["The Pydantic error 'Input should be greater than or equal to 1' is shown raw in English in RU mode when min_stake=0", "EN KPI label 'Opened / errors' should be 'Open / errors'", "The YouTube embed for drxfc6sSavw shows 'Video unavailable' (stream ended or embedding disabled); the user may not notice. Consider a fallback link.", "The new-project name input keeps its default/previous value after creation"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter27_special.py", "/app/test_reports/pytest/iter27.xml"],
+  "action_items": [
+    "special.switch_account: save account only after _connect succeeds, or roll it back on HTTPException",
+    "Validate min_stake <= max_stake in ProjectIn (model_validator)",
+    "Exclude kind 'special' from /api/stats/channels and the default /api/trades list",
+    "Translate/format 422 validation messages in the toast"
+  ],
+  "critical_code_review_comments": [
+    "switch_account writes to the DB before connecting, so a failed switch leaves a persisted inconsistent state (real-money risk)",
+    "No min/max cross-check",
+    "frame(): no per-project lock. Concurrent frames can race in video.new_trades and double-detect.",
+    "Delete does not clean up the ledger or memory caches"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter27_special.py"],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100%"},
+  "seed_data_creation": "None kept. The test projects/trades on voicetest1 and the temp user test_iter27_* were deleted; DB checked: 0 projects, 0 special trades.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter27_special.py -n 0 -v. test_real_fail_persist is expected to pass after the fix. The frame test uses 2 Gemini calls (PIL images), and the special trade ends with status error 'Нет сохранённого SSID' because voicetest1 has no SSID. Admin was not touched. EN mode must be switched via lang-switch-en (the server-side user.lang overrides localStorage)."
+}
