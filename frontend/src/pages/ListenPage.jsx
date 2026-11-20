@@ -204,7 +204,12 @@ export default function ListenPage() {
               <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (active ? "on" : "wait") : "off"} />
                 {r.on ? (active ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
               <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
-                {chans.length === 0 && <span className="text-zinc-500">Включите «голос» или «видео» у YouTube-каналов на панели.</span>}
+                {chans.length === 0 && (
+                  <div data-testid="listen-no-channels" className="border border-[#FF9500]/50 bg-[#FF9500]/10 p-2 text-[#FF9500]">
+                    Нет ни одного YouTube-канала с включённым «голосом» — боту некуда отправлять услышанное. На главной странице в панели «YouTube-эфиры» добавьте канал трейдера (ссылка или @имя) и включите у него «голос».
+                    <a href="/" data-testid="listen-go-dashboard" className="block underline mt-1">Перейти к панели</a>
+                  </div>
+                )}
                 {chans.map((c) => (
                   <div key={c.id} data-testid={`listen-ch-${c.id}`} className="flex items-center gap-2">
                     <StatusDot state={c.live ? "on" : "off"} /><span className="flex-1 truncate">{c.title}</span>
