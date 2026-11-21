@@ -29,6 +29,7 @@ class ProjectIn(BaseModel):
     max_stake: float = Field(50, ge=1)
     daily_stop: float = Field(0, ge=0)
     reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
+    vol_skip: bool = True
 
     @model_validator(mode="after")
     def _range(self):
@@ -223,12 +224,22 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
            "opened_at": iso(), "closed_at": None, "error": None}
     await db.trades.insert_one(dict(rec))
+    vz = None
     try:
         if not po.connected:
             try:
                 await _connect(uid, p, p.get("account", "demo"))
             except HTTPException as e:
                 raise RuntimeError(e.detail)
+        if p.get("vol_skip", True):
+            try:
+                vz = await vol_zone(uid, p["id"], asset, await asyncio.wait_for(asyncio.shield(vol_task), 8))
+            except Exception as e:
+                log.info("special vol pre: %s", e)
+            if vz and vz.get("danger"):
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol", "vol": vz, "closed_at": iso(),
+                                                                         "error": "Пропуск: σ пары в красной зоне на входе"}})
+                return
         my_bal = await po.balance()
         if not my_bal:
             raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
@@ -245,7 +256,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         lat = int((time.time() - captured) * 1000)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat}})
         try:
-            await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol": await vol_zone(uid, p["id"], asset, await asyncio.wait_for(vol_task, 15))}})
+            await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol": vz or await vol_zone(uid, p["id"], asset, await asyncio.wait_for(vol_task, 15))}})
         except Exception as e:
             log.info("special vol: %s", e)
         try:
@@ -319,7 +330,31 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") != "vol" for r in rows),
+            "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
                        "profit": round(sum(m["profit"] for m in mir), 2)}}
+
+
+def _line(label: str, xs: list) -> str:
+    d = [r for r in xs if r["result"] in ("win", "loss")]
+    wr = sum(r["result"] == "win" for r in d) / len(d) * 100 if d else 0
+    return f"{label}: {len(xs)} сд · WR {wr:.1f}% · {sum(r.get('profit') or 0 for r in xs):+.2f}"
+
+
+async def build_special_report(uid: str, day_start_iso: str) -> str | None:
+    projects = await db.projects.find({"user_id": uid}, {"_id": 0}).to_list(50)
+    if not projects:
+        return None
+    lines = [f"🚀 Спецпроекты за {day_start_iso[:10]}"]
+    for p in projects:
+        rows = await db.trades.find({"user_id": uid, "project_id": p["id"], "opened_at": {"$gte": day_start_iso}}, {"_id": 0}).to_list(5000)
+        closed = [r for r in rows if r["status"] == "closed"]
+        red = [r for r in closed if (r.get("vol") or {}).get("danger") is True]
+        green = [r for r in closed if (r.get("vol") or {}).get("danger") is False]
+        skipped = sum(r.get("skip_reason") == "vol" for r in rows)
+        lines.append(f"\n• {p['name']} ({'REAL' if p.get('account') == 'real' else 'DEMO'})\n  {_line('итого', closed)}"
+                     f"\n  🔴 {_line('σ красная', red)}\n  🟢 {_line('σ зелёная', green)}"
+                     f"\n  пропущено по σ: {skipped}{'' if p.get('vol_skip', True) else ' (пропуск выкл)'}")
+    return "\n".join(lines)

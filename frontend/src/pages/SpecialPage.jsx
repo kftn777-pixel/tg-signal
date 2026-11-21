@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, Plus, Rocket, Settings2, BarChart3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,18 +13,26 @@ import { api, call } from "@/lib/api";
 
 const ytId = (url) => (url || "").match(/(?:v=|youtu\.be\/|\/live\/|embed\/)([\w-]{11})/)?.[1];
 
-function useCapture() {
+async function cropToElement(track, el) {
+  if (!el || !track.cropTo || !window.CropTarget) return false;
+  try { await track.cropTo(await window.CropTarget.fromElement(el)); return true; } catch { return false; }
+}
+
+function useCapture(target) {
   const [stream, setStream] = useState(null);
+  const [cropped, setCropped] = useState(false);
   const [err, setErr] = useState(null);
   const start = async () => {
     try {
       const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false, preferCurrentTab: true });
-      st.getVideoTracks()[0].onended = () => setStream(null);
+      const track = st.getVideoTracks()[0];
+      track.onended = () => setStream(null);
+      setCropped(await cropToElement(track, target.current));
       setErr(null); setStream(st);
     } catch (e) { setErr(e.name === "NotAllowedError" ? "Доступ к экрану не дан" : `Захват экрана: ${e.message}`); }
   };
   const stop = () => { stream?.getTracks().forEach((t) => t.stop()); setStream(null); };
-  return { stream, err, start, stop };
+  return { stream, cropped, err, start, stop };
 }
 
 function NewProject({ onDone }) {
@@ -41,14 +49,15 @@ function NewProject({ onDone }) {
 }
 
 function Copier({ p }) {
-  const cap = useCapture();
+  const frameEl = useRef(null);
+  const cap = useCapture(frameEl);
   const [log, setLog] = useState([]);
   const vid = ytId(p.url);
   const post = useCallback((image, at) => api.post(`/special/projects/${p.id}/frame`, { image, captured_at: at }), [p.id]);
   const onTrade = (t) => setLog((l) => [`${new Date().toLocaleTimeString()} ${t.asset}${t.otc ? " OTC" : ""} ${t.direction === "call" ? "▲" : "▼"} ${t.amount ? `$${t.amount}` : ""} → копирую`, ...l].slice(0, 30));
   return (
     <div className="flex flex-col gap-2">
-      {vid && <iframe data-testid="special-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media" src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1`} />}
+      {vid && <iframe ref={frameEl} data-testid="special-iframe" title="live" className="w-full aspect-video border border-zinc-800" allow="autoplay; encrypted-media" src={`https://www.youtube.com/embed/${vid}?autoplay=1&mute=1`} />}
       {vid && <div className="text-[11px] text-zinc-400">Если видео не играет («Видео недоступно» — эфир закончился или встраивание запрещено), <a data-testid="special-open-youtube" href={`https://www.youtube.com/watch?v=${vid}`} target="_blank" rel="noreferrer" className="underline">откройте эфир на YouTube</a> в соседней вкладке и выберите её при «Начать копирование».</div>}
       <div className="flex items-center gap-2 text-[11px]">
         {cap.stream
@@ -57,7 +66,10 @@ function Copier({ p }) {
         <span className="text-zinc-400 flex-1">Выберите эту вкладку (или вкладку с эфиром) — бот смотрит на экран несколько раз в секунду и шлёт кадр ИИ, как только в рамке что-то изменилось.</span>
       </div>
       {cap.err && <div data-testid="special-capture-error" className="text-[#FF9500] text-xs">{cap.err}</div>}
-      {cap.stream && <VideoWatch stream={cap.stream} post={post} minGap={600} rectKey={`special_rect_${p.id}`} onTrade={onTrade} />}
+      {cap.stream && <div data-testid="special-capture-mode" className="text-[11px] text-zinc-400">{cap.cropped
+        ? "Захват привязан к окну эфира — рамка двигается вместе с ним при прокрутке страницы."
+        : "Захват всей вкладки: если это вкладка с сайтом, не прокручивайте страницу (или выберите отдельную вкладку с эфиром / используйте Chrome — там захват привязывается к окну эфира)."}</div>}
+      {cap.stream && <VideoWatch stream={cap.stream} post={post} minGap={600} rectKey={`special_rect_${p.id}${cap.cropped ? "_crop" : ""}`} onTrade={onTrade} />}
       {log.length > 0 && <div data-testid="special-log" className="text-[11px] font-mono text-zinc-400 max-h-28 overflow-y-auto">{log.map((x, i) => <div key={i}>{x}</div>)}</div>}
     </div>
   );

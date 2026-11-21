@@ -83,3 +83,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
 - P2: NOWPayments keys; draw handling in price fallback.
+
+## 2026-06 — Спецпроекты: рамка, пропуск по σ, отчёт
+- Захват вкладки привязывается к iframe эфира (Region Capture cropTo, Chrome) — рамка не съезжает при прокрутке; без поддержки — подсказка.
+- Переключатель «Пропуск по σ» (vol_skip, по умолчанию вкл): σ в красной зоне на входе → сделка skipped (skip_reason=vol), без виртуального результата.
+- Ежедневный TG-отчёт: отдельное сообщение «Спецпроекты» (итого / σ красная / σ зелёная / пропущено по σ), также в /api/reports/send-now.
+- Backlog: TG-алерт самодиагностики, счётчик стабильности TG, предупреждение об истечении SSID PO, OCR YouTube (P2), оптимизатор на малых выборках.

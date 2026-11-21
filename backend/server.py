@@ -520,6 +520,11 @@ async def report_now(u: dict = Depends(get_current_user)):
     from i18n import tr
     text = await build_report(uid_of(u), s, start)
     await send_tg(uid_of(u), text)
+    from special import build_special_report
+    sp = await build_special_report(uid_of(u), start)
+    if sp:
+        await send_tg(uid_of(u), sp)
+        text += "\n\n" + sp
     return {"ok": True, "text": tr(text, u.get("lang", "ru"))}
 
 

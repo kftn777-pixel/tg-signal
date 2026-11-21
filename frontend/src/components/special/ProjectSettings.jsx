@@ -41,7 +41,7 @@ export default function ProjectSettings({ p, onChange }) {
   const [f, setF] = useState(p);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const save = async () => {
-    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop) };
+    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop), vol_skip: f.vol_skip ?? true };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), "Проект сохранён")) onChange();
   };
   const del = async () => { if (window.confirm(tr("Удалить проект?")) && await call(() => api.delete(`/special/projects/${p.id}`), "Проект удалён")) onChange(true); };
@@ -51,10 +51,11 @@ export default function ProjectSettings({ p, onChange }) {
       <AccountSwitch p={p} onChange={onChange} />
       <ReverseModes p={p} onChange={onChange} />
       <label className="flex items-center justify-between">Копирование включено <Switch data-testid="special-enabled" checked={!!f.enabled} onCheckedChange={(v) => set("enabled", v)} /></label>
+      <label className="flex items-center justify-between" title="Перед входом бот меряет σ пары; если она в красной зоне по истории проекта — сделка не копируется">Пропуск по σ (красная зона на входе) <Switch data-testid="special-vol-skip" checked={f.vol_skip ?? true} onCheckedChange={(v) => set("vol_skip", v)} /></label>
       <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
       <Field label="Ссылка на эфир / канал"><Input data-testid="special-url" value={f.url} onChange={(e) => set("url", e.target.value)} className={inputCls} /></Field>
       <div className="grid grid-cols-3 gap-2">{num("min_stake", "Мин. ставка $")}{num("max_stake", "Макс. ставка $")}{num("daily_stop", "Стоп/день $ (0 — нет)")}</div>
-      <p className="text-[10px] text-zinc-500">Ставка = сумма трейдера ÷ баланс трейдера на экране × ваш баланс (та же доля депозита), в пределах мин./макс. Общие фильтры бота (красная зона, лимиты, расписание) здесь не действуют.</p>
+      <p className="text-[10px] text-zinc-500">Ставка = сумма трейдера ÷ баланс трейдера на экране × ваш баланс (та же доля депозита), в пределах мин./макс. Общие фильтры бота (лимиты, расписание) здесь не действуют; красная зона σ — только если включён «Пропуск по σ».</p>
       <div className="flex gap-2">
         <Button data-testid="special-save" onClick={save} className={`${btnPrimary} flex-1`}>Сохранить</Button>
         <Button data-testid="special-delete" onClick={del} className={btnDanger}>Удалить</Button>

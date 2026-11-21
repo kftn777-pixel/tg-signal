@@ -80,6 +80,10 @@ async def tick() -> None:
         start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("UTC")).isoformat()
         try:
             await send_tg(uid, await build_report(uid, s, start))
+            from special import build_special_report
+            sp = await build_special_report(uid, start)
+            if sp:
+                await send_tg(uid, sp)
             mm = await build_mismatch_report(uid, start, s["signal_tz"])
             if mm:
                 await send_tg(uid, mm)
