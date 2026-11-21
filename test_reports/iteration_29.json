@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the reverse mode (off/on/auto) on Спецпроекты, the virtual mirror of every trade, the latency-bucket analysis and the stats API. Backend: all 14 pytest checks pass (tests/test_iter29_special_reverse.py). The analyse() unit tests cover: auto with threshold 4000; all buckets better reversed -> 'on' with threshold 0; copying better everywhere -> 'off'; fewer than 20 trades per bucket -> recommend None and 'Мало данных'; rows with reversed=True swap copy/rev correctly; open or no-mirror rows are skipped. On the API: a new project defaults to reverse_mode 'off'; PUT accepts on/auto/off and the value is persisted (checked with a GET of the list); 'maybe' returns 422. GET /stats with 175 seeded closed trades returns analysis {buckets, threshold_ms 4000, recommend 'auto', text, min_n 20} and mirror {trades, wins, losses, winrate, profit}, and the mirror figures match. copy_trade was unit-tested with a mocked PO: mode 'on' places the opposite trade (reversed=True, trader_direction kept); 'auto' with threshold 3000 reverses a trade captured 5 s ago and does not reverse one captured 1 s ago; 'off' keeps the trader's direction. Mirror results: a win with amount 10 and profit 9 -> mirror loss -10. A loss -> mirror win 8.5 (payout 85% from PO). The payout is taken from the real profit on a win (9.2 -> 92%). Frontend (/special, voicetest1, seeded TEST_ project): the special-kpi-mirror KPI works. The ledger has the 'Разворот (вирт.)' column and shows ↺ on reversed rows. special-reverse-panel shows the recommendation text, the threshold and 7 special-bucket-<ms> rows with correct WR and P/L. The off/on/auto buttons switch the mode and show a toast. special-recommend-apply appears only when the recommendation differs from the current mode; it sets 'auto' and then disappears. The mode persists after a reload. EN mode is mostly translated, with a few bugs (see below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "special.copy_trade auto mode", "issue": "_thr_cache[pid] is filled once (or refreshed only when someone opens GET /stats). While copying runs without the stats page open, the threshold is never recomputed from new trades. In a 2-pod cluster the cache is per process. Consider recomputing after each closed trade or with a TTL."},
+      {"endpoint": "special.copy_trade mirror", "issue": "On a real loss, if po.payout() fails (pay=0), the mirror is recorded as a win with profit 0. That understates the reverse P/L and biases the analysis. Fall back to the last known payout for the asset, or skip the mirror."},
+      {"endpoint": "special.analyse inputs", "issue": "The stats endpoint analyses the latest 2000 rows (sorted). copy_trade's auto-threshold bootstrap uses to_list(5000) unsorted, which is inconsistent. analyse also drops rows with latency_ms==0 (falsy check)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/special EN mode", "issues": [
+        "special-recommend-text in EN: 'With delay from 4 with reverse is better, faster — copy as the trader.' The Cyrillic 'с' (seconds) is translated as the word 'with'. Fix the backend text, e.g. 'от 4 с' -> use 'сек', or add a PRE rule for '\\d+ с '.",
+        "The Задержка KPI ('5.4 с') and the latency column ('12.0 с') keep the Cyrillic 'с' in EN.",
+        "KPI 'Открыто / ошибки' is translated as 'OPENED / ERRORS'; it should be 'Open / errors'. The 'Итог' column is translated as 'TOTAL'; 'Result' fits better."
+      ]},
+      {"screen": "/special ledger + KPI", "issues": [
+        "Negative values in the mirror KPI and the Profit KPI are formatted '$-439,00'. '-$439,00' would read better.",
+        "Mirror cell shows raw English 'win'/'loss' words even in RU mode, while the real-result column uses badges. Consider using ResultBadge.",
+        "The ↺ marker is very small (10px) next to the direction badge, so it is easy to miss."
+      ]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter29_special_reverse.py", "/app/backend/tests/seed_iter29_ui.py", "/app/test_reports/pytest/iter29.xml"],
+  "action_items": [
+    "Fix the EN translation of the recommendation text ('от N с' becomes 'from N with') and translate the 'с' unit in the latency KPI and column",
+    "Refresh _thr_cache periodically, or after trades close, so auto mode learns without the stats page open",
+    "Avoid recording mirror win profit=0 when the PO payout is unavailable",
+    "Optional: '-$' formatting for negative KPIs; use badges for the mirror result"
+  ],
+  "critical_code_review_comments": [
+    "ReverseModes/apply rebuild the full ProjectIn body from p. That is OK, but any new ProjectIn field added later must also be added in these three places (DRY). Consider a PATCH endpoint for reverse_mode.",
+    "analyse threshold logic: if the lowest qualified bucket is e.g. 2000 and all are rev, mode is 'auto' with threshold 2000, even though the 0–2 bucket simply lacks data. This is acceptable and matches the spec."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter29_special_reverse.py", "/app/backend/tests/seed_iter29_ui.py"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "95% (functional all pass; EN translation glitches)"},
+  "seed_data_creation": "The pytest run created a TEST_rev29 project, 175 fake closed trades and fake-pid trades for user TEST_uid_iter29; its teardown deleted them. The UI test created project TEST_rev29_ui with 175 seeded trades for voicetest1; these were deleted by id/project (seed_iter29_ui.py clean), and the project was deleted with status 200. A check afterwards found 0 TEST_ trades and 0 TEST_rev29 projects. The voicetest1 language was switched to EN and back to RU.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && pytest tests/test_iter29_special_reverse.py -n 0 (the file uses its own event loop). For UI, run `python tests/seed_iter29_ui.py seed` (prints the pid), select special-item-<pid> on /special, and afterwards run `python tests/seed_iter29_ui.py clean <pid>`. Real PO trades are impossible in preview (no SSID), so copy_trade is tested with a FakePO injected into special._po."
+}

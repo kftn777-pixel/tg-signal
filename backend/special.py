@@ -143,7 +143,7 @@ def analyse(rows: list) -> dict:
     """Per latency bucket: result of copying as the trader vs. the opposite direction (real + mirrored virtual)."""
     out = {b: {"from_ms": b, "n": 0, "copy_w": 0, "rev_w": 0, "copy_pl": 0.0, "rev_pl": 0.0} for b in BUCKETS}
     for r in rows:
-        if r.get("status") != "closed" or not r.get("latency_ms") or not r.get("mirror"):
+        if r.get("status") != "closed" or r.get("latency_ms") is None or not r.get("mirror"):
             continue
         real = (r["result"], r.get("profit") or 0)
         mir = (r["mirror"]["result"], r["mirror"]["profit"])
@@ -174,10 +174,18 @@ def analyse(rows: list) -> dict:
     elif thr == 0:
         text, mode = "Разворот выгоднее при любой задержке — рекомендую режим «Разворот».", "on"
     elif thr:
-        text, mode = f"При задержке от {thr / 1000:.0f} с разворот выгоднее, быстрее — копировать как у трейдера. Рекомендую «Авто по задержке».", "auto"
+        text, mode = f"При задержке от {thr / 1000:.0f} сек разворот выгоднее, быстрее — копировать как у трейдера. Рекомендую «Авто по задержке».", "auto"
     else:
         text, mode = "Прямое копирование выгоднее во всех группах с достаточной статистикой — разворот не нужен.", "off"
     return {"buckets": rows_b, "threshold_ms": thr, "recommend": mode, "text": text, "min_n": MIN_N}
+
+
+_last_pay: dict = {}
+
+
+async def refresh_threshold(uid: str, pid: str) -> None:
+    rows = await db.trades.find({"user_id": uid, "project_id": pid}, {"_id": 0}).sort("opened_at", -1).to_list(2000)
+    _thr_cache[pid] = analyse(rows)["threshold_ms"]
 
 
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
@@ -189,7 +197,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
     pre_ms = int((time.time() - captured) * 1000)
     mode = p.get("reverse_mode", "off")
     if mode == "auto" and p["id"] not in _thr_cache:
-        _thr_cache[p["id"]] = analyse(await db.trades.find({"user_id": uid, "project_id": p["id"]}, {"_id": 0}).to_list(5000))["threshold_ms"]
+        await refresh_threshold(uid, p["id"])
     thr = _thr_cache.get(p["id"])
     rev = mode == "on" or (mode == "auto" and thr is not None and pre_ms >= thr)
     direction = OPP[t["direction"]] if rev else t["direction"]
@@ -228,11 +236,15 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
         if res == "win" and amount:
             pay = profit / amount * 100
+        pay = pay or _last_pay.get(asset, 0)
+        if pay:
+            _last_pay[asset] = pay
         mres = INV.get(res, "draw")
         mprofit = round(amount * pay / 100 if mres == "win" else -amount if mres == "loss" else 0, 2)
+        mirror = {"direction": OPP[direction], "result": mres, "profit": mprofit} if pay or mres != "win" else None
         await db.trades.update_one({"id": rec["id"]}, {"$set": {
-            "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1),
-            "mirror": {"direction": OPP[direction], "result": mres, "profit": mprofit}}})
+            "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1), "mirror": mirror}})
+        await refresh_threshold(uid, p["id"])
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
         from elog import event

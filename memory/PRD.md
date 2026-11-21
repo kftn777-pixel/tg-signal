@@ -73,6 +73,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Telethon: connection_retries=None, auto_reconnect, watchdog 30s reconnect + catch_up, events.
 - backend/elog.py: db.events (14d), db.syslog (WARNING+, 7d), hints for warn/error, diagnose, fix (tg_reconnect/po_reconnect), doctor_loop (2 min; PO only if po_autoconnect). Admin page /logs (Диагностика, События и ошибки, Технический лог).
 
+## Implemented (2026-11-21, iteration 30)
+- Спецпроекты reverse: project.reverse_mode off|on|auto; trade.trader_direction/reversed; mirror virtual opposite trade (payout from real win/PO payout/last known); special.analyse latency buckets (0,2,3,4,5,7,10 s), min 20/bucket, threshold & recommendation + "Применить"; auto mode reverses if pre-placement latency ≥ threshold (refreshed after each closed trade).
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
