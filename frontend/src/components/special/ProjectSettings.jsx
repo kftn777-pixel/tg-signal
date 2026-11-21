@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
+import { ReverseModes } from "@/components/special/ReverseAnalysis";
 import { Field, StatusDot, btnDanger, btnPrimary, inputCls } from "@/components/kit";
 
 function AccountSwitch({ p, onChange }) {
@@ -40,7 +41,7 @@ export default function ProjectSettings({ p, onChange }) {
   const [f, setF] = useState(p);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const save = async () => {
-    const body = { name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop) };
+    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop) };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), "Проект сохранён")) onChange();
   };
   const del = async () => { if (window.confirm(tr("Удалить проект?")) && await call(() => api.delete(`/special/projects/${p.id}`), "Проект удалён")) onChange(true); };
@@ -48,6 +49,7 @@ export default function ProjectSettings({ p, onChange }) {
   return (
     <div data-testid="special-settings" className="flex flex-col gap-3 text-xs">
       <AccountSwitch p={p} onChange={onChange} />
+      <ReverseModes p={p} onChange={onChange} />
       <label className="flex items-center justify-between">Копирование включено <Switch data-testid="special-enabled" checked={!!f.enabled} onCheckedChange={(v) => set("enabled", v)} /></label>
       <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
       <Field label="Ссылка на эфир / канал"><Input data-testid="special-url" value={f.url} onChange={(e) => set("url", e.target.value)} className={inputCls} /></Field>

@@ -18,6 +18,7 @@ log = logging.getLogger("special")
 router = APIRouter(prefix="/api/special")
 _po: dict = {}
 _trader_bal: dict = {}
+_thr_cache: dict = {}
 
 
 class ProjectIn(BaseModel):
@@ -27,6 +28,7 @@ class ProjectIn(BaseModel):
     min_stake: float = Field(1, ge=1)
     max_stake: float = Field(50, ge=1)
     daily_stop: float = Field(0, ge=0)
+    reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
 
     @model_validator(mode="after")
     def _range(self):
@@ -127,14 +129,72 @@ async def _day_loss(uid: str, pid: str) -> float:
     return -sum(r.get("profit") or 0 for r in rows)
 
 
+INV = {"win": "loss", "loss": "win", "draw": "draw"}
+OPP = {"call": "put", "put": "call"}
+BUCKETS = [0, 2000, 3000, 4000, 5000, 7000, 10000]
+MIN_N = 20
+
+
+def _bucket(ms: int) -> int:
+    return max(b for b in BUCKETS if ms >= b)
+
+
+def analyse(rows: list) -> dict:
+    """Per latency bucket: result of copying as the trader vs. the opposite direction (real + mirrored virtual)."""
+    out = {b: {"from_ms": b, "n": 0, "copy_w": 0, "rev_w": 0, "copy_pl": 0.0, "rev_pl": 0.0} for b in BUCKETS}
+    for r in rows:
+        if r.get("status") != "closed" or not r.get("latency_ms") or not r.get("mirror"):
+            continue
+        real = (r["result"], r.get("profit") or 0)
+        mir = (r["mirror"]["result"], r["mirror"]["profit"])
+        copy, rev = (mir, real) if r.get("reversed") else (real, mir)
+        g = out[_bucket(r["latency_ms"])]
+        g["n"] += 1
+        g["copy_w"] += copy[0] == "win"
+        g["rev_w"] += rev[0] == "win"
+        g["copy_pl"] += copy[1]
+        g["rev_pl"] += rev[1]
+    rows_b = []
+    for b in BUCKETS:
+        g = out[b]
+        n = g["n"]
+        rows_b.append({**g, "to_ms": next((x for x in BUCKETS if x > b), None), "copy_wr": round(g["copy_w"] / n * 100, 1) if n else None,
+                       "rev_wr": round(g["rev_w"] / n * 100, 1) if n else None, "copy_pl": round(g["copy_pl"], 2), "rev_pl": round(g["rev_pl"], 2),
+                       "better": (None if n < MIN_N else "rev" if g["rev_pl"] > g["copy_pl"] else "copy")})
+    ok = [g for g in rows_b if g["better"]]
+    thr = None
+    for i, g in enumerate(ok):
+        if g["better"] == "rev" and all(x["better"] == "rev" for x in ok[i:]):
+            thr = g["from_ms"]
+            break
+    total = sum(g["n"] for g in rows_b)
+    if not ok:
+        text = f"Мало данных: нужно хотя бы {MIN_N} закрытых сделок в одной группе задержки (сейчас всего {total})."
+        mode = None
+    elif thr == 0:
+        text, mode = "Разворот выгоднее при любой задержке — рекомендую режим «Разворот».", "on"
+    elif thr:
+        text, mode = f"При задержке от {thr / 1000:.0f} с разворот выгоднее, быстрее — копировать как у трейдера. Рекомендую «Авто по задержке».", "auto"
+    else:
+        text, mode = "Прямое копирование выгоднее во всех группах с достаточной статистикой — разворот не нужен.", "off"
+    return {"buckets": rows_b, "threshold_ms": thr, "recommend": mode, "text": text, "min_n": MIN_N}
+
+
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
     po = po_of(p["id"])
     if p.get("daily_stop") and await _day_loss(uid, p["id"]) >= p["daily_stop"]:
         return
     asset = po_symbol(t)
     exp = t.get("expiry") or 60
+    pre_ms = int((time.time() - captured) * 1000)
+    mode = p.get("reverse_mode", "off")
+    if mode == "auto" and p["id"] not in _thr_cache:
+        _thr_cache[p["id"]] = analyse(await db.trades.find({"user_id": uid, "project_id": p["id"]}, {"_id": 0}).to_list(5000))["threshold_ms"]
+    thr = _thr_cache.get(p["id"])
+    rev = mode == "on" or (mode == "auto" and thr is not None and pre_ms >= thr)
+    direction = OPP[t["direction"]] if rev else t["direction"]
     rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "special", "project_id": p["id"], "account": p.get("account", "demo"),
-           "asset": asset, "direction": t["direction"], "amount": None, "expiry_seconds": exp, "stake_basis": None,
+           "asset": asset, "direction": direction, "trader_direction": t["direction"], "reversed": rev, "reverse_mode": mode, "amount": None, "expiry_seconds": exp, "stake_basis": None,
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
            "opened_at": iso(), "closed_at": None, "error": None}
     await db.trades.insert_one(dict(rec))
@@ -149,7 +209,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
             raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
         amount, why = stake(p, t, my_bal, tr_bal)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account}})
-        fn = po.client.buy if t["direction"] == "call" else po.client.sell
+        fn = po.client.buy if direction == "call" else po.client.sell
         try:
             tid, _ = await fn(asset, amount, exp)
         except Exception as e:
@@ -159,10 +219,20 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
             tid, _ = await fn(asset, amount, exp)
         lat = int((time.time() - captured) * 1000)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat}})
+        try:
+            pay = float(await po.payout(asset) or 0)
+        except Exception:
+            pay = 0
         r = dict(await po.client.check_win(str(tid), timeout_seconds=exp + 90))
         profit = round(float(r.get("profit", 0)), 2)
         res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
-        await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+        if res == "win" and amount:
+            pay = profit / amount * 100
+        mres = INV.get(res, "draw")
+        mprofit = round(amount * pay / 100 if mres == "win" else -amount if mres == "loss" else 0, 2)
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {
+            "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1),
+            "mirror": {"direction": OPP[direction], "result": mres, "profit": mprofit}}})
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
         from elog import event
@@ -204,7 +274,14 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     w = sum(r["result"] == "win" for r in closed)
     lo = sum(r["result"] == "loss" for r in closed)
     lat = [r["latency_ms"] for r in rows if r.get("latency_ms")]
+    an = analyse(rows)
+    _thr_cache[pid] = an["threshold_ms"]
+    mir = [r["mirror"] for r in closed if r.get("mirror")]
+    mw = sum(m["result"] == "win" for m in mir)
+    ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
             "errors": sum(r["status"] in ("error", "skipped") for r in rows),
-            "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50]}
+            "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an,
+            "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
+                       "profit": round(sum(m["profit"] for m in mir), 2)}}
