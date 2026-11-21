@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the admin log journal, self-diagnosis and cluster leader/follower fix. Backend: 19 of 19 pytest checks pass (tests/test_iter28_logs_cluster.py). They cover: 403 for a non-admin and 401 for anonymous on all /api/logs/* routes; event filters; the system log level/q filters (a regex-unsafe q is safe); diagnose; cluster leader=true; fix tg_reconnect -> 400 with a clear message; an invalid action -> 422; po_reconnect without an SSID -> 400 'SSID'; a bogus SSID on POST /api/pocket/connect (TEST_ user) -> 400 plus a 'pocket' error event with the user's email; hint_for patterns; watchdog unit tests (a fake disconnected client reconnects, reconnects==1, warn and info events; AuthKeyDuplicatedError -> invalidate, session cleared, no connect); start() passes connection_retries=None and auto_reconnect=True; /api/stats regression. Cluster check by hand: a second uvicorn on :8002 became a follower (leader:false, leader_addr = the :8001 pod). Login via :8002 returned both Set-Cookie headers. /api/auth/me, /api/stats and /api/logs/events (gzip) via :8002 returned 200. The leader's access log shows these requests coming from the follower's IP, so they were proxied. The follower never wrote a 'стал главным' event, so there was only one leader. :8002 was killed afterwards and supervisor backend is RUNNING. Frontend: the admin sees nav-logs, and all 3 tabs, the diag cards, diag-cluster, diag-refresh, the event filters (server+info -> 7 rows), system search and refresh all work. EN mode translates almost everything. The non-admin has no nav-logs. /, /special and /listen load.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "elog.doctor_loop (auto-heal)", "issue": "Heals PO when s.auto_trade OR s.po_autoconnect. POST /api/pocket/disconnect sets po_autoconnect=False but leaves auto_trade on, so the doctor reconnects Pocket Option every 2 min and ignores the user's explicit Disconnect. It does this on the REAL account too. Seen live: the admin has po_autoconnect=False, auto_trade=True, po_account=real. After every backend restart, about 90 s later the events show 'Pocket Option переподключён (real, самовосстановление)', even though autostart did not connect. Fix: only auto-heal PO when po_autoconnect is True (a connection the user intended), or make disconnect also stop healing.", "priority": "HIGH"},
+      {"endpoint": "server.startup -> engine.cleanup_interrupted()", "issue": "Runs on EVERY pod at startup, before the lease check. In prod with 2 pods, a restart or redeploy of the FOLLOWER pod sets all 'open' trades and 'waiting/executing' signals to error ('прервано перезапуском сервера') while the LEADER is still tracking them. Fix: move cleanup_interrupted() into lead(), so it runs only when this pod becomes leader. Ideally also skip trades the previous leader is still checking.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "elog.hint_for", "issue": "Hints are computed for info events too, and the regexes are loose. r'403' matches any number containing 403, e.g. a balance '4031.5', which then gets the YouTube-cookies hint. 'not found' and 'timed out' are also generic. Fix: compute hints only for warn/error and use word boundaries (\\b403\\b)."},
+      {"endpoint": "cluster.proxy_middleware", "issue": "If the leader is unreachable, the follower 'serves locally'. The follower has no TG/PO managers, so for up to 25 s (until the lease expires) users get misleading states such as 'not connected'. That is acceptable, but worth logging as an event."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LogsPage (route /logs)", "issue": "A non-admin who opens /logs directly gets 2 unhandled 403 promise rejections (Emergent error overlay 'Request failed with status code 403'). The page stays on 'проверяю…' forever. The route is only wrapped in <Protected>, not admin-guarded, and Diagnose/Events/System load() have no try/catch. Fix: redirect non-admins to / (or show 'Admin only') and catch the errors.", "selector": "[data-testid='logs-panel']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/logs Diagnose (EN)", "issues": ["The diag-cluster line in EN reads '... · главный: 4bb80b351349 to ...'. The fragment 'главный:' is not translated. Add it to i18n_en.json or restructure the string.", "Hint texts in events ('→ ...') come from the backend in Russian and probably stay Russian in EN mode."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter28_logs_cluster.py", "/app/test_reports/pytest/iter28.xml"],
+  "action_items": [
+    "doctor_loop: do not reconnect Pocket Option when the user disconnected (po_autoconnect False), especially on the real account",
+    "Move engine.cleanup_interrupted() from startup() into lead() so a follower restart does not kill the leader's open trades/signals",
+    "Admin-guard the /logs route on the frontend and catch 403s in LogsPage load() functions",
+    "Translate 'главный:' in the diag-cluster line in EN",
+    "Tighten the HINTS regexes (\\b403\\b) and skip hints for info events"
+  ],
+  "critical_code_review_comments": [
+    "cluster.PORT is hard-coded to 8001 (fine for supervisor/prod, but the addr advertised by a non-8001 instance is wrong; only matters if it ever becomes leader)",
+    "TelegramManager._watchdog: after fails>=3 it calls disconnect() every 30 s iteration until reconnect succeeds; OK but the 'reconnects' counter only counts the is_connected()==False path",
+    "DbHandler writes WARNING+ for every logger, including httpx, uvicorn.error etc.; fine with the 7d TTL"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter28_logs_cluster.py"],
+  "success_rate": {"backend": "100% of the 19 tests pass, plus the manual cluster proxy check; 2 HIGH logic issues found in code review / live events", "frontend": "90%"},
+  "seed_data_creation": "One TEST_ user (test_<hex>@example.com) was registered for the bogus-SSID PO event test. It was deleted by the fixture, together with its events, settings and virtual accounts.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_iter28_logs_cluster.py. The admin's PO is connected on the REAL account (balance ~4294) by doctor auto-heal; don't trade. For the cluster check, start uvicorn on :8002, confirm leader:false, curl login + /api/auth/me via :8002 with a cookie jar, then pkill -f 'port 8002'. Before starting :8002, check that there are no open trades or waiting signals, because startup runs cleanup_interrupted. The admin lang was toggled to EN and restored to RU.",
+  "rca of the issue": "Admin real PO keeps reconnecting: doctor_loop condition `s.get('auto_trade') or s.get('po_autoconnect')`. The admin has auto_trade=True and po_autoconnect=False, so every doctor tick after a restart heals PO on account 'real'."
+}

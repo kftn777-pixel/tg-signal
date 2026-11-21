@@ -29,7 +29,7 @@ HINTS = [
     (r"market is closed|not active|рынок закрыт", "Рынок пары закрыт — сигнал пропущен, действий не требуется."),
     (r"not found|пары нет", "Такой пары нет в Pocket Option — проверьте название пары в сигнале или синонимы."),
     (r"budget|balance.*exceed|insufficient|402", "Закончился баланс Universal Key: Профиль → Universal Key → пополнить."),
-    (r"403|Forbidden|cookies", "YouTube блокирует серверный доступ — используйте вкладку «Слушать эфир»."),
+    (r"\b403\b|Forbidden|cookies", "YouTube блокирует серверный доступ — используйте вкладку «Слушать эфир»."),
 ]
 
 
@@ -45,7 +45,7 @@ async def event(uid: Optional[str], source: str, level: str, message: str, detai
     try:
         await db.events.insert_one({"id": str(uuid.uuid4()), "user_id": uid, "source": source, "level": level,
                                     "message": message[:500], "detail": (detail or "")[:2000],
-                                    "hint": hint_for(f"{message} {detail}"), "at": _now()})
+                                    "hint": hint_for(f"{message} {detail}") if level in ("warn", "error") else None, "at": _now()})
     except Exception as e:
         log.debug("event write failed: %s", e)
 
@@ -100,7 +100,7 @@ async def _po_check(uid: str, s: dict) -> dict:
     po = po_for(uid)
     if not po.connected:
         has = s.get("po_ssid_demo") or s.get("po_ssid_real")
-        return {"key": "pocket", "ok": not s.get("auto_trade") or not has, "title": "Pocket Option",
+        return {"key": "pocket", "ok": not s.get("po_autoconnect") or not has, "title": "Pocket Option",
                 "detail": po.error or ("не подключён" if has else "SSID не сохранён"),
                 "hint": hint_for(po.error or "") or ("Нажмите «Исправить» — бот подключится с сохранённым SSID." if has else None),
                 "fix": "po_reconnect" if has else None}
@@ -164,7 +164,7 @@ async def doctor_loop() -> None:
             async for s in db.settings.find({}):
                 uid = s["_id"]
                 for chk in (await _tg_check(uid, s), await _po_check(uid, s)):
-                    if chk.get("fix") and (chk["key"] == "telegram" or s.get("auto_trade") or s.get("po_autoconnect")):
+                    if chk.get("fix") and (chk["key"] == "telegram" or s.get("po_autoconnect")):
                         try:
                             await heal(uid, chk["fix"])
                         except Exception as e:

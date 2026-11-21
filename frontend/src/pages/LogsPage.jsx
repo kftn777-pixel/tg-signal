@@ -6,6 +6,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import TopBar from "@/components/TopBar";
 import { Panel, btnGhost, btnPrimary, inputCls } from "@/components/kit";
 import { api, call } from "@/lib/api";
+import { Navigate } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
 
 const LV = { error: "text-[#FF3B30]", warn: "text-[#FF9500]", warning: "text-[#FF9500]", info: "text-zinc-300", WARNING: "text-[#FF9500]", ERROR: "text-[#FF3B30]", CRITICAL: "text-[#FF3B30]" };
 const ts = (s) => new Date(s.endsWith("Z") || s.includes("+") ? s : `${s}Z`).toLocaleString();
@@ -14,8 +16,10 @@ function Diagnose() {
   const [d, setD] = useState(null);
   const [cl, setCl] = useState(null);
   const load = useCallback(async () => {
-    setD((await api.get("/logs/diagnose")).data);
-    setCl((await api.get("/logs/cluster")).data);
+    try {
+      setD((await api.get("/logs/diagnose")).data);
+      setCl((await api.get("/logs/cluster")).data);
+    } catch { /* shown by guard */ }
   }, []);
   useEffect(() => { load(); }, [load]);
   const fix = async (action) => { if (await call(() => api.post("/logs/fix", { action }), "Готово")) load(); };
@@ -45,7 +49,7 @@ function Diagnose() {
       </div>
       {cl && (
         <div data-testid="diag-cluster" className="text-[11px] text-zinc-500 font-mono">
-          Сервер {cl.instance} · {cl.leader ? "главный (держит Telegram и Pocket Option)" : `пересылает запросы главному ${cl.lease?.holder || ""}`} · главный: {cl.lease?.holder} до {cl.lease?.expires && ts(cl.lease.expires)}
+          <span>Этот сервер:</span> {cl.instance} · <span>{cl.leader ? "главный (держит Telegram и Pocket Option)" : "пересылает запросы главному"}</span> · <span>Главный сервер:</span> {cl.lease?.holder} · <span>аренда до</span> {cl.lease?.expires && ts(cl.lease.expires)}
         </div>
       )}
       <p className="text-[11px] text-zinc-500">Самовосстановление работает само: каждые 2 минуты бот проверяет Telegram и Pocket Option и переподключает то, что отвалилось, — каждое действие записывается в журнал.</p>
@@ -59,7 +63,7 @@ function Events() {
   const [f, setF] = useState({ source: "", level: "" });
   const load = useCallback(async () => {
     const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-    setRows((await api.get(`/logs/events?${q}`)).data);
+    try { setRows((await api.get(`/logs/events?${q}`)).data); } catch { /* ignore */ }
   }, [f]);
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
   const sel = (k, opts) => (
@@ -93,7 +97,9 @@ function Events() {
 function System() {
   const [rows, setRows] = useState([]);
   const [q, setQ] = useState("");
-  const load = useCallback(async () => setRows((await api.get(`/logs/system${q ? `?q=${encodeURIComponent(q)}` : ""}`)).data), [q]);
+  const load = useCallback(async () => {
+    try { setRows((await api.get(`/logs/system${q ? `?q=${encodeURIComponent(q)}` : ""}`)).data); } catch { /* ignore */ }
+  }, [q]);
   useEffect(() => { load(); }, [load]);
   return (
     <div data-testid="logs-system" className="flex flex-col gap-2">
@@ -114,6 +120,8 @@ function System() {
 }
 
 export default function LogsPage() {
+  const { user } = useAuth();
+  if (user && !user.is_admin) return <Navigate to="/" replace />;
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />

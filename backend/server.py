@@ -641,10 +641,10 @@ async def startup():
     await ensure_ref_codes()
     async for x in db.users.find({}, {"user_id": 1}):
         await ensure_virtual_accounts(x["user_id"])
-    await engine.cleanup_interrupted()
     app.state.leader_tasks = []
 
     async def lead():
+        await engine.cleanup_interrupted()
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop())]

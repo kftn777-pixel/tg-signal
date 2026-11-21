@@ -68,6 +68,11 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - One-button Demo/Real switch per project using stored SSIDs (account saved only after successful connect). Ledger KPIs: trades, WR, P/L, avg latency, table.
 - Pydantic errors shown in Russian (api.js ruMsg).
 
+## Implemented (2026-11-21, iteration 29)
+- ROOT CAUSE TG reconnects (prod): 2 backend pods ran the same Telethon StringSession. Fix: backend/cluster.py — Mongo lease (db.cluster "leader", 25s, renew 8s); only leader runs Telegram/PO/background loops + cleanup_interrupted; follower proxies all /api to leader (x-cluster-hop). Failover tested.
+- Telethon: connection_retries=None, auto_reconnect, watchdog 30s reconnect + catch_up, events.
+- backend/elog.py: db.events (14d), db.syslog (WARNING+, 7d), hints for warn/error, diagnose, fix (tg_reconnect/po_reconnect), doctor_loop (2 min; PO only if po_autoconnect). Admin page /logs (Диагностика, События и ошибки, Технический лог).
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
