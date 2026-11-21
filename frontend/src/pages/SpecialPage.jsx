@@ -112,7 +112,7 @@ export default function SpecialPage() {
             </div>
             <NewProject onDone={load} />
           </Panel>
-          {p && <Panel testId="special-settings-panel" title="Настройки проекта" icon={Settings2}><ProjectSettings key={p.id + p.account + String(p.po.connected)} p={p} onChange={load} /></Panel>}
+          {p && <Panel testId="special-settings-panel" title="Настройки проекта" icon={Settings2}><ProjectSettings key={p.id + p.account + String(p.po.connected) + p.min_payout + (p.has_ssid_demo ? 1 : 0) + (p.has_ssid_real ? 1 : 0)} p={p} onChange={load} /></Panel>}
         </div>
         <div className="lg:col-span-9 flex flex-col gap-4">
           {p ? (

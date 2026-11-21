@@ -41,7 +41,7 @@ export default function HoverHint() {
   if (!tip) return null;
   return (
     <div data-testid="hover-hint" onMouseEnter={() => { inTip.current = true; clearTimeout(hideT.current); }} onMouseLeave={() => { inTip.current = false; setTip(null); cur.current = null; }}
-      style={{ left: Math.max(8, tip.x), top: Math.max(8, tip.y) }}
+      style={{ left: Math.max(8, tip.x), top: Math.max(8, tip.y), backgroundColor: "#18181b" }}
       className="fixed z-[60] w-80 bg-zinc-900 border border-zinc-600 p-2 text-[11px] text-zinc-200 shadow-xl animate-in fade-in">
       <div>{tip.text}</div>
       <button data-testid="hover-hint-ask" onClick={() => { askAI(`Подробнее: что делает «${tip.label || tip.id}» и как мне её лучше настроить по моей истории?`); setTip(null); inTip.current = false; }}

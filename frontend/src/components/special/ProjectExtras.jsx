@@ -39,7 +39,7 @@ function SsidRow({ p, acc, onChange }) {
   return (
     <div className="flex items-center gap-1">
       <span className="w-12 font-mono text-[10px] text-zinc-400">{acc.toUpperCase()}</span>
-      <Input data-testid={`special-ssid-${acc}`} value={v} onChange={(e) => setV(e.target.value)} placeholder={has ? "свой SSID сохранён — вставьте новый для замены" : "SSID другого аккаунта (необязательно)"} className={`${inputCls} flex-1`} />
+      <Input data-testid={`special-ssid-${acc}`} value={v} onChange={(e) => setV(e.target.value)} placeholder={has ? "свой SSID сохранён" : "SSID другого аккаунта"} className={`${inputCls} flex-1`} />
       <Button data-testid={`special-ssid-${acc}-save`} disabled={!v.trim()} onClick={() => save(v.trim())} className={`${btnGhost} h-8`}>Сохр.</Button>
       {has && <Button data-testid={`special-ssid-${acc}-clear`} onClick={() => save("")} className={`${btnGhost} h-8`}>×</Button>}
     </div>

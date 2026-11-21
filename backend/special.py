@@ -3,6 +3,7 @@ import asyncio
 import logging
 import time
 import uuid
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,6 +31,7 @@ class ProjectIn(BaseModel):
     daily_stop: float = Field(0, ge=0)
     reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
     vol_skip: bool = True
+    vol_skip_main: bool = True
     min_payout: float = Field(80, ge=0, le=100)
     payout_auto: bool = True
 
@@ -72,7 +74,10 @@ async def create_project(body: ProjectIn, u: dict = Depends(get_current_user)):
 @router.put("/projects/{pid}")
 async def update_project(pid: str, body: ProjectIn, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
-    await db.projects.update_one({"id": pid}, {"$set": body.model_dump()})
+    d = body.model_dump()
+    if d["payout_auto"]:
+        d.pop("min_payout")
+    await db.projects.update_one({"id": pid}, {"$set": d})
     return _view(await _mine(u["user_id"], pid))
 
 
@@ -223,6 +228,27 @@ async def vol_zone(uid: str, pid: str, asset: str, vol) -> dict | None:
     return {**z, "src": src if z["basis"] in ("threshold", "loss_series") else "day"}
 
 
+async def main_zone(uid: str, asset: str, vol) -> dict | None:
+    """Zone by the main panel's history (all channels, fixed demo): this pair first, else its market."""
+    import re
+    import volatility
+    if not vol:
+        return None
+    base = asset.replace("_otc", "").lstrip("#")
+    q = {"kind": "virtual", "strategy": "fixed", "vol": {"$ne": None}}
+    th = volatility.learn(await volatility._rows(uid, {**q, "asset": {"$regex": f"^#?{re.escape(base)}(_otc)?$"}}))
+    src = "pair"
+    if not (th.get("threshold") or th.get("loss_series_bbw")):
+        cat = prices.category(base)
+        rows = await db.trades.find({"user_id": uid, "status": "closed", "opened_at": {"$gte": iso(now() - timedelta(days=60))}, **q},
+                                    {"_id": 0, "vol": 1, "result": 1, "profit": 1, "opened_at": 1, "asset": 1}).sort("opened_at", 1).to_list(20000)
+        th, src = volatility.learn([r for r in rows if prices.category(r.get("asset", "")) == cat]), "market"
+    z = volatility.zone(th, vol)
+    if not z or z["basis"] not in ("threshold", "loss_series"):
+        return None
+    return {**z, "src": src}
+
+
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
     import volatility
     po = po_of(p["id"])
@@ -272,6 +298,18 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol", "vol": vz, "closed_at": iso(),
                                                                          "error": "Пропуск: σ пары в красной зоне на входе"}})
                 return
+        if p.get("vol_skip_main", True):
+            try:
+                zm = await main_zone(uid, asset, await asyncio.wait_for(asyncio.shield(vol_task), 8))
+            except Exception as e:
+                zm = None
+                log.info("special vol main: %s", e)
+            if zm:
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol_main": zm}})
+                if zm.get("danger"):
+                    await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol_main", "closed_at": iso(),
+                                                                             "error": f"Пропуск: красная зона σ по истории основной панели ({'пара' if zm['src'] == 'pair' else 'рынок'})"}})
+                    return
         my_bal = await po.balance()
         if not my_bal:
             raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
@@ -362,8 +400,9 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
+            "vol_main_skipped": sum(r.get("skip_reason") == "vol_main" for r in rows),
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
@@ -388,9 +427,11 @@ async def build_special_report(uid: str, day_start_iso: str) -> str | None:
         green = [r for r in closed if (r.get("vol") or {}).get("danger") is False]
         skipped = sum(r.get("skip_reason") == "vol" for r in rows)
         pskip = sum(r.get("skip_reason") == "payout" for r in rows)
+        mskip = sum(r.get("skip_reason") == "vol_main" for r in rows)
         lines.append(f"\n• {p['name']} ({'REAL' if p.get('account') == 'real' else 'DEMO'})\n  {_line('итого', closed)}"
                      f"\n  🔴 {_line('σ красная', red)}\n  🟢 {_line('σ зелёная', green)}"
                      f"\n  пропущено по σ: {skipped}{'' if p.get('vol_skip', True) else ' (пропуск выкл)'}"
+                     f"\n  пропущено по σ основной панели: {mskip}"
                      f"\n  пропущено по выплате <{p.get('min_payout', 80):g}%: {pskip}")
     return "\n".join(lines)
 
@@ -414,9 +455,9 @@ def tune_payout(rows: list, current: float):
     return {k: v for k, v in best.items() if k != "score"} | {"base_profit": base["profit"], "base_dd": base["dd"], "n": len(rows), "at": iso()}
 
 
-async def autotune_payout(uid: str) -> None:
-    for p in await db.projects.find({"user_id": uid}, {"_id": 0, "id": 1, "min_payout": 1, "payout_auto": 1}).to_list(50):
-        rows = await db.trades.find({"project_id": p["id"], "status": "closed"}, {"_id": 0, "payout": 1, "result": 1, "profit": 1, "opened_at": 1}).to_list(5000)
+async def autotune_payout(uid: str, pid: str = None) -> None:
+    for p in await db.projects.find({"user_id": uid, **({"id": pid} if pid else {})}, {"_id": 0, "id": 1, "min_payout": 1, "payout_auto": 1}).to_list(50):
+        rows = await db.trades.find({"user_id": uid, "project_id": p["id"], "status": "closed"}, {"_id": 0, "payout": 1, "result": 1, "profit": 1, "opened_at": 1}).to_list(5000)
         rec = tune_payout(rows, float(p.get("min_payout", 80)))
         upd = {"payout_rec": rec}
         if rec and p.get("payout_auto", True):
@@ -427,7 +468,7 @@ async def autotune_payout(uid: str) -> None:
 @router.post("/projects/{pid}/payout-tune")
 async def payout_tune(pid: str, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
-    await autotune_payout(u["user_id"])
+    await autotune_payout(u["user_id"], pid)
     return _view(await _mine(u["user_id"], pid))
 
 
@@ -435,13 +476,17 @@ async def chart_data(uid: str, pid: str) -> dict:
     """Equity of the project (copy) and of the virtual reverse, plus volatility bars — same layout as the main panel."""
     from server import vol_bars
     rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+    import chartx
+    from zoneinfo import ZoneInfo
+    tzn = (await get_settings(uid))["signal_tz"]
+    tz = ZoneInfo(tzn)
     vb = vol_bars(rows)
     cur, rev, eq = 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0}]
     for r in rows:
         cur += r.get("profit") or 0
         rev += (r.get("mirror") or {}).get("profit") or 0
-        eq.append({"n": len(eq), "time": r.get("closed_at"), "copy": round(cur, 2), "reverse": round(rev, 2), **vb["by_id"].get(r["id"], {})})
-    return {"equity": eq, "vol_link": vb["summary"]}
+        eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2), **vb["by_id"].get(r["id"], {})})
+    return {"equity": eq, "vol_link": vb["summary"], "time_stats": chartx.time_stats(rows, tzn)}
 
 
 @router.get("/projects/{pid}/chart")

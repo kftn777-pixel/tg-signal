@@ -51,7 +51,7 @@ def on_ssid_saved(s: dict, fields: dict) -> dict:
         if m.get("saved_at"):
             end = datetime.fromisoformat(m["first_fail_at"]) if m.get("first_fail_at") else now()
             h = round((end - datetime.fromisoformat(m["saved_at"])).total_seconds() / 3600, 1)
-            if h > 0.5 and m.get("first_fail_at"):
+            if h > 0.5 and m.get("first_fail_at") and not m.get("unknown_start"):
                 lives[acc] = (lives.get(acc) or [])[-9:] + [h]
         meta[acc] = {"saved_at": iso(), "fails": 0}
         extra = {"po_ssid_meta": meta, "po_ssid_lifetimes": lives}
@@ -59,13 +59,15 @@ def on_ssid_saved(s: dict, fields: dict) -> dict:
 
 
 async def _probe(uid: str, s: dict, acc: str) -> tuple:
-    main = po_for(uid)
-    if main.connected and main.account == acc:
-        try:
-            bal = await asyncio.wait_for(main.client.balance(), 10)
-            return (bal is not None and bal >= 0), None
-        except Exception as e:
-            return False, str(e)[:200]
+    import special
+    live = [po_for(uid)] + [special.po_of(p["id"]) for p in await db.projects.find({"user_id": uid, f"ssid_{acc}": {"$exists": False}}, {"_id": 0, "id": 1}).to_list(50)]
+    for m in live:
+        if m.connected and m.account == acc:
+            try:
+                bal = await asyncio.wait_for(m.client.balance(), 10)
+                return (bal is not None and bal >= 0), None
+            except Exception as e:
+                return False, str(e)[:200]
     tmp = PocketManager()
     tmp.uid = uid
     try:
@@ -145,7 +147,25 @@ async def morning_advice(uid: str, s: dict) -> str:
 
 # ---------- charts ----------
 
-def _png(title: str, eq: list, lines: dict) -> bytes:
+def _shade(ax, eq: list, ts: dict) -> None:
+    """Background: top half = hour of day, bottom half = weekday; green favourable, red unfavourable (by history WR)."""
+    if not ts or not ts.get("overall"):
+        return
+    for key, src, y0, y1 in (("h", ts["hours"], 0.5, 1.0), ("wd", ts["days"], 0.0, 0.5)):
+        i = 0
+        while i < len(eq):
+            v = eq[i].get(key)
+            j = i
+            while j + 1 < len(eq) and eq[j + 1].get(key) == v:
+                j += 1
+            c = src.get(str(v)) if v is not None else None
+            if c and c["n"] >= 8:
+                sc = max(-1.0, min(1.0, (c["wr"] - ts["overall"]) / 20))
+                ax.axvspan(eq[i]["n"] - 0.5, eq[j]["n"] + 0.5, ymin=y0, ymax=y1, color="#00E676" if sc > 0 else "#FF3B30", alpha=0.03 + 0.22 * abs(sc), linewidth=0)
+            i = j + 1
+
+
+def _png(title: str, eq: list, lines: dict, ts: dict = None) -> bytes:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -157,8 +177,9 @@ def _png(title: str, eq: list, lines: dict) -> bytes:
             sp.set_color("#27272a")
         ax.grid(color="#27272a", linestyle=":", linewidth=0.6)
     xs = [p["n"] for p in eq]
+    _shade(a, eq, ts)
     for key, (label, color) in lines.items():
-        a.step(xs, [p.get(key) for p in eq], where="post", color=color, linewidth=1.4, label=label)
+        a.step(xs, [p.get(key) if p.get(key) is not None else float("nan") for p in eq], where="post", color=color, linewidth=1.4, label=label)
     a.legend(facecolor="#18181b", edgecolor="#27272a", labelcolor="#e4e4e7", fontsize=8, loc="upper left")
     a.set_title(title, color="#fafafa", fontsize=11, loc="left")
     bx = [p["n"] for p in eq if p.get("vr") is not None]
@@ -198,7 +219,9 @@ async def send_charts(uid: str) -> int:
     if len(st["equity"]) > 1:
         lines = {"fixed": ("Фикс.", "#3B82F6"), "percent": ("% от баланса", "#A855F7"), "martingale": ("Мартингейл", "#F59E0B")}
         cap = "📈 Основная панель · демо-стратегии\n" + " · ".join(f"{lines[k][0]}: ${v['balance']:,.0f} (WR {v['winrate']}%)" for k, v in st["strategies"].items() if k in lines)
-        png = await asyncio.to_thread(_png, "Демо-счета стратегий и волатильность входа", st["equity"][-1500:], lines)
+        pal = ["#22D3EE", "#F472B6", "#FACC15", "#4ADE80", "#FB923C", "#C084FC", "#94A3B8"]
+        lines.update({k: (f"Фикс. · {n}", pal[i % len(pal)]) for i, (k, n) in enumerate((st.get("channels") or {}).items())})
+        png = await asyncio.to_thread(_png, "Демо-счета стратегий, каналы и волатильность входа (фон: зел./красн. — удачные/неудачные часы и дни)", st["equity"][-1500:], lines, st.get("time_stats"))
         sent += await send_photo(uid, png, cap)
     for p in await db.projects.find({"user_id": uid}, {"_id": 0, "id": 1, "name": 1, "account": 1}).to_list(20):
         d = await special.chart_data(uid, p["id"])
@@ -206,7 +229,7 @@ async def send_charts(uid: str) -> int:
             continue
         last = d["equity"][-1]
         cap = f"🚀 Спецпроект «{p['name']}» ({(p.get('account') or 'demo').upper()}) · копия {last['copy']:+.2f} · разворот (вирт.) {last['reverse']:+.2f} · сделок {len(d['equity']) - 1}"
-        png = await asyncio.to_thread(_png, f"Спецпроект «{p['name']}»: P/L копии и разворота", d["equity"][-1500:], {"copy": ("Копия", "#00E676"), "reverse": ("Разворот (вирт.)", "#38bdf8")})
+        png = await asyncio.to_thread(_png, f"Спецпроект «{p['name']}»: P/L копии и разворота", d["equity"][-1500:], {"copy": ("Копия", "#00E676"), "reverse": ("Разворот (вирт.)", "#38bdf8")}, d.get("time_stats"))
         sent += await send_photo(uid, png, cap)
     return sent
 
@@ -223,13 +246,19 @@ async def tick() -> None:
                 last = max([(m or {}).get("checked_at") or "" for m in (s.get("po_ssid_meta") or {}).values()] or [""])
                 if not last or t - datetime.fromisoformat(last) >= SSID_EVERY:
                     await check_ssid(uid)
-            if not s.get("tg_session") or not tg_for(uid).authorized:
-                continue
+        except Exception as e:
+            log.warning("ssid %s: %s", uid, e)
+        if not s.get("tg_session") or not tg_for(uid).authorized:
+            continue
+        try:
             local = datetime.now(ZoneInfo(s["signal_tz"]))
             today = local.date().isoformat()
             if s.get("morning_advice", True) and local.hour == s.get("advice_hour", 7) and s.get("last_advice_date") != today:
                 await update_settings(uid, {"last_advice_date": today})
                 await send_tg(uid, await morning_advice(uid, s))
+        except Exception as e:
+            log.warning("advice %s: %s", uid, e)
+        try:
             every = s.get("charts_every_h", 3)
             if every and (not s.get("last_charts_at") or t - datetime.fromisoformat(s["last_charts_at"]) >= timedelta(hours=every)):
                 await update_settings(uid, {"last_charts_at": iso(t)})

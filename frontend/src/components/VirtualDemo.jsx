@@ -5,6 +5,9 @@ import { Button } from "@/components/ui/button";
 import { api, call, fmt, STRATEGY_LABELS, STRATEGY_COLORS } from "@/lib/api";
 import { Panel, btnGhost } from "@/components/kit";
 import VolBars from "@/components/VolBars";
+import { useState } from "react";
+import { Switch } from "@/components/ui/switch";
+import { CH_COLORS, endLabel, shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
 
 function StratCard({ k, d, start }) {
   const pnl = (d?.balance ?? start) - start;
@@ -32,6 +35,12 @@ function StratCard({ k, d, start }) {
 
 export default function VirtualDemo({ stats, refresh }) {
   const start = stats?.start_balance ?? 50000;
+  const [byCh, setByCh] = useState(true);
+  const [shade, setShade] = useState(true);
+  const eq = stats?.equity || [];
+  const chs = byCh ? Object.entries(stats?.channels || {}) : [];
+  const dom = yDomain(eq, [...Object.keys(STRATEGY_LABELS), ...chs.map(([k]) => k)]);
+  const names = { ...STRATEGY_LABELS, ...Object.fromEntries(chs.map(([k, n]) => [k, `Фикс. · ${n}`])) };
   const reset = async () => {
     if (!window.confirm(tr("Сбросить виртуальные счета и историю?"))) return;
     await call(() => api.post("/virtual/reset"), "Виртуальные счета сброшены");
@@ -48,24 +57,40 @@ export default function VirtualDemo({ stats, refresh }) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
         {Object.keys(STRATEGY_LABELS).map((k) => <StratCard key={k} k={k} d={stats?.strategies?.[k]} start={start} />)}
       </div>
-      <div className="h-56 border border-zinc-800 p-2" data-testid="equity-chart">
+      <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400 mb-1">
+        <label className="flex items-center gap-1.5">Линии по каналам <Switch data-testid="equity-by-channel" checked={byCh} onCheckedChange={setByCh} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
+        <label className="flex items-center gap-1.5">Фон: удачные часы и дни <Switch data-testid="equity-shade" checked={shade} onCheckedChange={setShade} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
+        {byCh && chs.length > 0 && <span className="text-[10px] text-zinc-500">Когда сигналы идут сразу от нескольких каналов, линия «Фикс.» делится: каждая ветка — баланс + результат своего канала; сходятся, когда остаётся один канал.</span>}
+      </div>
+      <div className="h-64 border border-zinc-800 p-2" data-testid="equity-chart">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={stats?.equity || []} syncId="equity">
+          <LineChart data={eq} syncId="equity">
             <CartesianGrid stroke="#27272a" strokeDasharray="2 4" />
-            <XAxis dataKey="n" stroke="#71717a" fontSize={10} tickLine={false} />
-            <YAxis stroke="#71717a" fontSize={10} tickLine={false} domain={["auto", "auto"]} width={50} />
+            <XAxis dataKey="n" type="number" domain={["dataMin", "dataMax"]} stroke="#71717a" fontSize={10} tickLine={false} />
+            <YAxis stroke="#71717a" fontSize={10} tickLine={false} domain={dom} width={50} allowDataOverflow />
+            {shade && shadeAreas(eq, stats?.time_stats, dom)}
             <Tooltip
               contentStyle={{ background: "#18181b", border: "1px solid #27272a", borderRadius: 2, fontSize: 11, fontFamily: "JetBrains Mono" }}
-              formatter={(v, name) => [`$${fmt(v)}`, STRATEGY_LABELS[name]]}
+              formatter={(v, name) => [`$${fmt(v)}`, names[name] || name]}
               labelFormatter={(l) => `Сделка #${l}`}
             />
             {Object.keys(STRATEGY_LABELS).map((k) => (
               <Line key={k} type="stepAfter" dataKey={k} stroke={STRATEGY_COLORS[k]} dot={false} strokeWidth={1.5} isAnimationActive={false} />
             ))}
+            {chs.map(([k, n], i) => (
+              <Line key={k} type="stepAfter" dataKey={k} stroke={CH_COLORS[i % CH_COLORS.length]} dot={false} strokeWidth={1.2} strokeDasharray="4 2" isAnimationActive={false}
+                label={endLabel(eq, k, n, CH_COLORS[i % CH_COLORS.length])} />
+            ))}
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <VolBars data={stats?.equity || []} summary={stats?.vol_link} />
+      {chs.length > 0 && (
+        <div data-testid="equity-channel-legend" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] font-mono mt-1">
+          {chs.map(([k, n], i) => <span key={k} style={{ color: CH_COLORS[i % CH_COLORS.length] }}>- - {n}</span>)}
+        </div>
+      )}
+      {shade && <TimeStrip ts={stats?.time_stats} />}
+      <VolBars data={eq} summary={stats?.vol_link} />
     </Panel>
   );
 }

@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 32: tested the new watch.py features (SSID health and forecast, diagnosis alert dedupe, morning AI advice, chart PNGs and photos), /api/status ssid_health, the SSID lifetime bookkeeping in PUT /settings, POST /reports/charts-now, and the special project features (payout_auto, payout-tune, chart, project SSID). Tested both backend and frontend. Backend: 15/15 pytest pass. The morning advice made a real LLM call and returned '☀️ Совет ИИ на сегодня' with useful content. Frontend: the bot panel fields (morning_advice / advice_hour / charts_every_h) save and persist after reload. charts-now-btn shows the 'Telegram не подключён' toast. On /special, the chart panel shows its empty state; the payout auto/manual switch enables and disables the input; tune shows a toast; the rec text appears; own-account SSID save and clear work and the SSID never comes back from the API. The admin dashboard shows ssid-health-demo and ssid-health-real rows: 'работает', with checked_at filled by watch_loop. Admin data was only read; only voicetest1 was changed, and it was restored.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "watch.on_ssid_saved / check_ssid", "issue": "When an SSID already existed before this feature, check_ssid creates meta with saved_at=now and unknown_start=True. on_ssid_saved ignores unknown_start, so the first recorded lifetime is too short (it counts only from the first check, not from when the SSID was really saved). This pulls the median down and can trigger early 'soon' warnings. Skip the lifetime when m.get('unknown_start')."},
+      {"endpoint": "watch._probe", "issue": "Every 30 min the check opens a temporary PocketManager connection for an account the main panel is not connected to. If a special project uses the panel's SSID on that account, the second connection with the same SSID may drop the project's live session (Pocket Option often keeps one socket per session). Consider probing through the project's po_of() connection too, or skipping accounts that already have a live connection."},
+      {"endpoint": "POST /api/special/projects/{pid}/payout-tune", "issue": "Calls autotune_payout(uid), which retunes ALL of the user's projects, not just pid. Also the autotune_payout trades query has no user_id filter (project ids are UUIDs, so this is only hardening)."},
+      {"endpoint": "special.tune_payout", "issue": "Only uses entered (closed) trades. Trades skipped because of payout are never in the history, so the recommendation can never learn to lower the threshold below the current min_payout (this bias is built into the design)."},
+      {"endpoint": "elog.doctor_loop", "issue": "diag_alert fires only for the pocket check (no fix available) or when heal() raises. A telegram check that fails with no fix, or a heal() that 'succeeds' but leaves the problem in place, never alerts. A Telegram problem also can't be reported over Telegram (no fallback)."},
+      {"endpoint": "watch.tick", "issue": "check_ssid, morning advice and charts all run inside one try per user. If the SSID probe raises, that tick's advice and charts are skipped. Wrap each in its own try."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProjectSettings", "issue": "The form state is useState(p), set only once. After payout-tune, or after the hourly autotune changes min_payout in auto mode, the disabled input still shows the old value. Pressing 'Сохранить' then sends the old min_payout back and overwrites the tuned one until the next autotune. Sync f.min_payout/payout_rec from p when p changes, or leave min_payout out of the PUT when payout_auto is on.", "selector": "[data-testid=special-min-payout]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Bot panel", "issues": ["On hover, the charts-now-btn tooltip ('Отправить в «Избранное» Telegram картинки графиков...') shows as a semi-transparent box on top of the 'ЧАС ОТЧЁТА' field and the 'Отчёт сейчас' button, so the text is hard to read."]},
+      {"screen": "/special settings", "issues": ["In the AccountSwitch hint, a capitalised word follows a dash in the middle of a sentence: '...иначе — Используются SSID'.", "The SSID placeholders in special-ssid-demo/real are cut off in the 380px column ('свой SSID сохранён — вставьт...')."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter32_watch_ssid_charts_payout.py", "/app/test_reports/pytest/iter32.xml"],
+  "action_items": [
+    "In on_ssid_saved, skip recording a lifetime when meta.unknown_start is set (otherwise forecasts for older SSIDs are too short).",
+    "ProjectSettings: re-sync the form from p after tune/refresh, or don't send min_payout when payout_auto is true.",
+    "payout-tune endpoint: tune only the requested project.",
+    "watch.tick: separate try blocks for the SSID check, the advice and the charts.",
+    "Consider the session conflict between the SSID probe and special-project connections that share an SSID.",
+    "Tooltip overlap at charts-now-btn; small text fixes."
+  ],
+  "critical_code_review_comments": [
+    "watch.py: _probe for an account the main panel isn't connected to always opens a temporary connection, even if a special project is already connected to that account.",
+    "special.py is 450 lines and server.py is 758 lines; split server.py (it is over the 700-line limit).",
+    "special.update_project: ProjectIn defaults payout_auto=True, so a client that leaves the field out (an older UI or the API) silently switches projects back to auto."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter32_watch_ssid_charts_payout.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of requested flows; 1 medium state-sync bug"},
+  "seed_data_creation": "Temporary TEST_iter32 and TEST_iter32_ui special projects for voicetest1, plus TEST_iter32* trades. All were deleted by id. voicetest1 settings (SSID meta/lifetimes, diag_alerted, morning/advice/charts) were restored. Admin was read only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0 (pytest.ini forces xdist). The test file monkeypatches watch.send_tg and watch.send_photo. voicetest1 has no Telegram, so charts-now returns 400. watch_loop runs on the leader and filled the admin's po_ssid_meta (checked_at) about 60s after reload. Saving files in backend/tests triggers a backend hot reload.",
+  "test_credentials": "Admin kftn777@gmail.com / Stk5zSjnoljyOG (read-only); voicetest1@example.com / Voice12345"
+}

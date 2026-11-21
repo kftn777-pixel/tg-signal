@@ -493,13 +493,29 @@ async def stats(u: dict = Depends(get_current_user)):
     start = s["virtual_start_balance"]
     cur = {st: start for st in STRATEGIES}
     equity = [{"n": 0, **cur}]
-    vbar = vol_bars([r for r in vrows if r["strategy"] == "fixed"])
+    fixed = [r for r in vrows if r["strategy"] == "fixed"]
+    vbar = vol_bars(fixed)
+    import chartx
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(s["signal_tz"])
+    titles = {str(c["id"]): c.get("title") for c in s["tg_channels"] + s.get("yt_channels", [])}
+    split, ch_names = chartx.channel_split([r for r in fixed if r["status"] == "closed"], titles)
+    carry: dict = {}
     for r in vrows:
         if r["status"] == "closed" and r.get("balance_after") is not None:
             cur[r["strategy"]] = r["balance_after"]
-            equity.append({"n": len(equity), "time": r["closed_at"], **cur, **vbar["by_id"].get(r["id"], {})})
+            m = split.get(r["id"])
+            if m:
+                if m["pre"]:
+                    equity[-1].update(m["pre"])
+                carry = m["vals"]
+            pt = {"n": len(equity), "time": r["closed_at"], **chartx.tags(r, tz), **cur, **carry, **vbar["by_id"].get(r["id"], {})}
+            if m and m["end"]:
+                carry = {}
+            equity.append(pt)
     prows = await db.trades.find({"user_id": uid, "kind": "pocket"}, {"_id": 0}).to_list(5000)
-    return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"]}
+    return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"],
+            "channels": ch_names, "time_stats": chartx.time_stats([r for r in fixed if r["status"] == "closed" and not r.get("overlap")], s["signal_tz"])}
 
 
 def vol_bars(rows: list) -> dict:

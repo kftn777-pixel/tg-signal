@@ -21,10 +21,11 @@ export default function ProjectStats({ s }) {
         <Kpi label="Разворот (вирт.)" value={`${s.mirror.winrate}% · ${s.mirror.profit >= 0 ? "+" : "-"}$${fmt(Math.abs(s.mirror.profit))}`} cls={s.mirror.profit >= 0 ? "text-sky-400" : "text-[#FF3B30]"} testId="special-kpi-mirror" />
         <Kpi label="Открыто / ошибки" value={`${s.open} / ${s.errors}`} testId="special-kpi-open" />
       </div>
-      {s.vol && (s.vol.red + s.vol.green + (s.vol_skipped || 0) + (s.payout_skipped || 0) > 0) && (
+      {s.vol && (s.vol.red + s.vol.green + (s.vol_skipped || 0) + (s.payout_skipped || 0) + (s.vol_main_skipped || 0) > 0) && (
         <div data-testid="special-vol-summary" className="flex flex-wrap gap-x-4 text-[11px] font-mono">
           <span className="text-[#FF3B30]">σ красная: {s.vol.red} сд · проигрышей {s.vol.red_loss_rate ?? "—"}%</span>
           <span className="text-[#00E676]">σ зелёная: {s.vol.green} сд · проигрышей {s.vol.green_loss_rate ?? "—"}%</span>
+          {s.vol_main_skipped > 0 && <span data-testid="special-vol-main-skipped" className="text-[#FF9500]">пропущено по σ панели: {s.vol_main_skipped}</span>}
           {s.payout_skipped > 0 && <span data-testid="special-payout-skipped" className="text-[#FF9500]">пропущено по выплате: {s.payout_skipped}</span>}
           {s.vol_skipped > 0 && <span data-testid="special-vol-skipped" className="text-[#FF9500]">пропущено по σ: {s.vol_skipped}</span>}
           <span className="text-zinc-500">цвет — по проигрышам проекта на этом уровне волатильности (сначала по паре, при малой истории — по всему проекту)</span>
