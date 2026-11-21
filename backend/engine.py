@@ -605,6 +605,8 @@ async def run_real(ctx: dict, p: dict, s: dict):
             why = "рынок закрыт" if "not found" not in msg else "пары нет в Pocket Option"
             return f"Pocket Option: {p['po_asset']} — {why}, сигнал пропущен"
         await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "error": msg, "closed_at": iso()}})
+        from elog import event
+        await event(uid, "pocket", "error", f"Ошибка ставки {p['po_asset']}", msg)
         return f"Pocket Option: ошибка ставки — {e}"
     upd = {"po_trade_id": trade_id}
     if not s.get("vol_filter"):

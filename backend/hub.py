@@ -22,7 +22,7 @@ def tg_for(uid: str) -> TelegramManager:
         async def on_session(session, error=""):
             await update_settings(uid, {"tg_session": session, "tg_session_error": error})
 
-        m.on_message, m.on_session = on_msg, on_session
+        m.on_message, m.on_session, m.uid = on_msg, on_session, uid
         _tg[uid] = m
     return _tg[uid]
 
@@ -30,6 +30,7 @@ def tg_for(uid: str) -> TelegramManager:
 def po_for(uid: str) -> PocketManager:
     if uid not in _po:
         _po[uid] = PocketManager()
+        _po[uid].uid = uid
     return _po[uid]
 
 

@@ -23,6 +23,8 @@ from optimizer import router as optimizer_router
 from journal import router as journal_router
 from volatility import router as volatility_router, zone_loop
 from special import router as special_router
+import elog
+import cluster
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -581,6 +583,8 @@ app.include_router(optimizer_router)
 app.include_router(journal_router)
 app.include_router(volatility_router)
 app.include_router(special_router)
+app.include_router(elog.router)
+app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
                    allow_methods=["*"], allow_headers=["*"])
@@ -619,6 +623,7 @@ async def autostart():
                 await m.guarded(lambda: m.start(s["tg_session"], s["tg_api_id"], s["tg_api_hash"]))
             except Exception as e:
                 logger.error("Telegram autostart %s: %s", uid, e)
+                await elog.event(uid, "telegram", "error", "Telegram не запустился при старте сервера", str(e))
         if s.get("po_autoconnect"):
             ssid = s.get("po_ssid_demo") if s.get("po_account") == "demo" else s.get("po_ssid_real")
             if ssid:
@@ -637,14 +642,34 @@ async def startup():
     async for x in db.users.find({}, {"user_id": 1}):
         await ensure_virtual_accounts(x["user_id"])
     await engine.cleanup_interrupted()
-    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(autostart()), asyncio.create_task(poller()),
-                       asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()), asyncio.create_task(zone_loop())]
+    app.state.leader_tasks = []
+
+    async def lead():
+        app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
+                                  asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
+                                  asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop())]
+
+    async def follow():
+        for t in app.state.leader_tasks:
+            t.cancel()
+        await stop_managers()
+
+    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(elog.writer()),
+                       asyncio.create_task(cluster.lease_loop(lead, follow))]
 
 
 @app.on_event("shutdown")
 async def shutdown():
-    for t in app.state.tasks:
+    for t in app.state.tasks + app.state.leader_tasks:
         t.cancel()
+    await stop_managers()
+    if cluster.state["leader"]:
+        with suppress(Exception):
+            await db.cluster.delete_one({"_id": "leader", "holder": cluster.INSTANCE})
+    client.close()
+
+
+async def stop_managers():
     tgs, pos = all_managers()
     for m in tgs:
         with suppress(Exception):
@@ -652,4 +677,3 @@ async def shutdown():
     for m in pos:
         with suppress(Exception):
             await m.disconnect()
-    client.close()

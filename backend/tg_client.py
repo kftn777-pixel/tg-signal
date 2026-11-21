@@ -52,6 +52,8 @@ class TelegramManager:
         self.on_session = None
         self.error = None
         self._watch = None
+        self.uid = None
+        self.reconnects = 0
 
     @property
     def authorized(self) -> bool:
@@ -164,7 +166,8 @@ class TelegramManager:
         return True
 
     async def start(self, session: str, api_id: str, api_hash: str) -> bool:
-        c = TelegramClient(StringSession(session), int(api_id), api_hash)
+        c = TelegramClient(StringSession(session), int(api_id), api_hash, connection_retries=None, retry_delay=3,
+                           auto_reconnect=True, request_retries=5, flood_sleep_threshold=60, sequential_updates=False)
         try:
             await c.connect()
             if not await c.is_user_authorized():
@@ -181,21 +184,47 @@ class TelegramManager:
             await self.stop()
         self.client, self.error = c, None
         self.me = await c.get_me()
+        await self._ev("info", f"Telegram подключён: {getattr(self.me, 'first_name', '')}")
         c.add_event_handler(self._handler, events.NewMessage())
         self._watch = asyncio.create_task(self._watchdog(c))
 
+    async def _ev(self, level: str, msg: str, detail: str = "") -> None:
+        from elog import event
+        await event(self.uid, "telegram", level, msg, detail)
+
     async def _watchdog(self, c) -> None:
+        """Every 30s: ping; if the socket silently dropped, reconnect and fetch missed messages."""
+        fails = 0
         while self.client is c:
-            await asyncio.sleep(60)
+            await asyncio.sleep(30)
             try:
-                await c.get_me()
+                if not c.is_connected():
+                    await self._ev("warn", "Telegram: соединение потеряно — переподключаюсь")
+                    await asyncio.wait_for(c.connect(), 30)
+                    self.reconnects += 1
+                    await self._ev("info", "Telegram: переподключено")
+                    try:
+                        await c.catch_up()
+                    except Exception as e:
+                        log.info("catch_up: %s", e)
+                await asyncio.wait_for(c.get_me(), 20)
+                fails = 0
             except DEAD_SESSION as e:
+                await self._ev("error", "Telegram завершил сессию", repr(e))
                 await self.invalidate(e)
                 return
             except asyncio.CancelledError:
                 return
             except Exception as e:
+                fails += 1
                 log.warning("tg watchdog: %s", e)
+                if fails == 1 or fails % 10 == 0:
+                    await self._ev("warn", f"Telegram не отвечает ({fails} раз подряд)", repr(e))
+                if fails >= 3:
+                    try:
+                        await c.disconnect()
+                    except Exception:
+                        pass
 
     async def invalidate(self, e: Exception) -> None:
         log.warning("Telegram session dead: %s", e)

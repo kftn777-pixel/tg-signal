@@ -165,6 +165,8 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
+        from elog import event
+        await event(uid, "special", "warn" if st == "skipped" else "error", f"Спецпроект {p['name']}: {asset} не скопирован", str(e))
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": st, "error": str(e)[:300], "closed_at": iso()}})
 
 

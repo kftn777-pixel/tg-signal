@@ -12,6 +12,11 @@ class PocketManager:
         self.is_demo = None
         self.error = None
         self.connecting = False
+        self.uid = None
+
+    async def _ev(self, level: str, msg: str, detail: str = "") -> None:
+        from elog import event
+        await event(self.uid, "pocket", level, msg, detail)
 
     @property
     def connected(self) -> bool:
@@ -28,8 +33,10 @@ class PocketManager:
             if bal < 0:
                 raise RuntimeError("Сессия не авторизована (баланс недоступен). Проверьте SSID.")
             self.client, self.account, self.is_demo = c, account, c.is_demo()
+            await self._ev("info", f"Pocket Option подключён ({account}, баланс {bal})")
         except Exception as e:
             self.error = str(e) or type(e).__name__
+            await self._ev("error", f"Pocket Option: не удалось подключиться ({account})", self.error)
             if c:
                 try:
                     await c.shutdown()

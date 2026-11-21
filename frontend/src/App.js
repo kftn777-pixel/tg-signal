@@ -11,6 +11,7 @@ import RatingsPage from "@/pages/RatingsPage";
 import SupportPage from "@/pages/SupportPage";
 import StatsPage from "@/pages/StatsPage";
 import SpecialPage from "@/pages/SpecialPage";
+import LogsPage from "@/pages/LogsPage";
 import ListenPage from "@/pages/ListenPage";
 
 function Protected({ children, admin }) {
@@ -34,6 +35,7 @@ function AppRouter() {
       <Route path="/stats" element={<Protected><StatsPage /></Protected>} />
       <Route path="/listen" element={<Protected><ListenPage /></Protected>} />
       <Route path="/special" element={<Protected><SpecialPage /></Protected>} />
+      <Route path="/logs" element={<Protected><LogsPage /></Protected>} />
       <Route path="/support" element={<Protected><SupportPage /></Protected>} />
       <Route path="/admin" element={<Protected admin><AdminPage /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
