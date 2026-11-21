@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 31: tested the auto-recommended auto-disable feature (WR % over the last N signals) and retested the iteration_30 fixes. Backend: 12/12 pytest pass. Covered: unit tests of disable_pnl, stability and tune_disable (short history returns None; a good-then-bad history makes it pick wr>0 with profit above the baseline). POST /optimizer/autotune works in auto mode (writes rec wr/n into settings; no 'score' in the response) and in manual mode (keeps 33/17 and still stores auto_disable_rec). Also: 401 without auth; admin GET /optimizer has 'disable' plus preset.auto_disable_wr/min for every channel with >=30 history (read-only check); /apply accepts auto_disable keys and filters out junk keys; /assistant/feedback with an unknown id returns 404; /bot/unlock {channel_id} without a block leaves loss_block=None. UI (voicetest1 with 60 temporary TEST_ trades): the auto-disable box shows the mode text; inputs are disabled in auto mode and editable in manual mode; recalc updates the values (0/20 -> 55/10) and the forecast; Save persists auto_disable_manual and the values across a reload. Help retests: the hover-ask question is sent exactly once (checked in the DB), prior history stays in the widget (2 msgs), hover-ask works on /help (the chat there received it, no widget), the hint can be reached with normal mouse movement (steps=15), the insights button always sends refresh=true, the plural helper is correct in code, and the 'Блок после N LOSS (0 — нет)' row is aligned. Found 3 frontend logic issues in AutoDisable/AssistantChat.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "optimizer.channel_outcomes vs engine.auto_disable", "issue": "The simulation doesn't match the live rule. The recommender (channel_outcomes) uses trades of ALL users for the channel_id (no user_id filter, deduped by time/asset/dir) and INCLUDES overlap trades. engine.auto_disable filters by user_id and EXCLUDES overlap trades (overlap $ne True). So the recommended WR/N is tuned on a different series than the one actually checked live."},
+      {"endpoint": "autotune in manual mode", "issue": "In manual mode the global value is kept, but channels with enabled presets keep their stored per-channel auto_disable_wr/min. effective() makes those override the user's manual global value. A user who switches to 'ручные' expecting e.g. 33% everywhere still gets 45/10 on preset channels. Consider documenting this in the UI or ignoring preset auto_disable_* when manual=true."},
+      {"endpoint": "rollout", "issue": "auto_disable_manual defaults to False, so on deploy the hourly loop silently overwrote every existing user's previously hand-set auto_disable_wr/min. Admin is now 55/20; whatever was set before is gone. This was the requested behaviour, but users with deliberate values weren't migrated to manual=true."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AutoDisable recalc with unsaved 'ручные' toggle", "issue": "The user switches 'ручные' ON (not yet saved), types 33/17 and clicks recalc. The typed values get replaced by the recommendation (55/10). Cause: recalc uses the server's r.manual (still false), not the local f.auto_disable_manual, and the backend also writes rec values into the DB because the server-side manual flag is false. Fix: in recalc, use the local `man` to decide whether to overwrite, or save the manual flag before calling /autotune.", "selector": "[data-testid=auto-disable-recalc]", "priority": "MEDIUM"},
+      {"component": "AutoDisable switch manual -> auto + Save", "issue": "After switching back to auto and saving, the disabled inputs still show and persist the old manual values (33/17), while the recommendation line says 55/10. The 'авто по истории' state doesn't match the actual values until the next hourly loop or a manual recalc. Fix: when toggling to auto, setF auto_disable_wr/min from f.auto_disable_rec, or call /optimizer/autotune after save when manual=false. Related: Save always sends auto_disable_wr/min from the form, so in auto mode a save can overwrite a fresher hourly-loop value with a stale one.", "selector": "[data-testid=auto-disable-manual]", "priority": "MEDIUM"},
+      {"component": "AssistantChat seed guard", "issue": "Hover-asking the SAME element again while the widget is open does nothing: no message, no 'думаю…'. A different element works. Cause: the lastSeed ref keeps the last question string; onSeedUsed sets seed=null, but lastSeed isn't reset, so an identical seed is ignored. Fix: reset lastSeed.current when seed becomes null (in a way that is still StrictMode-safe), or pass a seed object with a nonce/id.", "selector": "[data-testid=hover-hint-ask]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Dashboard data load", "issue": "useDashboard uses Promise.all for 6 calls. If one endpoint fails (I hit this when /stats and /stats/channels returned 500 on a trade doc without a 'profit' key: KeyError at server.py:464 summarize), settings never load. BotPanel then renders all inputs EMPTY, and Save would write notify_*/daily_report=false and priority defaults over real values. Use Promise.allSettled, or don't render or allow Save until settings loaded. Also make summarize use r.get('profit').", "affected_selectors": ["[data-testid=save-settings-btn]", "[data-testid=bot-panel]"]}
+    ],
+    "design_issues": [
+      {"screen": "Hover hint question", "issues": ["For elements without text (switches), the seeded question uses the raw testid: 'Подробнее: что делает «auto-trade-switch» …'. Map it to a human label (hint title or aria-label)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter31_autodisable_autotune.py", "/app/backend/tests/seed_iter31_ui.py", "/app/test_reports/pytest/iter31.xml"],
+  "action_items": [
+    "AutoDisable.recalc: respect the local unsaved manual toggle (or save manual first) so typed values aren't overwritten",
+    "AutoDisable: when switching to auto, apply auto_disable_rec values (or trigger autotune after save) so the auto state matches the values",
+    "AssistantChat: allow re-sending an identical seed (reset lastSeed or use a nonce)",
+    "Dashboard: use Promise.allSettled / guard Save until settings loaded; server.summarize: use r.get('profit')",
+    "Align channel_outcomes with engine.auto_disable (user_id filter, overlap handling), or document the difference",
+    "Optional: hover-hint question label fallback for switches"
+  ],
+  "critical_code_review_comments": [
+    "optimizer.tune_disable: when every combo has negative profit, the score is bal/(1+dd), so it picks the 'least losing' option, i.e. switching channels off as early as possible (admin rec 55/20: 76 of ~267 trades, r2=0). That's acceptable, but the forecast UI should flag that both scenarios are losing.",
+    "autotune_loop scans ALL settings docs hourly and runs a 37-combo simulation per user plus per preset channel. Fine for now, but channel_outcomes loads up to 20k trades per channel per user per hour without a user filter.",
+    "rec.n is reported as 20 when wr=0, even though the simulation used AD_N[0]=10. Harmless, but it's an inconsistency."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter31_autodisable_autotune.py", "/app/backend/tests/seed_iter31_ui.py", "/app/backend/tests/peek_iter31_msgs.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~85% (auto/manual box, recalc, forecast, save/persist, help retests OK; 3 logic issues listed)"},
+  "test_credentials": "voicetest1@example.com / Voice12345 (all mutating tests); admin kftn777@gmail.com read-only (GET /optimizer only, autotune NOT called on admin)",
+  "seed_data_creation": "60 TEST_iter31 / TEST_iter31ui virtual trades on voicetest1's YT channel (deleted; count 0) and 6 assistant msgs in 3 test sessions (deleted). voicetest1 restored: auto_disable_manual=false, wr=0, min=20, rec=None, tuned_at original. DEFECT CAUSED BY TESTING: in the first UI run my seed trades had no 'profit' field, so /stats returned 500 and settings didn't load. A Save from that empty form set voicetest1 notify_pocket/notify_virtual/daily_report=false. I restored notify_pocket=true and daily_report=true (the DB defaults); notify_virtual=false is the default too. The original values weren't recorded, so treat these as best-effort. Admin settings are unchanged (55/20, VIP preset 45/10).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with `-n 0` (pytest.ini adds xdist). Seed trades need a 'profit' field or /stats 500s. HoverHint: after scroll_into_view, wait ~800ms and enter the element from outside (mouseover only fires on entry; scroll hides the hint). Login needs a 1.5s wait before fill. Retest: recalc with an unsaved manual toggle, manual->auto save values, and identical hover-ask twice with the widget open."
+}

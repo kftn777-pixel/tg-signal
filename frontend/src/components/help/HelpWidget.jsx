@@ -12,7 +12,7 @@ export default function HelpWidget() {
   const onHelp = loc.pathname === "/help";
   useEffect(() => {
     if (onHelp) return undefined;
-    const f = (e) => { setOpen(true); setSeed(e.detail); };
+    const f = (e) => { setOpen(true); setSeed({ q: e.detail, n: Date.now() }); };
     window.addEventListener("ask-ai", f);
     return () => window.removeEventListener("ask-ai", f);
   }, [onHelp]);

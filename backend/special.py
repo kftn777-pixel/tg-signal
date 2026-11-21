@@ -30,6 +30,7 @@ class ProjectIn(BaseModel):
     daily_stop: float = Field(0, ge=0)
     reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
     vol_skip: bool = True
+    min_payout: float = Field(80, ge=0, le=100)
 
     @model_validator(mode="after")
     def _range(self):
@@ -231,6 +232,19 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 await _connect(uid, p, p.get("account", "demo"))
             except HTTPException as e:
                 raise RuntimeError(e.detail)
+        mp = p.get("min_payout", 80)
+        if mp:
+            try:
+                pay = await asyncio.wait_for(po.payout(asset), 4)
+            except Exception as e:
+                pay = None
+                log.info("special payout: %s", e)
+            if pay is not None:
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"payout": pay}})
+                if float(pay) < mp:
+                    await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "payout", "closed_at": iso(),
+                                                                             "error": f"Пропуск: выплата {pay}% ниже порога {mp:g}%"}})
+                    return
         if p.get("vol_skip", True):
             try:
                 vz = await vol_zone(uid, p["id"], asset, await asyncio.wait_for(asyncio.shield(vol_task), 8))
@@ -330,8 +344,9 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") != "vol" for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
+            "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
                        "profit": round(sum(m["profit"] for m in mir), 2)}}
@@ -354,7 +369,9 @@ async def build_special_report(uid: str, day_start_iso: str) -> str | None:
         red = [r for r in closed if (r.get("vol") or {}).get("danger") is True]
         green = [r for r in closed if (r.get("vol") or {}).get("danger") is False]
         skipped = sum(r.get("skip_reason") == "vol" for r in rows)
+        pskip = sum(r.get("skip_reason") == "payout" for r in rows)
         lines.append(f"\n• {p['name']} ({'REAL' if p.get('account') == 'real' else 'DEMO'})\n  {_line('итого', closed)}"
                      f"\n  🔴 {_line('σ красная', red)}\n  🟢 {_line('σ зелёная', green)}"
-                     f"\n  пропущено по σ: {skipped}{'' if p.get('vol_skip', True) else ' (пропуск выкл)'}")
+                     f"\n  пропущено по σ: {skipped}{'' if p.get('vol_skip', True) else ' (пропуск выкл)'}"
+                     f"\n  пропущено по выплате <{p.get('min_payout', 80):g}%: {pskip}")
     return "\n".join(lines)

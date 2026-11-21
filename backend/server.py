@@ -461,7 +461,7 @@ def summarize(rows: list) -> dict:
             "draws": sum(1 for r in closed if r["result"] == "draw"),
             "open": sum(1 for r in rows if r["status"] == "open"),
             "winrate": round(wins / decided * 100, 1) if decided else 0.0,
-            "profit": round(sum(r["profit"] or 0 for r in closed), 2)}
+            "profit": round(sum(r.get("profit") or 0 for r in closed), 2)}
 
 
 @api.get("/stats")

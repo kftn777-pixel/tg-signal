@@ -107,7 +107,7 @@ async def channel_outcomes(chan_id) -> tuple:
         if key in seen:
             continue
         seen.add(key)
-        outs.append((r["opened_at"][:10], r["result"], r["opened_at"]))
+        outs.append((r["opened_at"][:10], r["result"], r["opened_at"], bool(r.get("overlap"))))
         pays.append(r.get("payout") or 85)
         overlaps += 1 if r.get("overlap") else 0
     return outs, (sum(pays) / len(pays) / 100 if pays else 0.85), overlaps
@@ -124,6 +124,8 @@ def disable_pnl(outs: list, payout: float, wr: float, n: int) -> list:
         if res not in ("win", "loss"):
             continue
         out.append((rest[0] if rest else "", payout if res == "win" else -1.0))
+        if len(rest) > 1 and rest[1]:
+            continue
         last.append(res == "win")
         if wr and len(last) >= n and sum(last[-n:]) / n * 100 < wr:
             break
@@ -161,7 +163,7 @@ def tune_disable(chans: list) -> Optional[dict]:
             continue
         r = stability([x for outs, pay in chans for x in disable_pnl(outs, pay, wr, n)])
         if not best or r["score"] > best["score"] + 1e-9:
-            best = {**r, "wr": wr, "n": n if wr else 20}
+            best = {**r, "wr": wr, "n": n}
     best["base_profit"], best["base_dd"], best["base_r2"] = base["profit"], base["dd"], base["r2"]
     return best
 
@@ -260,8 +262,14 @@ async def autotune(uid: str) -> dict:
     return upd.get("auto_disable_rec") or {}
 
 
+class AutotuneIn(BaseModel):
+    manual: Optional[bool] = None
+
+
 @router.post("/autotune")
-async def autotune_now(u: dict = Depends(get_current_user)):
+async def autotune_now(body: AutotuneIn = AutotuneIn(), u: dict = Depends(get_current_user)):
+    if body.manual is not None:
+        await update_settings(u["user_id"], {"auto_disable_manual": body.manual})
     rec = await autotune(u["user_id"])
     s = await get_settings(u["user_id"])
     return {"rec": rec, "auto_disable_wr": s["auto_disable_wr"], "auto_disable_min": s["auto_disable_min"], "manual": bool(s.get("auto_disable_manual"))}

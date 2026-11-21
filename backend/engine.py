@@ -418,6 +418,8 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     if s["notify_virtual"]:
         await notify_virtual(uid, sig_id, p)
     es = effective(s, ch)
+    if s.get("auto_disable_manual"):
+        es = {**es, "auto_disable_wr": s["auto_disable_wr"], "auto_disable_min": s["auto_disable_min"]}
     if ch and es.get("auto_disable_wr"):
         await auto_disable(uid, ch, es)
 

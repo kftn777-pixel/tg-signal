@@ -18,10 +18,9 @@ function useDashboard() {
   const [data, setData] = useState({ status: null, settings: null, signals: [], trades: [], stats: null, channels: [] });
   const refresh = useCallback(async () => {
     try {
-      const [status, settings, signals, trades, stats, channels] = await Promise.all([
-        api.get("/status"), api.get("/settings"), api.get("/signals"), api.get("/trades"), api.get("/stats"), api.get("/stats/channels"),
-      ]);
-      setData({ status: status.data, settings: settings.data, signals: signals.data, trades: trades.data, stats: stats.data, channels: channels.data });
+      const keys = ["status", "settings", "signals", "trades", "stats", "channels"];
+      const res = await Promise.allSettled(["/status", "/settings", "/signals", "/trades", "/stats", "/stats/channels"].map((u) => api.get(u)));
+      setData((prev) => Object.fromEntries(keys.map((k, i) => [k, res[i].status === "fulfilled" ? res[i].value.data : prev?.[k]])));
     } catch (e) {
       console.error(e);
     }

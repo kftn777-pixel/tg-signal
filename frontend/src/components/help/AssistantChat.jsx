@@ -60,7 +60,7 @@ export default function AssistantChat({ seed, onSeedUsed, listen = false, classN
     busyRef.current = false; setBusy(false);
   }, [sid, loc.pathname]);
   useEffect(() => {
-    if (seed && lastSeed.current !== seed) { lastSeed.current = seed; send(seed); onSeedUsed?.(); }
+    if (seed && lastSeed.current !== seed.n) { lastSeed.current = seed.n; send(seed.q); onSeedUsed?.(); }
   }, [seed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!listen) return undefined;
