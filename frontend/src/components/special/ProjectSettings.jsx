@@ -58,7 +58,7 @@ export default function ProjectSettings({ p, onChange }) {
       <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
       <Field label="Ссылка на эфир / канал"><Input data-testid="special-url" value={f.url} onChange={(e) => set("url", e.target.value)} className={inputCls} /></Field>
       <div className="grid grid-cols-3 gap-2">{num("min_stake", "Мин. ставка $")}{num("max_stake", "Макс. ставка $")}{num("daily_stop", "Стоп/день $ (0 — нет)")}</div>
-      <p className="text-[10px] text-zinc-500">Ставка = сумма трейдера ÷ баланс трейдера на экране × ваш баланс (та же доля депозита), в пределах мин./макс. Общие фильтры бота (лимиты, расписание) здесь не действуют; красная зона σ — только если включён «Пропуск по σ».</p>
+      <p className="text-[10px] text-zinc-500">Ставка = сумма трейдера ÷ баланс трейдера на экране × ваш баланс (та же доля депозита), в пределах мин./макс. Общие фильтры бота (лимиты, расписание) здесь не действуют; красная зона σ — только если включены «Пропуск по σ проекта» и/или «Пропуск по σ основной панели».</p>
       <div className="flex gap-2">
         <Button data-testid="special-save" onClick={save} className={`${btnPrimary} flex-1`}>Сохранить</Button>
         <Button data-testid="special-delete" onClick={del} className={btnDanger}>Удалить</Button>

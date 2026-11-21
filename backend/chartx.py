@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 ACTIVE = timedelta(minutes=30)
+MAX_SPLIT = 60  # long overlaps re-join every 60 trades so branches stay readable
 DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 
@@ -55,15 +56,16 @@ def channel_split(rows: list, titles: dict) -> tuple:
         if split is None:
             if len(active) < 2:
                 continue
-            split = {"base": prev, "delta": {c: 0.0 for c in active}}
+            split = {"base": prev, "delta": {c: 0.0 for c in active}, "k": 0}
             split["delta"][ch] += r.get("profit") or 0
             out[r["id"]] = {"pre": {keys[c]: round(prev, 2) for c in active}, "end": False,
                             "vals": {keys[c]: round(prev + d, 2) for c, d in split["delta"].items()}}
             continue
         for c in active:
-            split["delta"].setdefault(c, 0.0)
+            split["delta"].setdefault(c, prev - split["base"])
         split["delta"][ch] += r.get("profit") or 0
-        if len(active) <= 1:
+        split["k"] += 1
+        if len(active) <= 1 or split["k"] >= MAX_SPLIT:
             out[r["id"]] = {"pre": None, "end": True, "vals": {keys[c]: round(total, 2) for c in split["delta"]}}
             split = None
         else:

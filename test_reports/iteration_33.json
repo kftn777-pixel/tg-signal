@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 33: tested the per-channel equity split, hour/weekday time shading, vol_skip_main in special projects, the PUT payout_auto fix, payout-tune scoped to one project, project chart time_stats, and the watch fixes. Tested both backend and frontend. Backend: 12/12 pytest pass. chartx.channel_split unit test: the split starts at base = balance before the trade, branches = base + own delta, and the lines rejoin at the total once the other channel has been quiet for 30+ min. time_stats unit test passes. /api/stats returns 'channels', 'time_stats' and h/wd on every equity point; the admin, read only, has 6 channels and 752 split points. main_zone: tested with seeded fixed virtual trades. It returns src 'pair' with danger True for high σ and False for low σ, src 'market' for another stock that has no own history, and None when there is no vol or no history. copy_trade with a faked PO and main_zone (danger=True) sets status skipped, skip_reason vol_main and vol_main stored, and places no order. stats shows vol_main_skipped=1 and errors=0. The TG report has the line 'пропущено по σ основной панели: 1'. With vol_skip_main=False, or with a green zone, the trade is entered. PUT with payout_auto=true keeps the tuned min_payout (86); with manual it saves 70. payout-tune leaves the other projects alone. The project chart returns time_stats and h/wd. on_ssid_saved skips unknown_start; tick has 3 try blocks. Frontend (admin dashboard, read only): equity-by-channel and equity-shade are on by default. The legend shows the 6 channels and 9 lines, and switching by-channel off leaves 3 lines and hides the legend. Switching shade off removes the reference areas and the time-strip. The time-strip has 24 hour cells and 7 day cells with titles, and the tooltip shows the channel branches. No JS errors; the only console errors are the 401s from before login. /special (voicetest1): a new project has both switches on; turning special-vol-skip-main off and saving survives a reload. The chart shows its empty state with no time-strip; after seeding trades, the time-strip and shading show, and special-vol-main-skipped reads 'пропущено по σ панели: 1'. All test data was deleted.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "chartx.channel_split", "issue": "If a channel joins while lines are already split, its branch starts at the old split base, not at the current balance, so its line appears with a jump. Also, with many channels (admin: 6), the split almost never ends (752 of ~800 points), so the base can be hundreds of trades old. The branches then show cumulative per-channel P/L since that old point, which is hard to read."},
+      {"endpoint": "TimeShade / watch._shade", "issue": "`!ts.overall` / `not ts.get('overall')` treats an overall WR of 0% as 'no data' and hides the shading and strip. Check for null instead."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard equity chart", "issues": ["The channel end labels (endLabel) are drawn at the end of every split segment. With 6 channels and many segments they pile up into unreadable text along the top line. Show a label only on the last segment, or rely on the legend.", "The weekday half (lower) of the shading is mostly dim/empty because day cells need n≥8; that's expected, but the label row 'Пн..Вс' cells are hard to read (text-zinc-500 on dark)."]},
+      {"screen": "/special recent trades", "issues": ["A skipped vol_main row shows only '—' in result/stake; the reason is only in the hover title. Consider a visible 'пропуск σ панели' badge.", "The hint under stakes still says 'красная зона σ — только если включён «Пропуск по σ»'; now that there are two switches, mention both."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter33_channels_timeshade_volmain.py", "/app/test_reports/pytest/iter33.xml"],
+  "action_items": [
+    "Optional: show the channel end label only once per channel (or limit them) so the text doesn't overlap.",
+    "Optional: fix the overall==0 falsy check in TimeStrip, shadeAreas and watch._shade.",
+    "Optional: show a skip badge for skipped rows in the special project table."
+  ],
+  "critical_code_review_comments": [
+    "server.py stats(): equity[-1].update(m['pre']) may change a point that belongs to a percent/martingale row (vrows mixes strategies). It works because x is just n, but it is fragile.",
+    "special.main_zone 'market' fallback loads up to 20000 rows on every copy when the pair has no threshold. Consider caching per (uid, category) for a few minutes, because copy_trade is latency-sensitive (8 s wait_for already guards it).",
+    "server.py is still ~774 lines (over the 700-line limit)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter33_channels_timeshade_volmain.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary TEST_iter33 projects and TEST_iter33* virtual/special trades for voicetest1, plus the UI project TEST_iter33_ui with 25 seeded trades. All were deleted (by id, or by that project's id). voicetest1 now has 0 special trades and 0 projects. Admin was read only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. Tests monkeypatch volatility.indicators, special.main_zone and special.vol_zone, and put a FakePO into special._po[pid]. main_zone tests use stock assets AAPL/MSFT because voicetest1 has only forex/XAU virtual trades. The admin dashboard has 6 channels, which makes it good for checking channel lines.",
+  "test_credentials": "Admin kftn777@gmail.com / Stk5zSjnoljyOG (read-only); voicetest1@example.com / Voice12345"
+}

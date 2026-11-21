@@ -45,7 +45,9 @@ export default function ProjectStats({ s }) {
                 <td className="px-2 py-1 font-mono">${fmt(r.amount)} · {r.expiry_seconds}с</td>
                 <td className="px-2 py-1 font-mono text-zinc-400">{r.trader_amount ? `$${r.trader_amount}` : "—"}{r.trader_balance ? ` / $${fmt(r.trader_balance, 0)}` : ""}</td>
                 <td className="px-2 py-1 font-mono">{r.latency_ms ? `${(r.latency_ms / 1000).toFixed(1)}s` : "—"}</td>
-                <td className="px-2 py-1"><ResultBadge result={r.result} status={r.status} /></td>
+                <td className="px-2 py-1">{r.skip_reason
+                  ? <span data-testid={`special-skip-${r.id}`} className="text-[10px] font-mono text-[#FF9500] border border-[#FF9500]/40 px-1">{{ vol: "пропуск σ проекта", vol_main: "пропуск σ панели", payout: "пропуск: выплата" }[r.skip_reason] || "пропуск"}</span>
+                  : <ResultBadge result={r.result} status={r.status} />}</td>
                 <td className={`px-2 py-1 font-mono ${(r.profit || 0) >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}`}>{r.profit != null ? fmt(r.profit) : ""}</td>
                 <td className="px-2 py-1 font-mono text-zinc-400">{r.mirror ? <span className="inline-flex items-center gap-1"><DirBadge dir={r.mirror.direction} /><ResultBadge result={r.mirror.result} status="closed" />{fmt(r.mirror.profit)}</span> : ""}</td>
               </tr>

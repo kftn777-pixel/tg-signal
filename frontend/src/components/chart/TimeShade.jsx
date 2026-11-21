@@ -16,7 +16,7 @@ export function yDomain(eq, keys) {
 
 // Background: upper half = hour of day, lower half = weekday; green favourable, red unfavourable; stronger = more so.
 export function shadeAreas(eq, ts, [y0, y1]) {
-  if (!ts?.overall || eq.length < 2) return [];
+  if (ts?.overall == null || eq.length < 2) return [];
   const mid = (y0 + y1) / 2, out = [];
   [["h", ts.hours, mid, y1], ["wd", ts.days, y0, mid]].forEach(([key, src, a, b]) => {
     for (let i = 0; i < eq.length;) {
@@ -35,7 +35,7 @@ function Cell({ label, c, overall, testId }) {
   const sc = score(c, overall);
   return (
     <div data-testid={testId} title={c ? `${label}: ${c.n} сд · WR ${c.wr}%` : `${label}: нет данных`}
-      className="flex-1 min-w-0 text-center text-[9px] font-mono py-0.5 border border-zinc-900"
+      className="flex-1 min-w-0 text-center text-[9px] font-mono py-0.5 border border-zinc-900 text-zinc-200"
       style={{ background: sc == null ? "transparent" : `${color(sc)}${Math.round(alpha(sc) * 2.4 * 255).toString(16).padStart(2, "0")}` }}>
       {label}
     </div>
@@ -43,7 +43,7 @@ function Cell({ label, c, overall, testId }) {
 }
 
 export function TimeStrip({ ts }) {
-  if (!ts?.overall) return null;
+  if (ts?.overall == null) return null;
   return (
     <div data-testid="time-strip" className="flex flex-col gap-1 mt-1 text-[10px] text-zinc-500">
       <div>Фон графика: верх — время суток, низ — день недели ({ts.tz}). Зелёный — по истории WR выше среднего ({ts.overall}%), красный — ниже; чем ярче, тем сильнее. Нужно ≥8 сделок на ячейку.</div>
@@ -54,7 +54,11 @@ export function TimeStrip({ ts }) {
 }
 
 // Label at the end of each split segment of a channel line.
-export const endLabel = (eq, key, name, fill) => function EndLabel({ x, y, index }) {
-  if (eq[index]?.[key] == null || eq[index + 1]?.[key] != null) return null;
-  return <text x={x + 3} y={y - 3} fill={fill} fontSize={9} fontFamily="JetBrains Mono">{name.slice(0, 18)}</text>;
+export const endLabel = (eq, key, name, fill) => {
+  let last = -1;
+  eq.forEach((p, i) => { if (p[key] != null) last = i; });
+  return function EndLabel({ x, y, index }) {
+    if (index !== last) return null;
+    return <text x={x - 4} y={y - 4} textAnchor="end" fill={fill} fontSize={9} fontFamily="JetBrains Mono">{name.slice(0, 18)}</text>;
+  };
 };

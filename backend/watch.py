@@ -149,7 +149,7 @@ async def morning_advice(uid: str, s: dict) -> str:
 
 def _shade(ax, eq: list, ts: dict) -> None:
     """Background: top half = hour of day, bottom half = weekday; green favourable, red unfavourable (by history WR)."""
-    if not ts or not ts.get("overall"):
+    if not ts or ts.get("overall") is None:
         return
     for key, src, y0, y1 in (("h", ts["hours"], 0.5, 1.0), ("wd", ts["days"], 0.0, 0.5)):
         i = 0
