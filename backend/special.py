@@ -188,13 +188,30 @@ async def refresh_threshold(uid: str, pid: str) -> None:
     _thr_cache[pid] = analyse(rows)["threshold_ms"]
 
 
+async def vol_zone(uid: str, pid: str, asset: str, vol) -> dict | None:
+    """Pair volatility at entry, coloured by this project's own losses at that level (pair history, else whole project)."""
+    import volatility
+    if not vol:
+        return None
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", "vol": {"$ne": None}},
+                                {"_id": 0, "asset": 1, "vol": 1, "result": 1, "profit": 1}).sort("opened_at", -1).to_list(3000)
+    th = volatility.learn([r for r in rows if r["asset"] == asset])
+    src = "pair"
+    if not (th.get("threshold") or th.get("loss_series_bbw")):
+        th, src = volatility.learn(rows), "project"
+    z = volatility.zone(th, vol)
+    return {**z, "src": src if z["basis"] in ("threshold", "loss_series") else "day"}
+
+
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
+    import volatility
     po = po_of(p["id"])
     if p.get("daily_stop") and await _day_loss(uid, p["id"]) >= p["daily_stop"]:
         return
     asset = po_symbol(t)
     exp = t.get("expiry") or 60
     pre_ms = int((time.time() - captured) * 1000)
+    vol_task = asyncio.create_task(volatility.indicators(po, asset, asset.replace("_otc", "").lstrip("#")))
     mode = p.get("reverse_mode", "off")
     if mode == "auto" and p["id"] not in _thr_cache:
         await refresh_threshold(uid, p["id"])
@@ -227,6 +244,10 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
             tid, _ = await fn(asset, amount, exp)
         lat = int((time.time() - captured) * 1000)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat}})
+        try:
+            await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol": await vol_zone(uid, p["id"], asset, await asyncio.wait_for(vol_task, 15))}})
+        except Exception as e:
+            log.info("special vol: %s", e)
         try:
             pay = float(await po.payout(asset) or 0)
         except Exception:
@@ -287,6 +308,11 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     lo = sum(r["result"] == "loss" for r in closed)
     lat = [r["latency_ms"] for r in rows if r.get("latency_ms")]
     an = analyse(rows)
+    vz = [r for r in closed if (r.get("vol") or {}).get("danger") is not None and r["result"] in ("win", "loss")]
+    red = [r for r in vz if r["vol"]["danger"]]
+    green = [r for r in vz if not r["vol"]["danger"]]
+    lr = lambda xs: round(sum(r["result"] == "loss" for r in xs) / len(xs) * 100, 1) if xs else None  # noqa: E731
+    vol_sum = {"red": len(red), "red_loss_rate": lr(red), "green": len(green), "green_loss_rate": lr(green)}
     _thr_cache[pid] = an["threshold_ms"]
     mir = [r["mirror"] for r in closed if r.get("mirror")]
     mw = sum(m["result"] == "win" for m in mir)
@@ -294,6 +320,6 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
             "errors": sum(r["status"] in ("error", "skipped") for r in rows),
-            "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an,
+            "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
                        "profit": round(sum(m["profit"] for m in mir), 2)}}

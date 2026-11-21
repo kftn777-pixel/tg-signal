@@ -76,6 +76,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## Implemented (2026-11-21, iteration 30)
 - Спецпроекты reverse: project.reverse_mode off|on|auto; trade.trader_direction/reversed; mirror virtual opposite trade (payout from real win/PO payout/last known); special.analyse latency buckets (0,2,3,4,5,7,10 s), min 20/bucket, threshold & recommendation + "Применить"; auto mode reverses if pre-placement latency ≥ threshold (refreshed after each closed trade).
 
+## Implemented (2026-11-21, iteration 31)
+- Спецпроект: σ at entry per trade (special.vol_zone: volatility fetched in parallel, coloured by the project's own losses at that level — pair history, else whole project, else day percentile); column "σ входа" + red/green loss-rate summary in ledger.
+
 ## Backlog
 - P1: Live test of /listen (tab audio → Whisper → bets) with the user during a real stream, DEMO account first.
 - P2: On-screen text (OCR) — user postponed (paid).
