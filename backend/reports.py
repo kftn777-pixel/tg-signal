@@ -15,9 +15,10 @@ def _wr(rows):
     return (sum(1 for r in d if r["result"] == "win") / len(d) * 100) if d else 0.0
 
 
-async def build_report(uid: str, s: dict, day_start_iso: str) -> str:
+async def build_report(uid: str, s: dict, day_start_iso: str, end_iso: str = None) -> str:
     lines = [f"📊 Отчёт за {day_start_iso[:10]}"]
-    rows = await db.trades.find({"user_id": uid, "status": "closed", "opened_at": {"$gte": day_start_iso}}, {"_id": 0}).to_list(20000)
+    rng = {"$gte": day_start_iso, **({"$lt": end_iso} if end_iso else {})}
+    rows = await db.trades.find({"user_id": uid, "status": "closed", "opened_at": rng}, {"_id": 0}).to_list(20000)
     po = [r for r in rows if r["kind"] == "pocket"]
     lines.append(f"Pocket Option: {len(po)} сд · WR {_wr(po):.1f}% · {sum(r['profit'] or 0 for r in po):+.2f}")
     for ch in s.get("tg_channels", []) + s.get("yt_channels", []):

@@ -259,6 +259,12 @@ async def autotune(uid: str) -> dict:
     if changed:
         upd["tg_channels"], upd["yt_channels"] = s["tg_channels"], s.get("yt_channels", [])
     await update_settings(uid, upd)
+    try:
+        from special import autotune_payout
+        await autotune_payout(uid)
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("payout tune: %s", e)
     return upd.get("auto_disable_rec") or {}
 
 

@@ -6,6 +6,8 @@ import TopBar from "@/components/TopBar";
 import VideoWatch from "@/components/VideoWatch";
 import ProjectSettings from "@/components/special/ProjectSettings";
 import ProjectStats from "@/components/special/ProjectStats";
+import ProjectChart from "@/components/special/ProjectChart";
+import { LineChart as LineChartIcon } from "lucide-react";
 import ReverseAnalysis from "@/components/special/ReverseAnalysis";
 import { Shuffle } from "lucide-react";
 import { Panel, btnGhost, btnPrimary, inputCls } from "@/components/kit";
@@ -116,6 +118,7 @@ export default function SpecialPage() {
           {p ? (
             <>
               <Panel testId="special-copier" title={`Копирование · ${p.name}`} icon={Eye}><Copier p={p} /></Panel>
+              <Panel testId="special-chart-panel" title="График проекта · P/L и волатильность входа" icon={LineChartIcon}><ProjectChart pid={p.id} tick={`${stats?.trades}-${stats?.open}`} /></Panel>
               <Panel testId="special-ledger" title="Учёт проекта" icon={BarChart3}><ProjectStats s={stats} /></Panel>
               <Panel testId="special-reverse-panel" title="Задержка и разворот" icon={Shuffle}><ReverseAnalysis s={stats} p={p} onChange={load} /></Panel>
             </>

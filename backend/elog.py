@@ -163,12 +163,19 @@ async def doctor_loop() -> None:
         try:
             async for s in db.settings.find({}):
                 uid = s["_id"]
+                import watch
                 for chk in (await _tg_check(uid, s), await _po_check(uid, s)):
+                    if chk["ok"]:
+                        await watch.diag_ok(uid, chk["key"], s)
+                        continue
                     if chk.get("fix") and (chk["key"] == "telegram" or s.get("po_autoconnect")):
                         try:
                             await heal(uid, chk["fix"])
                         except Exception as e:
                             await event(uid, chk["key"], "error", f"Самовосстановление не удалось: {chk['title']}", str(e))
+                            await watch.diag_alert(uid, chk, f"Исправить автоматически не получилось: {str(e)[:150]}.")
+                    elif chk["key"] == "pocket" and (s.get("po_autoconnect") or s.get("auto_trade")):
+                        await watch.diag_alert(uid, chk, "Бот не может исправить это сам.")
         except Exception as e:
             log.warning("doctor: %s", e)
         await asyncio.sleep(120)

@@ -9,7 +9,7 @@ import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 import { LossBlockButton, LossBlockInfo } from "@/components/LossBlock";
 import AutoDisable from "@/components/AutoDisable";
 
-const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours"];
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours", "advice_hour", "charts_every_h"];
 
 function Num({ k, label, f, set }) {
   return (
@@ -68,7 +68,7 @@ export default function BotPanel({ status, settings, refresh }) {
     refresh();
   };
   const save = async () => {
-    const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, auto_disable_manual: !!f.auto_disable_manual, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
+    const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, auto_disable_manual: !!f.auto_disable_manual, morning_advice: f.morning_advice ?? true, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     if (!f.auto_disable_manual) { delete body.auto_disable_wr; delete body.auto_disable_min; }
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
@@ -130,6 +130,11 @@ export default function BotPanel({ status, settings, refresh }) {
           ))}
         </div>
         <div className="grid grid-cols-2 gap-2 items-end">
+          <label className="col-span-2 flex items-center justify-between text-xs"><span>Утренний совет ИИ (что вчера сработало и что поменять)</span>
+            <Switch data-testid="setting-morning_advice" checked={f.morning_advice ?? true} onCheckedChange={(v) => set("morning_advice", v)} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
+          <Num k="advice_hour" label="Час совета ИИ (0–23)" f={f} set={set} />
+          <Num k="charts_every_h" label="Графики в Telegram каждые N ч (0 — нет)" f={f} set={set} />
+          <Button data-testid="charts-now-btn" onClick={() => call(() => api.post("/reports/charts-now"), "Графики отправлены в «Избранное»")} className="col-span-2 h-8 rounded-sm border border-zinc-800 bg-transparent text-zinc-200 hover:bg-zinc-800 text-xs">Графики в Telegram сейчас (панель + спецпроекты)</Button>
           <Num k="report_hour" label="Час отчёта (0–23)" f={f} set={set} />
           <Button data-testid="report-now-btn" onClick={() => call(() => api.post("/reports/send-now"), "Отчёт отправлен в «Избранное»")} className="h-8 rounded-sm border border-zinc-800 bg-transparent text-zinc-200 hover:bg-zinc-800 text-xs">Отчёт сейчас</Button>
         </div>

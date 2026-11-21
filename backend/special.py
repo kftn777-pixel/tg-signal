@@ -31,6 +31,7 @@ class ProjectIn(BaseModel):
     reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
     vol_skip: bool = True
     min_payout: float = Field(80, ge=0, le=100)
+    payout_auto: bool = True
 
     @model_validator(mode="after")
     def _range(self):
@@ -52,6 +53,7 @@ async def _mine(uid: str, pid: str) -> dict:
 
 def _view(p: dict) -> dict:
     po = po_of(p["id"])
+    p = {k: v for k, v in p.items() if k not in ("ssid_demo", "ssid_real")} | {"has_ssid_demo": bool(p.get("ssid_demo")), "has_ssid_real": bool(p.get("ssid_real"))}
     return {**p, "po": {"connected": po.connected, "connecting": po.connecting, "account": po.account, "error": po.error}}
 
 
@@ -86,7 +88,7 @@ async def delete_project(pid: str, u: dict = Depends(get_current_user)):
 
 async def _connect(uid: str, p: dict, account: str) -> None:
     s = await get_settings(uid)
-    ssid = s.get("po_ssid_demo") if account == "demo" else s.get("po_ssid_real")
+    ssid = p.get(f"ssid_{account}") or (s.get("po_ssid_demo") if account == "demo" else s.get("po_ssid_real"))
     if not ssid:
         raise HTTPException(400, f"Нет сохранённого SSID для {'Demo' if account == 'demo' else 'Real'} — вставьте его один раз на панели Pocket Option")
     try:
@@ -97,6 +99,22 @@ async def _connect(uid: str, p: dict, account: str) -> None:
 
 class AccountIn(BaseModel):
     account: str = Field(pattern="^(demo|real)$")
+
+
+class SsidIn(AccountIn):
+    ssid: str = Field("", max_length=5000)
+
+
+@router.post("/projects/{pid}/ssid")
+async def set_ssid(pid: str, body: SsidIn, u: dict = Depends(get_current_user)):
+    """Own Pocket Option account for this project; empty ssid = back to the main panel's SSID."""
+    await _mine(u["user_id"], pid)
+    v = body.ssid.strip()
+    await db.projects.update_one({"id": pid}, {"$set": {f"ssid_{body.account}": v}} if v else {"$unset": {f"ssid_{body.account}": ""}})
+    po = po_of(pid)
+    if po.account == body.account:
+        await po.disconnect()
+    return _view(await _mine(u["user_id"], pid))
 
 
 @router.post("/projects/{pid}/account")
@@ -375,3 +393,58 @@ async def build_special_report(uid: str, day_start_iso: str) -> str | None:
                      f"\n  пропущено по σ: {skipped}{'' if p.get('vol_skip', True) else ' (пропуск выкл)'}"
                      f"\n  пропущено по выплате <{p.get('min_payout', 80):g}%: {pskip}")
     return "\n".join(lines)
+
+
+PAY_GRID = [0, 60, 65, 70, 75, 78, 80, 82, 84, 86, 88, 90, 92]
+
+
+def tune_payout(rows: list, current: float):
+    """Best min payout % for the steadiest profit growth on the project's own entered trades. None if < 20 trades."""
+    from optimizer import stability
+    rows = [r for r in rows if r.get("payout") and r.get("result") in ("win", "loss", "draw")]
+    if len(rows) < 20:
+        return None
+    sim = lambda thr: stability([(r["opened_at"], r.get("profit") or 0) for r in rows if float(r["payout"]) >= thr])  # noqa: E731
+    best = {**sim(current), "thr": current}
+    for thr in PAY_GRID:
+        r = sim(thr)
+        if r["trades"] >= 10 and r["score"] > best["score"] + 1e-9:
+            best = {**r, "thr": thr}
+    base = sim(0)
+    return {k: v for k, v in best.items() if k != "score"} | {"base_profit": base["profit"], "base_dd": base["dd"], "n": len(rows), "at": iso()}
+
+
+async def autotune_payout(uid: str) -> None:
+    for p in await db.projects.find({"user_id": uid}, {"_id": 0, "id": 1, "min_payout": 1, "payout_auto": 1}).to_list(50):
+        rows = await db.trades.find({"project_id": p["id"], "status": "closed"}, {"_id": 0, "payout": 1, "result": 1, "profit": 1, "opened_at": 1}).to_list(5000)
+        rec = tune_payout(rows, float(p.get("min_payout", 80)))
+        upd = {"payout_rec": rec}
+        if rec and p.get("payout_auto", True):
+            upd["min_payout"] = rec["thr"]
+        await db.projects.update_one({"id": p["id"]}, {"$set": upd})
+
+
+@router.post("/projects/{pid}/payout-tune")
+async def payout_tune(pid: str, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    await autotune_payout(u["user_id"])
+    return _view(await _mine(u["user_id"], pid))
+
+
+async def chart_data(uid: str, pid: str) -> dict:
+    """Equity of the project (copy) and of the virtual reverse, plus volatility bars — same layout as the main panel."""
+    from server import vol_bars
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+    vb = vol_bars(rows)
+    cur, rev, eq = 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0}]
+    for r in rows:
+        cur += r.get("profit") or 0
+        rev += (r.get("mirror") or {}).get("profit") or 0
+        eq.append({"n": len(eq), "time": r.get("closed_at"), "copy": round(cur, 2), "reverse": round(rev, 2), **vb["by_id"].get(r["id"], {})})
+    return {"equity": eq, "vol_link": vb["summary"]}
+
+
+@router.get("/projects/{pid}/chart")
+async def chart(pid: str, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    return await chart_data(u["user_id"], pid)

@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
 import { ReverseModes } from "@/components/special/ReverseAnalysis";
+import { PayoutBox, OwnAccount } from "@/components/special/ProjectExtras";
 import { Field, StatusDot, btnDanger, btnPrimary, inputCls } from "@/components/kit";
 
 function AccountSwitch({ p, onChange }) {
@@ -32,7 +33,7 @@ function AccountSwitch({ p, onChange }) {
         {st.connected ? `Подключён: ${st.account === "real" ? "Real" : "Demo"}` : busy ? "подключаю…" : "не подключён — подключится сам при первой сделке"}
         {st.error && <span className="text-[#FF9500] truncate">{st.error}</span>}
       </div>
-      <p className="text-[10px] text-zinc-500">Используются SSID, сохранённые один раз на панели Pocket Option (Demo и Real) — копировать ключи через F12 каждый раз не нужно, только когда Pocket Option завершит сессию.</p>
+      <p className="text-[10px] text-zinc-500">{p.has_ssid_demo || p.has_ssid_real ? "Для Demo/Real с сохранённым ниже своим SSID используется аккаунт проекта, иначе — " : ""}Используются SSID, сохранённые один раз на панели Pocket Option (Demo и Real) — копировать ключи через F12 каждый раз не нужно, только когда Pocket Option завершит сессию.</p>
     </div>
   );
 }
@@ -41,7 +42,7 @@ export default function ProjectSettings({ p, onChange }) {
   const [f, setF] = useState(p);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const save = async () => {
-    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop), vol_skip: f.vol_skip ?? true, min_payout: Number(f.min_payout ?? 80) };
+    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop), vol_skip: f.vol_skip ?? true, min_payout: Number(f.min_payout ?? 80), payout_auto: f.payout_auto ?? true };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), "Проект сохранён")) onChange();
   };
   const del = async () => { if (window.confirm(tr("Удалить проект?")) && await call(() => api.delete(`/special/projects/${p.id}`), "Проект удалён")) onChange(true); };
@@ -52,9 +53,7 @@ export default function ProjectSettings({ p, onChange }) {
       <ReverseModes p={p} onChange={onChange} />
       <label className="flex items-center justify-between">Копирование включено <Switch data-testid="special-enabled" checked={!!f.enabled} onCheckedChange={(v) => set("enabled", v)} /></label>
       <label className="flex items-center justify-between" title="Перед входом бот меряет σ пары; если она в красной зоне по истории проекта — сделка не копируется">Пропуск по σ (красная зона на входе) <Switch data-testid="special-vol-skip" checked={f.vol_skip ?? true} onCheckedChange={(v) => set("vol_skip", v)} /></label>
-      <Field label="Мин. выплата пары, % (0 — без фильтра)">
-        <Input data-testid="special-min-payout" type="number" min={0} max={100} className={inputCls} value={f.min_payout ?? 80} onChange={(e) => set("min_payout", e.target.value)} />
-      </Field>
+      <PayoutBox p={p} f={f} set={set} onChange={onChange} />
       <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
       <Field label="Ссылка на эфир / канал"><Input data-testid="special-url" value={f.url} onChange={(e) => set("url", e.target.value)} className={inputCls} /></Field>
       <div className="grid grid-cols-3 gap-2">{num("min_stake", "Мин. ставка $")}{num("max_stake", "Макс. ставка $")}{num("daily_stop", "Стоп/день $ (0 — нет)")}</div>
@@ -63,6 +62,7 @@ export default function ProjectSettings({ p, onChange }) {
         <Button data-testid="special-save" onClick={save} className={`${btnPrimary} flex-1`}>Сохранить</Button>
         <Button data-testid="special-delete" onClick={del} className={btnDanger}>Удалить</Button>
       </div>
+      <OwnAccount p={p} onChange={onChange} />
       <p className="text-[10px] text-zinc-500">Баланс счёта проекта виден в Pocket Option; учёт проекта ведётся отдельно от остальных каналов.</p>
     </div>
   );

@@ -70,6 +70,9 @@ class SettingsIn(BaseModel):
     notify_virtual: Optional[bool] = None
     auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
     auto_disable_manual: Optional[bool] = None
+    morning_advice: Optional[bool] = None
+    advice_hour: Optional[int] = Field(None, ge=0, le=23)
+    charts_every_h: Optional[float] = Field(None, ge=0, le=48)
     vol_filter: Optional[bool] = None
     red_skip: Optional[bool] = None
     auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
@@ -179,7 +182,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
-        "loss_block": engine.block_active(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", [])],
+        "loss_block": engine.block_active(s), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", [])],
     }
 
 
@@ -198,6 +201,8 @@ async def write_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
         fields["real_mg_step"] = 0
     if "po_ssid_demo" in fields or "po_ssid_real" in fields:
         po_for(uid).error = None
+        import watch
+        fields.update(watch.on_ssid_saved(await get_settings(uid), fields))
     await update_settings(uid, fields)
     return public_settings(await get_settings(uid))
 
@@ -404,6 +409,16 @@ async def po_test_trade(u: dict = Depends(get_current_user)):
     await db.trades.insert_one(dict(rec))
     asyncio.create_task(_close_test(uid, po, tid, rec["id"]))
     return {"ok": True, "trade_id": tid, "account": po.account}
+
+
+@api.post("/reports/charts-now")
+async def charts_now(u: dict = Depends(get_current_user)):
+    import watch
+    if not tg_for(uid_of(u)).authorized:
+        raise HTTPException(400, "Telegram не подключён")
+    n = await watch.send_charts(uid_of(u))
+    await update_settings(uid_of(u), {"last_charts_at": iso()})
+    return {"ok": True, "sent": n}
 
 
 class UnlockIn(BaseModel):
@@ -711,7 +726,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop())]
 
     async def follow():
         for t in app.state.leader_tasks:
