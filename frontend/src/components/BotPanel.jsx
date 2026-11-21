@@ -6,8 +6,9 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, call, STRATEGY_LABELS } from "@/lib/api";
 import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
+import { LossBlockButton, LossBlockInfo } from "@/components/LossBlock";
 
-const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses"];
+const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours"];
 
 function Num({ k, label, f, set }) {
   return (
@@ -81,8 +82,12 @@ export default function BotPanel({ status, settings, refresh }) {
             <div className="text-sm font-semibold">Автоторговля</div>
             <div className="text-[11px] text-zinc-400">Ставки в Pocket Option по сигналам</div>
           </div>
-          <Switch data-testid="auto-trade-switch" checked={auto} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
+          <div className="flex items-center gap-3">
+            <LossBlockButton block={status?.loss_block} refresh={refresh} />
+            <Switch data-testid="auto-trade-switch" checked={auto} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
+          </div>
         </div>
+        <LossBlockInfo block={status?.loss_block} channels={status?.trade_channels} refresh={refresh} />
         <TestTrade status={status} />
         <PriorityBox f={f} set={set} />
         <Field label="Стратегия для Pocket Option">
@@ -106,6 +111,8 @@ export default function BotPanel({ status, settings, refresh }) {
           <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
           <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />
           <Num k="max_overlaps" label="Перекрытий подряд" f={f} set={set} />
+          <Num k="max_loss_streak" label="Блок всех каналов после N LOSS подряд (0 — нет)" f={f} set={set} />
+          <Num k="loss_block_hours" label="Время блокировки, ч" f={f} set={set} />
           <Num k="auto_disable_wr" label="Автовыкл. канала при WR < %" f={f} set={set} />
           <Num k="auto_disable_min" label="…по последним N сигналам" f={f} set={set} />
           <Field label="Часовой пояс сигналов">

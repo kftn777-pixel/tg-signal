@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, Trophy, MessageCircle, BarChart3, Mic, Rocket, ScrollText } from "lucide-react";
+import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, Trophy, MessageCircle, BarChart3, Mic, Rocket, ScrollText, HelpCircle } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
 import LangSwitch from "@/components/LangSwitch";
@@ -56,6 +56,7 @@ export default function TopBar({ status }) {
         <NavLink to="/ratings" icon={Trophy} label="Рейтинг" testId="nav-ratings" />
         <NavLink to="/billing" icon={CreditCard} label="Подписка" testId="nav-billing" />
         <NavLink to="/support" icon={MessageCircle} label="Поддержка" testId="nav-support" />
+        <NavLink to="/help" icon={HelpCircle} label="Справка" testId="nav-help" />
         {user?.is_admin && <NavLink to="/admin" icon={Shield} label="Админ" testId="nav-admin" />}
         {user?.is_admin && <NavLink to="/logs" icon={ScrollText} label="Журнал" testId="nav-logs" />}
         <button data-testid="logout-btn" onClick={logout} className="flex items-center gap-1 text-[11px] px-2 py-1 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">

@@ -21,6 +21,7 @@ function Rec({ r }) {
       <span>{p.strategy === "martingale" ? "Шагов" : "Перекрытий"}: <b className="text-zinc-100">{p.strategy === "martingale" ? p.mg_max_steps : p.max_overlaps}</b></span>
       <span>Стоп-день: <b className="text-zinc-100">−{p.daily_stop_pct}%</b></span>
       <span>Пауза после: <b className="text-zinc-100">{p.max_loss_streak}</b> LOSS подряд</span>
+      <span>Блок всех каналов: <b className="text-zinc-100">{p.loss_block_hours ?? 24} ч</b></span>
       <span>Прогноз: <b className={pos ? "text-[#00E676]" : "text-[#FF3B30]"}>{pos ? "+" : ""}{fmt(res.roi)}%</b></span>
       <span>Просадка: <b className="text-zinc-100">{fmt(res.max_dd)}%</b></span>
       {applied && <span className="col-span-full text-[10px] text-[#00E676]">Показаны включённые настройки канала{changed ? " · по новой истории есть другой вариант — нажмите «Обновить»" : ""}</span>}

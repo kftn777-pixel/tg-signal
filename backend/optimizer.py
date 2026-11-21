@@ -18,12 +18,24 @@ GRID = {
 }
 
 
-def simulate(outs: list, payout: float, pct: float, mult: float, steps: int, stop: float, streak_lim: int) -> dict:
+BLOCK_H = [1, 2, 4, 8, 12, 24]
+
+
+def _ts(x) -> float:
+    return datetime.fromisoformat(x).timestamp()
+
+
+def simulate(outs: list, payout: float, pct: float, mult: float, steps: int, stop: float, streak_lim: int, block_h=None) -> dict:
     bal, peak, dd, step, streak, day, day_pnl, halted, n = START, START, 0.0, 0, 0, None, 0.0, False, 0
-    day_start = START
-    for d, res in outs:
+    day_start, until = START, 0.0
+    for d, res, *rest in outs:
+        ts = _ts(rest[0]) if block_h and rest else None
         if d != day:
-            day, day_pnl, halted, streak, day_start = d, 0.0, False, 0, bal
+            day, day_pnl, halted, day_start = d, 0.0, False, bal
+            if not ts:
+                streak = 0
+        if ts and ts < until:
+            continue
         if halted or bal < 1:
             continue
         stake = min(bal, bal * pct / 100 * (mult ** step if mult > 1 else 1))
@@ -39,14 +51,19 @@ def simulate(outs: list, payout: float, pct: float, mult: float, steps: int, sto
         day_pnl += pnl
         peak = max(peak, bal)
         dd = max(dd, (peak - bal) / peak * 100)
-        if streak >= streak_lim or day_pnl <= -day_start * stop / 100:
+        if day_pnl <= -day_start * stop / 100:
             halted = True
+        if streak >= streak_lim:
+            if ts:
+                until, streak = ts + block_h * 3600, 0
+            else:
+                halted = True
     return {"profit": round(bal - START, 2), "roi": round((bal - START) / START * 100, 2), "max_dd": round(dd, 2), "trades": n}
 
 
 def max_loss_streak(outs: list) -> int:
     best = cur = 0
-    for _, r in outs:
+    for _, r, *_ in outs:
         cur = cur + 1 if r == "loss" else 0
         best = max(best, cur)
     return best
@@ -66,7 +83,19 @@ def optimize(outs: list, payout: float):
         score = r["profit"] / (1 + r["max_dd"] / 10)
         if not best or score > best[0]:
             best = (score, {"pct": pct, "mult": mult, "steps": steps, "stop": stop, "streak": streak}, r)
-    return best
+    return tune_block(outs, payout, best) if best else None
+
+
+def tune_block(outs: list, payout: float, best: tuple) -> tuple:
+    """Pick how many hours to block all channels after the loss streak, for the best found parameters."""
+    _, p, _ = best
+    top = None
+    for h in BLOCK_H:
+        r = simulate(outs, payout, p["pct"], p["mult"], p["steps"], p["stop"], p["streak"], h)
+        score = r["profit"] / (1 + r["max_dd"] / 10)
+        if r["max_dd"] <= 35 and (not top or score > top[0]):
+            top = (score, {**p, "block_h": h}, r)
+    return top or (best[0], {**p, "block_h": 24}, best[2])
 
 
 async def channel_outcomes(chan_id) -> tuple:
@@ -78,7 +107,7 @@ async def channel_outcomes(chan_id) -> tuple:
         if key in seen:
             continue
         seen.add(key)
-        outs.append((r["opened_at"][:10], r["result"]))
+        outs.append((r["opened_at"][:10], r["result"], r["opened_at"]))
         pays.append(r.get("payout") or 85)
         overlaps += 1 if r.get("overlap") else 0
     return outs, (sum(pays) / len(pays) / 100 if pays else 0.85), overlaps
@@ -86,7 +115,7 @@ async def channel_outcomes(chan_id) -> tuple:
 
 def to_preset(p: dict, uses_overlaps: bool) -> dict:
     mg = p["mult"] > 1 and p["steps"] > 0
-    preset = {"percent": p["pct"], "mg_multiplier": p["mult"] if mg else 2.0, "max_loss_streak": p["streak"], "daily_stop_pct": p["stop"]}
+    preset = {"percent": p["pct"], "mg_multiplier": p["mult"] if mg else 2.0, "max_loss_streak": p["streak"], "daily_stop_pct": p["stop"], "loss_block_hours": p.get("block_h", 24)}
     if mg and uses_overlaps:
         preset.update(strategy="percent", max_overlaps=p["steps"])
     elif mg:
@@ -135,7 +164,7 @@ async def apply(body: ApplyIn, u: dict = Depends(get_current_user)):
                 found = True
                 c["preset_enabled"] = body.enabled
                 if body.preset is not None:
-                    allowed = {"strategy", "percent", "mg_multiplier", "mg_max_steps", "mg_base_pct", "max_overlaps", "max_loss_streak", "daily_stop_pct"}
+                    allowed = {"strategy", "percent", "mg_multiplier", "mg_max_steps", "mg_base_pct", "max_overlaps", "max_loss_streak", "daily_stop_pct", "loss_block_hours"}
                     c["preset"] = {k: v for k, v in body.preset.items() if k in allowed}
     if not found:
         raise HTTPException(404, "Канал не найден")

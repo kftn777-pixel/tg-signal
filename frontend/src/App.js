@@ -13,6 +13,9 @@ import StatsPage from "@/pages/StatsPage";
 import SpecialPage from "@/pages/SpecialPage";
 import LogsPage from "@/pages/LogsPage";
 import ListenPage from "@/pages/ListenPage";
+import HelpPage from "@/pages/HelpPage";
+import HelpWidget from "@/components/help/HelpWidget";
+import HoverHint from "@/components/help/HoverHint";
 
 function Protected({ children, admin }) {
   const { user } = useAuth();
@@ -24,9 +27,12 @@ function Protected({ children, admin }) {
 
 function AppRouter() {
   const location = useLocation();
-  const { lang } = useAuth();
+  const { lang, user } = useAuth();
   if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
+    <>
+    {user && <HelpWidget />}
+    {user && <HoverHint />}
     <Routes key={lang}>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Protected><Dashboard /></Protected>} />
@@ -37,9 +43,11 @@ function AppRouter() {
       <Route path="/special" element={<Protected><SpecialPage /></Protected>} />
       <Route path="/logs" element={<Protected><LogsPage /></Protected>} />
       <Route path="/support" element={<Protected><SupportPage /></Protected>} />
+      <Route path="/help" element={<Protected><HelpPage /></Protected>} />
       <Route path="/admin" element={<Protected admin><AdminPage /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }
 

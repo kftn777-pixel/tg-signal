@@ -539,15 +539,36 @@ async def daily_guard(uid: str, s: dict):
     return None
 
 
+def block_active(s: dict):
+    b = s.get("loss_block") or {}
+    return b if b.get("until") and b["until"] > iso() else None
+
+
+async def check_streak(uid: str, ch, s: dict) -> None:
+    """N losses in a row on one channel → all channels blocked for loss_block_hours (s = channel's effective settings)."""
+    n = s.get("manual_stop_losses") if manual(s, ch) else s.get("max_loss_streak")
+    if not ch or not n:
+        return
+    cur = await get_settings(uid)
+    since = dict(cur.get("streak_since") or {})
+    rows = await db.trades.find({"user_id": uid, "kind": "pocket", "channel_id": ch["id"], "status": "closed", "opened_at": {"$gt": since.get(str(ch["id"]), "")}},
+                                {"_id": 0, "result": 1}).sort("opened_at", -1).to_list(n)
+    if len(rows) < n or any(r["result"] != "loss" for r in rows):
+        return
+    hours = float(s.get("loss_block_hours") or 24)
+    t = now()
+    since[str(ch["id"])] = iso(t)
+    block = {"at": iso(t), "until": iso(t + timedelta(hours=hours)), "hours": hours, "n": n, "channel_id": str(ch["id"]), "title": ch.get("title"), "unlocked": []}
+    await update_settings(uid, {"loss_block": block, "streak_since": since})
+    await send_tg(uid, f"⛔ Pocket Option: торговля по всем каналам заблокирована на {hours:g} ч — {n} проигрышей подряд в «{ch.get('title')}». Разблокировать — красной кнопкой на панели «Автоторговля».")
+
+
 async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: bool = False):
-    n = s.get("manual_stop_losses") if by_hand else s.get("max_loss_streak")
-    if chan_id is None or not (n or s.get("daily_stop_pct")):
+    if chan_id is None or not s.get("daily_stop_pct"):
         return None
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = await db.trades.find({"user_id": uid, "kind": "pocket", "channel_id": chan_id, "status": "closed",
-                                 "opened_at": {"$gte": iso(start)}}, {"_id": 0, "result": 1, "profit": 1}).sort("opened_at", -1).to_list(500)
-    if n and len(rows) >= n and all(r["result"] == "loss" for r in rows[:n]):
-        return f"канал на паузе до завтра: {n} проигрышей подряд"
+                                 "opened_at": {"$gte": iso(start)}}, {"_id": 0, "result": 1, "profit": 1}).to_list(500)
     pct = s.get("daily_stop_pct")
     if pct and sum(r["profit"] or 0 for r in rows) <= -balance * pct / 100:
         return f"канал на паузе до завтра: убыток за день ≥ {pct}% депозита"
@@ -571,6 +592,10 @@ async def run_real(ctx: dict, p: dict, s: dict):
         return "Pocket Option: нужна подписка"
     if not po.connected:
         return "Pocket Option: не подключен"
+    await check_streak(uid, ctx["ch"], s)
+    blk = block_active(await get_settings(uid))
+    if blk and str(ctx["channel_id"]) not in blk.get("unlocked", []):
+        return f"Pocket Option: все каналы на паузе ({blk['n']} проигрышей подряд в «{blk['title']}») — разблокировка кнопкой или через {blk['hours']:g} ч"
     guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance(), manual(s, ctx["ch"]))
     if guard:
         return f"Pocket Option: {guard}"
@@ -621,6 +646,8 @@ async def run_real(ctx: dict, p: dict, s: dict):
     profit = round(float(r.get("profit", 0)), 2)
     res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
     await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+    if res == "loss":
+        await check_streak(uid, ctx["ch"], s)
     if s["notify_pocket"]:
         await notify_pocket(uid, {**t, "result": res, "profit": profit}, balance + profit)
     if s["strategy"] == "martingale":

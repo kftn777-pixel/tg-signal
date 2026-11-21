@@ -32,7 +32,7 @@ async def build_report(uid: str, s: dict, day_start_iso: str) -> str:
             if best:
                 _, prm, res = best
                 pr = to_preset(prm, overlaps > 0)
-                line += (f"\n  совет (по истории всех пользователей): ставка {pr['percent']}% · ×{prm['mult']} · шагов {prm['steps']} · стоп −{prm['stop']}% · пауза {prm['streak']} LOSS"
+                line += (f"\n  совет (по истории всех пользователей): ставка {pr['percent']}% · ×{prm['mult']} · шагов {prm['steps']} · стоп −{prm['stop']}% · пауза {prm['streak']} LOSS → блок {prm.get('block_h', 24)} ч"
                          f" → прогноз {res['roi']:+.2f}%, просадка {res['max_dd']:.1f}%")
                 if res["profit"] < 0:
                     line += "\n  ⚠️ на истории убыточен — стоит выключить ставки"

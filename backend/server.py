@@ -76,6 +76,8 @@ class SettingsIn(BaseModel):
     default_expiry: Optional[int] = Field(None, ge=5)
     priority: Optional[str] = Field(None, pattern="^(signal|manual)$")
     manual_stop_losses: Optional[int] = Field(None, ge=0, le=20)
+    max_loss_streak: Optional[int] = Field(None, ge=0, le=20)
+    loss_block_hours: Optional[float] = Field(None, ge=0.25, le=168)
     signal_tz: Optional[str] = None
     virtual_start_balance: Optional[float] = Field(None, ge=1)
     virtual_payout: Optional[int] = Field(None, ge=1, le=100)
@@ -175,6 +177,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
+        "loss_block": engine.block_active(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", [])],
     }
 
 
@@ -401,6 +404,27 @@ async def po_test_trade(u: dict = Depends(get_current_user)):
     return {"ok": True, "trade_id": tid, "account": po.account}
 
 
+class UnlockIn(BaseModel):
+    channel_id: Optional[str] = None
+
+
+@api.post("/bot/unlock")
+async def bot_unlock(body: UnlockIn, u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    s = await get_settings(uid)
+    since, t = dict(s.get("streak_since") or {}), iso()
+    if body.channel_id:
+        b = dict(s.get("loss_block") or {})
+        b["unlocked"] = sorted({*b.get("unlocked", []), body.channel_id})
+        since[body.channel_id] = t
+        await update_settings(uid, {"loss_block": b or None, "streak_since": since})
+    else:
+        for c in s["tg_channels"] + s.get("yt_channels", []):
+            since[str(c["id"])] = t
+        await update_settings(uid, {"loss_block": None, "streak_since": since})
+    return {"ok": True, "loss_block": engine.block_active(await get_settings(uid))}
+
+
 @api.post("/bot/auto-trade")
 async def bot_toggle(body: ToggleIn, u: dict = Depends(get_current_user)):
     await update_settings(uid_of(u), {"auto_trade": body.enabled})
@@ -617,6 +641,8 @@ app.include_router(journal_router)
 app.include_router(volatility_router)
 app.include_router(special_router)
 app.include_router(elog.router)
+import assistant  # noqa: E402
+app.include_router(assistant.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),

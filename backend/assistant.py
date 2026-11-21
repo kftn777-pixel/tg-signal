@@ -1,0 +1,193 @@
+"""Внутренний ИИ-справочник: знает устройство сайта и каждый раз заново изучает историю пользователя."""
+import os
+import time
+import uuid
+from collections import defaultdict
+from datetime import timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+from auth import get_current_user
+from db import db, get_settings, iso, now
+
+router = APIRouter(prefix="/api/assistant")
+
+KB = """
+САЙТ: бот читает сигналы из Telegram-каналов и YouTube-эфиров (голос, чат, видео) и ставит сделки в Pocket Option (Demo/Real).
+РАЗДЕЛЫ:
+- Панель: Telegram (вход по QR/коду, выбор каналов), YouTube (каналы, «видео», cookies), Pocket Option (SSID Demo/Real, подключение, баланс), Управление ботом, лента сигналов, сделки, демо-стратегии, волатильность, подбор настроек.
+- Pocket Option: SSID берётся из F12 → Network → WS → сообщение 42["auth",...]; сохраняется один раз отдельно для Demo и Real. Если сессия PO закончилась — вставить новый SSID.
+- Управление ботом: «Автоторговля» — главный выключатель реальных ставок. Круглая красная кнопка рядом мигает, когда сработала блокировка по серии проигрышей; показывает таймер; нажатие снимает блок со всех каналов и начинает счёт проигрышей заново; в списке под ней можно разблокировать каналы по одному.
+  «Блок всех каналов после N LOSS подряд» (0 — выкл) и «Время блокировки, ч» — общие; для канала с включёнными автонастройками берутся его значения (подбираются по истории).
+  «Тестовая ставка 100» — EURUSD OTC ▲ 1 мин на подключённый счёт, не влияет на статистику.
+  Стратегии: Фикс. сумма, % от баланса, Мартингейл (база, множитель, шагов). Перекрытие — ставка-догон после проигрыша по сигналу «перекрытие», «Перекрытий подряд» ограничивает их число.
+  Лимиты: сделок/день, убыток/день; автовыключение канала при WR ниже порога по последним N сигналам.
+  Приоритет: «условия из сигнала» (экспирация/время/множитель из сигнала) или «ручные настройки» (свои значения; тогда «Стоп канала после N проигрышей»).
+  Отчёт: ежедневно в «Избранное» Telegram в указанный час; отдельным сообщением — спецпроекты.
+- Демо (виртуальные счета): каждый сигнал параллельно отыгрывается всеми стратегиями на виртуальных $50 000 — по ним видно, что работает.
+- Волатильность: на каждой сделке пишется ширина Боллинджера (BBW) и ATR; бот ищет уровень, выше которого винрейт падает (красная зона). Переключатели: пропуск сигнала целиком при красной цифре; не ставить реально в зоне серий проигрышей. Шапка рынков: Forex/Акции/Крипто красный/зелёный.
+- Подбор настроек по истории: оптимизатор перебирает % ставки, множитель, шаги, стоп-день, паузу после N LOSS и время блокировки, просадка ≤35%. Тумблер «вкл» у канала применяет найденные настройки к этому каналу.
+- Расписание канала: часы, когда канал торгует.
+- Сверка с трейдером: бот сравнивает свои итоги с отчётами трейдера (плюс/минус) в канале.
+- Слушать эфир (/listen): вкладка браузера слушает звук/микрофон YouTube-эфира и распознаёт сигналы; канал должен быть добавлен и быть в эфире (LIVE).
+- Спецпроекты: быстрое копирование сделок трейдера с экрана эфира 1:1 по доле депозита, свой счёт и учёт. Рамка — область экрана со сделками; в Chrome захват привязан к окну эфира. Разворот (копировать/наоборот/авто по задержке), «Пропуск по σ» — не копировать в красной зоне волатильности.
+- Статистика: WR по каналам, парам, часам, сериям проигрышей. Рейтинг: каналы по всем пользователям. Подписка: оплата криптой. Поддержка: чат с админом.
+"""
+
+SYS = ("Ты — встроенный помощник сайта автоторговли по сигналам. Отвечай на языке вопроса, коротко и по делу (до 150 слов, списки при необходимости). "
+       "Опирайся на СПРАВОЧНИК и на АНАЛИТИКУ ИСТОРИИ пользователя ниже; цифры бери только из аналитики, не выдумывай. "
+       "Когда даёшь рекомендации по стратегиям и настройкам — ссылайся на конкретные цифры истории и предупреждай, если выборка мала (<30 сделок). "
+       "Не обещай прибыль. Если не знаешь — так и скажи.\n\nСПРАВОЧНИК:\n" + KB)
+
+
+def _agg(rows: list) -> dict:
+    d = [r for r in rows if r.get("result") in ("win", "loss")]
+    w = sum(r["result"] == "win" for r in d)
+    return {"n": len(d), "wr": round(w / len(d) * 100, 1) if d else None, "pl": round(sum(r.get("profit") or 0 for r in rows), 2)}
+
+
+def _fmt(name: str, a: dict) -> str:
+    return f"{name}: {a['n']} сд, WR {a['wr'] if a['wr'] is not None else '—'}%, P/L {a['pl']:+}"
+
+
+async def snapshot(uid: str) -> str:
+    s = await get_settings(uid)
+    since = iso(now() - timedelta(days=30))
+    rows = await db.trades.find({"user_id": uid, "status": "closed", "opened_at": {"$gte": since}, "kind": {"$in": ["virtual", "pocket", "special"]}},
+                                {"_id": 0, "kind": 1, "strategy": 1, "channel_id": 1, "result": 1, "profit": 1, "expiry_seconds": 1, "overlap": 1,
+                                 "vol_blocked": 1, "vol": 1, "opened_at": 1, "asset": 1, "project_id": 1}).to_list(30000)
+    names = {str(c["id"]): c.get("title") for c in s["tg_channels"] + s.get("yt_channels", [])}
+    vt = [r for r in rows if r["kind"] == "virtual"]
+    po = [r for r in rows if r["kind"] == "pocket"]
+    out = [f"Текущие настройки: стратегия {s['strategy']}, автоторговля {'вкл' if s['auto_trade'] else 'выкл'}, фикс ${s['fixed_amount']}, {s['percent']}% баланса, "
+           f"мартин база {s['mg_base']} ×{s['mg_multiplier']} шагов {s['mg_max_steps']}, экспирация {s['default_expiry']}с, лимит сделок {s['max_trades_per_day']}, "
+           f"лимит убытка ${s['max_daily_loss']}, блок после {s.get('max_loss_streak') or 0} LOSS на {s.get('loss_block_hours', 24)} ч, приоритет {s.get('priority')}, "
+           f"фильтр волатильности {'вкл' if s.get('vol_filter') else 'выкл'}, пропуск красной σ {'вкл' if s.get('red_skip') else 'выкл'}.",
+           "ИСТОРИЯ ЗА 30 ДНЕЙ:", _fmt("Pocket Option реально", _agg(po))]
+    by = defaultdict(list)
+    for r in vt:
+        by[r.get("strategy")].append(r)
+    out.append("Демо по стратегиям (одни и те же сигналы): " + "; ".join(_fmt(k, _agg(v)) for k, v in by.items()))
+    ch = defaultdict(list)
+    for r in vt:
+        if r.get("strategy") == "fixed" and not r.get("overlap"):
+            ch[str(r.get("channel_id"))].append(r)
+    top = sorted(ch.items(), key=lambda kv: -len(kv[1]))[:12]
+    out.append("Каналы (демо, фикс., без перекрытий): " + "; ".join(_fmt(names.get(k, k), _agg(v)) for k, v in top))
+    pch = defaultdict(list)
+    for r in po:
+        pch[str(r.get("channel_id"))].append(r)
+    if pch:
+        out.append("Каналы реально: " + "; ".join(_fmt(names.get(k, k), _agg(v)) for k, v in pch.items()))
+    fx = [r for r in vt if r.get("strategy") == "fixed"]
+    ov = [r for r in fx if r.get("overlap")]
+    if ov:
+        out.append("Влияние перекрытий: " + _fmt("сигналы-перекрытия", _agg(ov)) + "; " + _fmt("обычные", _agg([r for r in fx if not r.get("overlap")])))
+    ex = defaultdict(list)
+    for r in fx:
+        e = r.get("expiry_seconds") or 0
+        ex["≤60с" if e <= 60 else "≤180с" if e <= 180 else ">180с"].append(r)
+    out.append("Влияние экспирации: " + "; ".join(_fmt(k, _agg(v)) for k, v in ex.items()))
+    red = [r for r in fx if (r.get("vol") or {}).get("danger") is True or r.get("vol_blocked")]
+    if red:
+        out.append("Влияние волатильности: " + _fmt("красная зона", _agg(red)) + "; " + _fmt("остальные", _agg([r for r in fx if r not in red])))
+    hrs = defaultdict(list)
+    for r in fx:
+        hrs[int(r["opened_at"][11:13])].append(r)
+    good = sorted(((h, _agg(v)) for h, v in hrs.items() if len(v) >= 10), key=lambda x: x[1]["wr"] or 0)
+    if good:
+        out.append("Часы UTC — худшие: " + ", ".join(f"{h}ч WR {a['wr']}%" for h, a in good[:3]) + "; лучшие: " + ", ".join(f"{h}ч WR {a['wr']}%" for h, a in good[-3:]))
+    sp = [r for r in rows if r["kind"] == "special"]
+    if sp:
+        out.append(_fmt("Спецпроекты", _agg(sp)))
+    try:
+        from optimizer import recommendations
+        recs = await recommendations({"user_id": uid})
+        lines = []
+        for r in recs:
+            rec = r.get("recommendation")
+            if rec:
+                p, res = rec["params"], rec["result"]
+                lines.append(f"{r['title']}: ист.{r['history']} WR {r['winrate']}% → {p['pct']}% ×{p['mult']} шагов {p['steps']} стоп {p['stop']}% пауза {p['streak']} LOSS блок {p.get('block_h', 24)}ч, "
+                             f"прогноз {res['roi']:+}% просадка {res['max_dd']}%{' (настройки канала включены)' if r['preset_enabled'] else ''}")
+        if lines:
+            out.append("Оптимизатор по каналам: " + "; ".join(lines))
+    except Exception:
+        pass
+    b = s.get("loss_block") or {}
+    if b.get("until") and b["until"] > iso():
+        out.append(f"СЕЙЧАС торговля заблокирована до {b['until'][:16]} UTC: {b['n']} LOSS подряд в «{b['title']}».")
+    fb = await db.assistant_msgs.find({"user_id": uid, "good": False}, {"_id": 0, "q": 1}).sort("ts", -1).to_list(5)
+    if fb:
+        out.append("Пользователь отметил как бесполезные ответы на вопросы: " + " | ".join(f["q"][:80] for f in fb) + " — отвечай на такие точнее.")
+    return "\n".join(out)
+
+
+_snap: dict = {}
+
+
+async def cached_snapshot(uid: str) -> str:
+    t, txt = _snap.get(uid, (0, ""))
+    if time.time() - t > 120:
+        txt = await snapshot(uid)
+        _snap[uid] = (time.time(), txt)
+    return txt
+
+
+async def ask(uid: str, session_id: str, text: str, page: str = "") -> str:
+    hist = await db.assistant_msgs.find({"user_id": uid, "session_id": session_id}, {"_id": 0, "q": 1, "a": 1}).sort("ts", -1).to_list(6)
+    prev = "\n".join(f"Пользователь: {h['q']}\nПомощник: {h['a']}" for h in reversed(hist))
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"help-{session_id}",
+                   system_message=SYS + "\n\nАНАЛИТИКА ИСТОРИИ ПОЛЬЗОВАТЕЛЯ (обновляется постоянно):\n" + await cached_snapshot(uid)).with_model("openai", "gpt-5.4-mini")
+    msg = (f"Предыдущий диалог:\n{prev}\n\n" if prev else "") + (f"[Пользователь на странице {page}]\n" if page else "") + text
+    return (await chat.send_message(UserMessage(text=msg))).strip()
+
+
+class ChatIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=2000)
+    page: Optional[str] = Field(None, max_length=100)
+
+
+@router.post("/chat")
+async def chat(body: ChatIn, u: dict = Depends(get_current_user)):
+    a = await ask(u["user_id"], body.session_id, body.message, body.page or "")
+    m = {"id": str(uuid.uuid4()), "user_id": u["user_id"], "session_id": body.session_id, "q": body.message, "a": a, "page": body.page, "good": None, "ts": iso()}
+    await db.assistant_msgs.insert_one(dict(m))
+    m.pop("user_id")
+    return m
+
+
+@router.get("/history")
+async def history(session_id: str, u: dict = Depends(get_current_user)):
+    return await db.assistant_msgs.find({"user_id": u["user_id"], "session_id": session_id}, {"_id": 0, "user_id": 0}).sort("ts", 1).to_list(100)
+
+
+class FeedbackIn(BaseModel):
+    id: str
+    good: bool
+
+
+@router.post("/feedback")
+async def feedback(body: FeedbackIn, u: dict = Depends(get_current_user)):
+    await db.assistant_msgs.update_one({"id": body.id, "user_id": u["user_id"]}, {"$set": {"good": body.good}})
+    return {"ok": True}
+
+
+_ins: dict = {}
+
+
+@router.get("/insights")
+async def insights(refresh: bool = False, u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    if not refresh and uid in _ins and time.time() - _ins[uid]["t"] < 3600:
+        return _ins[uid]
+    _snap.pop(uid, None)
+    q = ("Разбери мою историю: 1) что работает, 2) что не работает, 3) рекомендации по каждой стратегии, 4) как влияет каждая настройка "
+         "(перекрытия, экспирация, волатильность, часы, блок после серии) — с цифрами. Формат: короткие разделы с заголовками и пунктами.")
+    d = {"text": await ask(uid, f"insights-{uuid.uuid4()}", q), "t": time.time(), "at": iso()}
+    _ins[uid] = d
+    return d
