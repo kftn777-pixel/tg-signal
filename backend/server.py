@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 import logging
 import os
 import re
@@ -371,6 +372,33 @@ async def po_disconnect(u: dict = Depends(get_current_user)):
     await po_for(uid_of(u)).disconnect()
     await update_settings(uid_of(u), {"po_autoconnect": False})
     return {"ok": True}
+
+
+async def _close_test(uid: str, po, tid: str, rid: str) -> None:
+    try:
+        r = await po.check_win(tid, 150)
+        profit = round(float(r.get("profit", 0)), 2)
+        res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
+        await db.trades.update_one({"id": rid}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+    except Exception as e:
+        await db.trades.update_one({"id": rid}, {"$set": {"status": "error", "error": str(e)[:300], "closed_at": iso()}})
+
+
+@api.post("/pocket/test-trade")
+async def po_test_trade(u: dict = Depends(get_current_user)):
+    uid = uid_of(u)
+    po = po_for(uid)
+    if not po.connected:
+        raise HTTPException(400, "Pocket Option не подключён")
+    try:
+        tid = await po.place("EURUSD_otc", "call", 100, 60)
+    except Exception as e:
+        raise HTTPException(400, f"Pocket Option отклонил ставку: {e}")
+    rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "test", "account": po.account, "asset": "EURUSD_otc", "direction": "call",
+           "amount": 100, "expiry_seconds": 60, "po_trade_id": tid, "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None}
+    await db.trades.insert_one(dict(rec))
+    asyncio.create_task(_close_test(uid, po, tid, rec["id"]))
+    return {"ok": True, "trade_id": tid, "account": po.account}
 
 
 @api.post("/bot/auto-trade")

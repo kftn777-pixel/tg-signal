@@ -36,6 +36,22 @@ function PriorityBox({ f, set }) {
   );
 }
 
+function TestTrade({ status }) {
+  const [busy, setBusy] = useState(false);
+  const real = status?.pocket?.account === "real";
+  const go = async () => {
+    if (real && !window.confirm("Подключён РЕАЛЬНЫЙ счёт. Поставить 100 реальными деньгами (EURUSD OTC ▲ 1 мин)?")) return;
+    setBusy(true);
+    await call(() => api.post("/pocket/test-trade"), "Тестовая ставка 100 размещена: EURUSD OTC ▲ 1 мин");
+    setBusy(false);
+  };
+  return (
+    <Button data-testid="test-trade-btn" disabled={busy} onClick={go} className={`h-8 rounded-sm border bg-transparent text-xs hover:bg-zinc-800 ${real ? "border-[#FF3B30] text-[#FF3B30]" : "border-zinc-800 text-zinc-200"}`}>
+      {busy ? "размещаю…" : `Тестовая ставка 100 · EURUSD OTC ▲ 1 мин${real ? " (REAL)" : ""}`}
+    </Button>
+  );
+}
+
 export default function BotPanel({ status, settings, refresh }) {
   const [f, setF] = useState({});
   const loaded = useRef(false);
@@ -67,6 +83,7 @@ export default function BotPanel({ status, settings, refresh }) {
           </div>
           <Switch data-testid="auto-trade-switch" checked={auto} onCheckedChange={toggle} className="data-[state=checked]:bg-[#00E676]" />
         </div>
+        <TestTrade status={status} />
         <PriorityBox f={f} set={set} />
         <Field label="Стратегия для Pocket Option">
           <Select value={f.strategy} onValueChange={(v) => set("strategy", v)}>
