@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Unlock } from "lucide-react";
 import { api, call } from "@/lib/api";
 
+const plural = (n) => (n % 10 === 1 && n % 100 !== 11 ? "проигрыш" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "проигрыша" : "проигрышей");
+
 const left = (until) => {
   const s = Math.max(0, Math.floor((new Date(until) - Date.now()) / 1000));
   return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((x) => String(x).padStart(2, "0")).join(":");
@@ -41,7 +43,7 @@ export function LossBlockInfo({ block, channels, refresh }) {
   const one = async (id) => { if (await call(() => api.post("/bot/unlock", { channel_id: id }), "Канал разблокирован")) refresh(); };
   return (
     <div data-testid="loss-block-info" className="border border-[#FF3B30]/50 bg-[#FF3B30]/5 p-2 flex flex-col gap-1 text-[11px]">
-      <div className="text-[#FF3B30] font-semibold">Все каналы на паузе: {block.n} проигрышей подряд в «{block.title}» · блок {block.hours} ч, осталось {left(block.until)}</div>
+      <div className="text-[#FF3B30] font-semibold">Все каналы на паузе: {block.n} {plural(block.n)} подряд в «{block.title}» · блок {block.hours} ч, осталось {left(block.until)}</div>
       <div className="max-h-40 overflow-y-auto flex flex-col gap-1 pr-1">
       {(channels || []).map((c) => (
         <div key={c.id} className="flex items-center justify-between gap-2">

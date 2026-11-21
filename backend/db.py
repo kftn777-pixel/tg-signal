@@ -39,6 +39,7 @@ DEFAULT_SETTINGS = {
     "vol_filter": False,
     "red_skip": True,
     "auto_disable_min": 20,
+    "auto_disable_manual": False,
     "daily_report": True,
     "report_hour": 21,
     "last_report_date": "",

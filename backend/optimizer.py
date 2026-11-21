@@ -113,6 +113,59 @@ async def channel_outcomes(chan_id) -> tuple:
     return outs, (sum(pays) / len(pays) / 100 if pays else 0.85), overlaps
 
 
+AD_WR = [0, 30, 35, 40, 45, 50, 55]
+AD_N = [10, 15, 20, 30, 40, 50]
+
+
+def disable_pnl(outs: list, payout: float, wr: float, n: int) -> list:
+    """(ts, pnl) of $1 fixed trades a channel takes until its rolling WR over the last n signals drops below wr (then it is switched off)."""
+    out, last = [], []
+    for _, res, *rest in outs:
+        if res not in ("win", "loss"):
+            continue
+        out.append((rest[0] if rest else "", payout if res == "win" else -1.0))
+        last.append(res == "win")
+        if wr and len(last) >= n and sum(last[-n:]) / n * 100 < wr:
+            break
+    return out
+
+
+def stability(pnls: list) -> dict:
+    """Profit, max drawdown and straightness (R²) of the equity curve."""
+    eq, bal, peak, dd = [], 0.0, 0.0, 0.0
+    for _, x in sorted(pnls, key=lambda t: t[0]):
+        bal += x
+        peak = max(peak, bal)
+        dd = max(dd, peak - bal)
+        eq.append(bal)
+    k = len(eq)
+    if k < 3:
+        return {"profit": round(bal, 2), "dd": round(dd, 2), "r2": 0.0, "trades": k, "score": 0.0}
+    mx, my = (k - 1) / 2, sum(eq) / k
+    sxy = sum((i - mx) * (y - my) for i, y in enumerate(eq))
+    sxx = sum((i - mx) ** 2 for i in range(k))
+    syy = sum((y - my) ** 2 for y in eq) or 1e-9
+    r2 = (sxy * sxy / (sxx * syy)) if sxy > 0 else 0.0
+    score = bal * r2 / (1 + dd) if bal > 0 else bal / (1 + dd)
+    return {"profit": round(bal, 2), "dd": round(dd, 2), "r2": round(r2, 3), "trades": k, "score": score}
+
+
+def tune_disable(chans: list) -> Optional[dict]:
+    """chans = [(outs, payout)]; best (wr, n) for the most stable combined profit growth. None when history < 30."""
+    if sum(sum(o[1] in ("win", "loss") for o in outs) for outs, _ in chans) < 30:
+        return None
+    base = stability([x for outs, pay in chans for x in disable_pnl(outs, pay, 0, 1)])
+    best = None
+    for wr, n in product(AD_WR, AD_N):
+        if wr == 0 and n != AD_N[0]:
+            continue
+        r = stability([x for outs, pay in chans for x in disable_pnl(outs, pay, wr, n)])
+        if not best or r["score"] > best["score"] + 1e-9:
+            best = {**r, "wr": wr, "n": n if wr else 20}
+    best["base_profit"], best["base_dd"], best["base_r2"] = base["profit"], base["dd"], base["r2"]
+    return best
+
+
 def to_preset(p: dict, uses_overlaps: bool) -> dict:
     mg = p["mult"] > 1 and p["steps"] > 0
     preset = {"percent": p["pct"], "mg_multiplier": p["mult"] if mg else 2.0, "max_loss_streak": p["streak"], "daily_stop_pct": p["stop"], "loss_block_hours": p.get("block_h", 24)}
@@ -142,6 +195,10 @@ async def recommendations(u: dict = Depends(get_current_user)):
             if best:
                 _, p, r = best
                 item["recommendation"] = {"params": p, "result": r, "preset": to_preset(p, overlaps > 0)}
+                ad = tune_disable([(outs, payout)])
+                if ad:
+                    item["recommendation"]["disable"] = ad
+                    item["recommendation"]["preset"].update(auto_disable_wr=ad["wr"], auto_disable_min=ad["n"])
             item["baseline"] = simulate(outs, payout, 1, 1.0, 0, 100, 10 ** 6)
         out.append(item)
     return out
@@ -164,9 +221,62 @@ async def apply(body: ApplyIn, u: dict = Depends(get_current_user)):
                 found = True
                 c["preset_enabled"] = body.enabled
                 if body.preset is not None:
-                    allowed = {"strategy", "percent", "mg_multiplier", "mg_max_steps", "mg_base_pct", "max_overlaps", "max_loss_streak", "daily_stop_pct", "loss_block_hours"}
+                    allowed = {"strategy", "percent", "mg_multiplier", "mg_max_steps", "mg_base_pct", "max_overlaps", "max_loss_streak", "daily_stop_pct", "loss_block_hours", "auto_disable_wr", "auto_disable_min"}
                     c["preset"] = {k: v for k, v in body.preset.items() if k in allowed}
     if not found:
         raise HTTPException(404, "Канал не найден")
     await update_settings(uid, {"tg_channels": s["tg_channels"], "yt_channels": s.get("yt_channels", [])})
     return {"ok": True}
+
+
+async def autotune(uid: str) -> dict:
+    """Recompute auto-disable (WR %, last N) from history: global value + per-channel value inside enabled presets."""
+    import asyncio
+    from db import iso
+    s = await get_settings(uid)
+    chans, per = [], {}
+    for ch in s["tg_channels"] + s.get("yt_channels", []):
+        outs, payout, _ = await channel_outcomes(ch["id"])
+        chans.append((outs, payout))
+        per[str(ch["id"])] = (outs, payout)
+    best = await asyncio.to_thread(tune_disable, chans)
+    upd = {"auto_disable_tuned_at": iso()}
+    if best:
+        best = {k: v for k, v in best.items() if k != "score"}
+        upd["auto_disable_rec"] = {**best, "at": iso()}
+        if not s.get("auto_disable_manual"):
+            upd["auto_disable_wr"], upd["auto_disable_min"] = best["wr"], best["n"]
+    changed = False
+    for key in ("tg_channels", "yt_channels"):
+        for c in s.get(key, []):
+            if c.get("preset_enabled") and c.get("preset") and not s.get("auto_disable_manual"):
+                ad = await asyncio.to_thread(tune_disable, [per[str(c["id"])]])
+                if ad:
+                    c["preset"].update(auto_disable_wr=ad["wr"], auto_disable_min=ad["n"])
+                    changed = True
+    if changed:
+        upd["tg_channels"], upd["yt_channels"] = s["tg_channels"], s.get("yt_channels", [])
+    await update_settings(uid, upd)
+    return upd.get("auto_disable_rec") or {}
+
+
+@router.post("/autotune")
+async def autotune_now(u: dict = Depends(get_current_user)):
+    rec = await autotune(u["user_id"])
+    s = await get_settings(u["user_id"])
+    return {"rec": rec, "auto_disable_wr": s["auto_disable_wr"], "auto_disable_min": s["auto_disable_min"], "manual": bool(s.get("auto_disable_manual"))}
+
+
+async def autotune_loop() -> None:
+    import asyncio
+    import logging
+    from datetime import timedelta
+    from db import iso, now
+    while True:
+        try:
+            cutoff = iso(now() - timedelta(hours=1))
+            async for d in db.settings.find({"$or": [{"auto_disable_tuned_at": {"$lt": cutoff}}, {"auto_disable_tuned_at": {"$exists": False}}]}, {"_id": 1}):
+                await autotune(d["_id"])
+        except Exception as e:
+            logging.getLogger(__name__).warning("autotune loop: %s", e)
+        await asyncio.sleep(300)

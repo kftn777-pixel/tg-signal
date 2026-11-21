@@ -417,8 +417,9 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     await set_signal(sig_id, status="done", note="; ".join(notes))
     if s["notify_virtual"]:
         await notify_virtual(uid, sig_id, p)
-    if ch and s.get("auto_disable_wr"):
-        await auto_disable(uid, ch, s)
+    es = effective(s, ch)
+    if ch and es.get("auto_disable_wr"):
+        await auto_disable(uid, ch, es)
 
 
 async def place_any(po, p: dict, amount: float, tid: str) -> str:

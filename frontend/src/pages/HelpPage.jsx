@@ -24,7 +24,7 @@ function Insights() {
   return (
     <div data-testid="help-insights" className="flex flex-col gap-2 text-xs text-zinc-300">
       <p className="text-zinc-500">ИИ заново изучает вашу историю сделок (стратегии, каналы, перекрытия, экспирации, волатильность, часы, оптимизатор) и говорит, что работает, а что нет. Отметки 👍/👎 в чате учитываются в следующих ответах.</p>
-      <Button data-testid="help-insights-btn" disabled={busy} onClick={() => load(!!d)} className={btnGhost}><RefreshCw size={12} className={`mr-1 ${busy ? "animate-spin" : ""}`} />{busy ? "анализирую…" : d ? "Обновить разбор" : "Разобрать мою историю"}</Button>
+      <Button data-testid="help-insights-btn" disabled={busy} onClick={() => load(true)} className={btnGhost}><RefreshCw size={12} className={`mr-1 ${busy ? "animate-spin" : ""}`} />{busy ? "анализирую…" : d ? "Обновить разбор" : "Разобрать мою историю"}</Button>
       {d && <div data-testid="help-insights-text" className="border border-zinc-800 p-2"><Md text={d.text} /></div>}
     </div>
   );
@@ -45,7 +45,7 @@ export default function HelpPage() {
         </div>
         <div className="lg:col-span-8 flex flex-col gap-4">
           <Panel testId="help-insights-panel" title="Что работает, а что нет — по вашей истории" icon={Brain}><Insights /></Panel>
-          <Panel testId="help-chat-panel" title="Спросить ИИ" icon={MessageSquare}><AssistantChat className="h-[460px]" /></Panel>
+          <Panel testId="help-chat-panel" title="Спросить ИИ" icon={MessageSquare}><AssistantChat listen className="h-[460px]" /></Panel>
         </div>
       </div>
     </div>

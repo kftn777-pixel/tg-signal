@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, call, STRATEGY_LABELS } from "@/lib/api";
 import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 import { LossBlockButton, LossBlockInfo } from "@/components/LossBlock";
+import AutoDisable from "@/components/AutoDisable";
 
 const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours"];
 
@@ -67,7 +68,7 @@ export default function BotPanel({ status, settings, refresh }) {
     refresh();
   };
   const save = async () => {
-    const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
+    const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, auto_disable_manual: !!f.auto_disable_manual, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
     if (r) setF(r);
@@ -111,10 +112,9 @@ export default function BotPanel({ status, settings, refresh }) {
           <Num k="max_daily_loss" label="Лимит убытка/день $" f={f} set={set} />
           <Num k="virtual_payout" label="Выплата демо %" f={f} set={set} />
           <Num k="max_overlaps" label="Перекрытий подряд" f={f} set={set} />
-          <Num k="max_loss_streak" label="Блок всех каналов после N LOSS подряд (0 — нет)" f={f} set={set} />
+          <Num k="max_loss_streak" label="Блок после N LOSS (0 — нет)" f={f} set={set} />
           <Num k="loss_block_hours" label="Время блокировки, ч" f={f} set={set} />
-          <Num k="auto_disable_wr" label="Автовыкл. канала при WR < %" f={f} set={set} />
-          <Num k="auto_disable_min" label="…по последним N сигналам" f={f} set={set} />
+          <AutoDisable f={f} set={set} setF={setF} />
           <Field label="Часовой пояс сигналов">
             <Input data-testid="setting-signal_tz" className={inputCls} value={f.signal_tz || ""} onChange={(e) => set("signal_tz", e.target.value)} />
           </Field>

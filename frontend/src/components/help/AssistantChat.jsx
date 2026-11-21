@@ -31,34 +31,49 @@ function Msg({ m, onRate }) {
   );
 }
 
-export default function AssistantChat({ seed, onSeedUsed, className = "" }) {
+export default function AssistantChat({ seed, onSeedUsed, listen = false, className = "" }) {
   const [sid, reset] = useSession();
   const [msgs, setMsgs] = useState([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const box = useRef(null);
+  const busyRef = useRef(false);
+  const lastSeed = useRef(null);
   const loc = useLocation();
-  useEffect(() => { api.get("/assistant/history", { params: { session_id: sid } }).then((r) => setMsgs(r.data)).catch(() => setMsgs([])); }, [sid]);
+  useEffect(() => {
+    api.get("/assistant/history", { params: { session_id: sid } })
+      .then((r) => setMsgs((cur) => [...r.data, ...cur.filter((m) => m.tmp && !r.data.some((h) => h.id === m.id))]))
+      .catch(() => {});
+  }, [sid]);
   useEffect(() => { box.current?.scrollTo(0, box.current.scrollHeight); }, [msgs]);
   const send = useCallback(async (q) => {
-    if (!q.trim() || busy) return;
-    setBusy(true); setText("");
-    setMsgs((l) => [...l, { q, pending: true }]);
+    if (!q.trim() || busyRef.current) return;
+    busyRef.current = true; setBusy(true); setText("");
+    const tmp = `tmp-${Date.now()}`;
+    setMsgs((l) => [...l, { tmp, q, pending: true }]);
     try {
       const r = (await api.post("/assistant/chat", { session_id: sid, message: q, page: loc.pathname })).data;
-      setMsgs((l) => [...l.slice(0, -1), r]);
+      setMsgs((l) => l.map((m) => (m.tmp === tmp ? { ...r, tmp } : m)));
     } catch (e) {
-      setMsgs((l) => [...l.slice(0, -1), { q, a: `Ошибка: ${e?.response?.data?.detail || "ИИ недоступен"}` }]);
+      setMsgs((l) => l.map((m) => (m.tmp === tmp ? { tmp, q, a: `Ошибка: ${e?.response?.data?.detail || "ИИ недоступен"}` } : m)));
     }
-    setBusy(false);
-  }, [busy, sid, loc.pathname]);
-  useEffect(() => { if (seed) { send(seed); onSeedUsed?.(); } }, [seed]); // eslint-disable-line react-hooks/exhaustive-deps
+    busyRef.current = false; setBusy(false);
+  }, [sid, loc.pathname]);
+  useEffect(() => {
+    if (seed && lastSeed.current !== seed) { lastSeed.current = seed; send(seed); onSeedUsed?.(); }
+  }, [seed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!listen) return undefined;
+    const f = (e) => send(e.detail);
+    window.addEventListener("ask-ai", f);
+    return () => window.removeEventListener("ask-ai", f);
+  }, [listen, send]);
   const rate = async (m, good) => { await api.post("/assistant/feedback", { id: m.id, good }); setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, good } : x))); };
   return (
     <div data-testid="help-chat" className={`flex flex-col gap-2 text-xs ${className}`}>
       <div ref={box} className="flex-1 overflow-y-auto scroll-thin flex flex-col gap-3 pr-1">
         {msgs.length === 0 && <div className="text-zinc-500">Спросите, как работает любая функция, или что улучшить по вашей истории: «какая стратегия лучше?», «почему заблокировалась торговля?», «как влияет перекрытие?»</div>}
-        {msgs.map((m, i) => <Msg key={m.id || i} m={m} onRate={rate} />)}
+        {msgs.map((m, i) => <Msg key={m.tmp || m.id || i} m={m} onRate={rate} />)}
       </div>
       <form onSubmit={(e) => { e.preventDefault(); send(text); }} className="flex gap-1">
         <button type="button" data-testid="help-new-chat" title="Новый диалог" onClick={() => { reset(); setMsgs([]); }} className="border border-zinc-800 px-2 hover:bg-zinc-800"><RotateCcw size={12} /></button>

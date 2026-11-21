@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
@@ -154,7 +154,10 @@ class ChatIn(BaseModel):
 
 @router.post("/chat")
 async def chat(body: ChatIn, u: dict = Depends(get_current_user)):
-    a = await ask(u["user_id"], body.session_id, body.message, body.page or "")
+    try:
+        a = await ask(u["user_id"], body.session_id, body.message, body.page or "")
+    except Exception as e:
+        raise HTTPException(503, f"ИИ временно недоступен: {str(e)[:120]}")
     m = {"id": str(uuid.uuid4()), "user_id": u["user_id"], "session_id": body.session_id, "q": body.message, "a": a, "page": body.page, "good": None, "ts": iso()}
     await db.assistant_msgs.insert_one(dict(m))
     m.pop("user_id")
@@ -173,7 +176,9 @@ class FeedbackIn(BaseModel):
 
 @router.post("/feedback")
 async def feedback(body: FeedbackIn, u: dict = Depends(get_current_user)):
-    await db.assistant_msgs.update_one({"id": body.id, "user_id": u["user_id"]}, {"$set": {"good": body.good}})
+    r = await db.assistant_msgs.update_one({"id": body.id, "user_id": u["user_id"]}, {"$set": {"good": body.good}})
+    if not r.matched_count:
+        raise HTTPException(404, "Сообщение не найдено")
     return {"ok": True}
 
 
@@ -188,6 +193,9 @@ async def insights(refresh: bool = False, u: dict = Depends(get_current_user)):
     _snap.pop(uid, None)
     q = ("Разбери мою историю: 1) что работает, 2) что не работает, 3) рекомендации по каждой стратегии, 4) как влияет каждая настройка "
          "(перекрытия, экспирация, волатильность, часы, блок после серии) — с цифрами. Формат: короткие разделы с заголовками и пунктами.")
-    d = {"text": await ask(uid, f"insights-{uuid.uuid4()}", q), "t": time.time(), "at": iso()}
+    try:
+        d = {"text": await ask(uid, f"insights-{uuid.uuid4()}", q), "t": time.time(), "at": iso()}
+    except Exception as e:
+        raise HTTPException(503, f"ИИ временно недоступен: {str(e)[:120]}")
     _ins[uid] = d
     return d

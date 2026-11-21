@@ -9,11 +9,13 @@ export default function HelpWidget() {
   const [open, setOpen] = useState(false);
   const [seed, setSeed] = useState(null);
   const loc = useLocation();
+  const onHelp = loc.pathname === "/help";
   useEffect(() => {
+    if (onHelp) return undefined;
     const f = (e) => { setOpen(true); setSeed(e.detail); };
     window.addEventListener("ask-ai", f);
     return () => window.removeEventListener("ask-ai", f);
-  }, []);
+  }, [onHelp]);
   if (loc.pathname === "/login" || loc.pathname === "/help") return null;
   return (
     <>

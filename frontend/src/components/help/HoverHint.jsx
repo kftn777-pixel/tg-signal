@@ -15,20 +15,22 @@ function targetOf(el) {
 
 export default function HoverHint() {
   const [tip, setTip] = useState(null);
-  const cur = useRef(null), timer = useRef(null), inTip = useRef(false);
+  const cur = useRef(null), timer = useRef(null), inTip = useRef(false), hideT = useRef(null);
   useEffect(() => {
     const over = (e) => {
       if (inTip.current) return;
       const t = targetOf(e.target);
-      if (t?.el === cur.current) return;
+      if (t?.el === cur.current) { clearTimeout(hideT.current); return; }
       cur.current = t?.el || null;
       clearTimeout(timer.current);
-      setTip(null);
+      clearTimeout(hideT.current);
+      hideT.current = setTimeout(() => { if (!inTip.current) setTip(null); }, 400);
       if (!t) return;
       timer.current = setTimeout(() => {
         const r = t.el.getBoundingClientRect();
         const label = (t.el.innerText || t.el.getAttribute("title") || t.el.getAttribute("placeholder") || "").trim().split("\n")[0].slice(0, 60);
-        setTip({ id: t.id, text: hintFor(t.id), label, x: Math.min(r.left, window.innerWidth - 330), y: r.bottom + 6 > window.innerHeight - 120 ? r.top - 110 : r.bottom + 6 });
+        clearTimeout(hideT.current);
+        setTip({ id: t.id, text: hintFor(t.id), label, x: Math.min(r.left, window.innerWidth - 330), y: r.bottom + 2 > window.innerHeight - 120 ? r.top - 106 : r.bottom + 2 });
       }, DELAY);
     };
     const hide = () => { clearTimeout(timer.current); cur.current = null; setTip(null); };
@@ -38,7 +40,7 @@ export default function HoverHint() {
   }, []);
   if (!tip) return null;
   return (
-    <div data-testid="hover-hint" onMouseEnter={() => { inTip.current = true; }} onMouseLeave={() => { inTip.current = false; setTip(null); cur.current = null; }}
+    <div data-testid="hover-hint" onMouseEnter={() => { inTip.current = true; clearTimeout(hideT.current); }} onMouseLeave={() => { inTip.current = false; setTip(null); cur.current = null; }}
       style={{ left: Math.max(8, tip.x), top: Math.max(8, tip.y) }}
       className="fixed z-[60] w-80 bg-zinc-900 border border-zinc-600 p-2 text-[11px] text-zinc-200 shadow-xl animate-in fade-in">
       <div>{tip.text}</div>

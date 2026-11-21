@@ -15,6 +15,7 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 from db import db, client, get_settings, update_settings, ensure_virtual_accounts, get_config, now, iso, STRATEGIES
 from auth import router as auth_router, get_current_user, require_admin, seed_admin, public_user, _parse_dt, ensure_ref_codes
 from reports import report_loop
+from optimizer import autotune_loop as optimizer_autotune_loop
 from billing import router as billing_router, poller, methods, cryptopay_secret
 from hub import tg_for, po_for, set_message_handler, all_managers
 import engine
@@ -68,6 +69,7 @@ class SettingsIn(BaseModel):
     notify_pocket: Optional[bool] = None
     notify_virtual: Optional[bool] = None
     auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
+    auto_disable_manual: Optional[bool] = None
     vol_filter: Optional[bool] = None
     red_skip: Optional[bool] = None
     auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
@@ -414,10 +416,12 @@ async def bot_unlock(body: UnlockIn, u: dict = Depends(get_current_user)):
     s = await get_settings(uid)
     since, t = dict(s.get("streak_since") or {}), iso()
     if body.channel_id:
-        b = dict(s.get("loss_block") or {})
-        b["unlocked"] = sorted({*b.get("unlocked", []), body.channel_id})
+        b = engine.block_active(s)
         since[body.channel_id] = t
-        await update_settings(uid, {"loss_block": b or None, "streak_since": since})
+        upd = {"streak_since": since}
+        if b:
+            upd["loss_block"] = {**b, "unlocked": sorted({*b.get("unlocked", []), body.channel_id})}
+        await update_settings(uid, upd)
     else:
         for c in s["tg_channels"] + s.get("yt_channels", []):
             since[str(c["id"])] = t
@@ -706,7 +710,8 @@ async def startup():
         await engine.cleanup_interrupted()
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
-                                  asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop())]
+                                  asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
+                                  asyncio.create_task(optimizer_autotune_loop())]
 
     async def follow():
         for t in app.state.leader_tasks:

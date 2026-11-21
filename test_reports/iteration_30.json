@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 30: tested loss-streak block/unlock (backend + UI) and the AI help assistant (backend + widget + /help page + hover hints). Backend 10/10 pytest pass: /status loss_block+trade_channels, PUT /settings max_loss_streak/loss_block_hours (+422 validation), engine.check_streak simulated with fake TEST_ pocket losses (block created only at N=2, until=at+3h, TG notify monkeypatched so nothing sent), per-channel unlock adds to unlocked, full unlock clears and restarts streak (old losses don't retrigger), optimizer params.block_h + recommendation.preset.loss_block_hours, assistant chat multi-turn context (remembered name), history order, feedback persisted, 422/401, insights. UI: blocked state = red pulsing button + live countdown timer, loss-block-info lists channel, per-channel unlock -> 'торгует', main unlock -> button disabled, timer/info gone; settings save & persist. Help FAB opens widget, answer arrives, thumbs-up turns green; /help page guide + insights + chat work; hover hint appears after ~1.5s (not at 0.8s) for test-trade-btn/auto-trade-switch/nav-help. Found 3 frontend bugs in help seeding/hover flows and 1 minor preset issue.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "optimizer preset / engine effective settings", "issue": "Channels whose preset was enabled before this feature (admin 'VIP ВЗЛОМЩИК / BREAKER', preset_enabled=true) have a stored preset WITHOUT loss_block_hours (and an outdated max_loss_streak). Effective settings fall back to the global 24h instead of the optimizer's block_h=1. The per-channel 'auto-computed' value only applies after the user re-toggles the preset."},
+      {"endpoint": "POST /api/assistant/chat", "issue": "No try/except around LLM call. An LLM/key error returns a raw 500 instead of a clean 502/503 with a message."},
+      {"endpoint": "POST /api/assistant/feedback", "issue": "Returns ok:true even when the id doesn't exist (no 404)."},
+      {"endpoint": "POST /api/bot/unlock {channel_id}", "issue": "When no block is active it still writes loss_block={unlocked:[id]} (no until). Harmless because block_active ignores it, but it leaves junk data."},
+      {"endpoint": "GET /api/assistant/insights", "issue": "Cached for 1h per user, and the first click sends refresh=false. After settings change, the first 'Разобрать' shows stale numbers (UI showed '2 LOSS / 3 ч' after the user saved 3/5)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AssistantChat seed (hover 'подробнее у ИИ')", "issue": "The seeded question is sent TWICE. DB had 2 identical q's 170ms apart, which means two LLM calls. Cause: the useEffect([seed]) on mount runs twice under React.StrictMode (index.js), and the stale busy=false passes both times. Fix with a ref guard (e.g. sentSeed.current).", "selector": "[data-testid=hover-hint-ask]", "priority": "HIGH"},
+      {"component": "AssistantChat history race", "issue": "When the widget mounts with a seed, the history GET resolves after send() added the pending msg and overwrites the list with setMsgs(r.data). The pending 'думаю…' vanishes. When the answer arrives, l.slice(0,-1) deletes the LAST HISTORY message instead of the pending one. Repro: ask 1 question, close the widget, then hover-ask. The widget showed 1 message while the DB had 3. Fix: merge history before/after the pending msg, or skip the history load until it settles, or replace the pending msg by a temp id rather than by slice(0,-1).", "selector": "[data-testid^=help-msg-]", "priority": "HIGH"},
+      {"component": "HoverHint on /help page", "issue": "On /help, HelpWidget returns null and HelpPage's AssistantChat doesn't listen to the 'ask-ai' event. Clicking hover-hint-ask there does nothing (tested on nav-help: 0 msgs, no widget).", "selector": "[data-testid=hover-hint-ask]", "priority": "MEDIUM"},
+      {"component": "HoverHint reachability", "issue": "The hint is placed 6px below the target. Moving the mouse realistically (Playwright steps=15) from the target to 'подробнее у ИИ' crosses the gap or other elements, which fires mouseover with a different or no target, and the hint disappears before the user reaches the button. Only a direct jump or very fast movement works. Add a grace delay on hide (~300ms) or remove the gap/overlap the target.", "selector": "[data-testid=hover-hint]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "LossBlockInfo", "issues": ["Russian plural: '3 проигрышей подряд' should be '3 проигрыша' (use plural helper)"]},
+      {"screen": "Bot settings grid", "issues": ["Label 'БЛОК ВСЕХ КАНАЛОВ ПОСЛЕ N LOSS ПОДРЯД (0 — НЕТ)' wraps to 2 lines, so its input sits lower than the neighbouring 'ВРЕМЯ БЛОКИРОВКИ, Ч' input (misaligned row)"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter30_lossblock_assistant.py", "/app/test_reports/pytest/iter30.xml"],
+  "action_items": [
+    "Guard AssistantChat seed effect against double-send (StrictMode) with a ref",
+    "Fix history-load vs pending-message race in AssistantChat (don't overwrite/slice wrong msg)",
+    "Make hover-hint-ask work on /help (HelpPage chat should listen to 'ask-ai' or widget should render there)",
+    "Add hide grace delay / remove gap so users can reach 'подробнее у ИИ' with normal mouse movement",
+    "Wrap LLM call in /assistant/chat and /insights with try/except → 503 with a message",
+    "Back-fill loss_block_hours (and refresh) in already-enabled channel presets, or merge the latest recommendation into enabled presets",
+    "Minor: Russian plural for 'проигрышей', settings label wrap"
+  ],
+  "critical_code_review_comments": [
+    "assistant.ask: LlmChat session_id 'help-{sid}' plus manual prev-dialog injection. Context is injected twice if LlmChat keeps its own memory per session_id; check that the token cost isn't doubled.",
+    "check_streak runs a DB query + get_settings before every real trade for every channel; that's fine, but streak_since keys are str(ch_id) while trades.channel_id is int for TG — consistent with the current query, keep in mind.",
+    "assistant snapshot loads up to 30k trades per user every 120s per chat; consider an aggregation pipeline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter30_lossblock_assistant.py"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "~75% (block/unlock UI, settings, widget chat, feedback, /help page, insights, hover hint display OK; seeded-question flow buggy, hover-ask on /help broken)"},
+  "test_credentials": "voicetest1@example.com / Voice12345 used for all block/unlock + UI tests (auto_trade off); admin kftn777@gmail.com used read-only (status, optimizer)",
+  "seed_data_creation": "Temporary TEST_ pocket trades and loss_block on voicetest1 only; all deleted. voicetest1 max_loss_streak/loss_block_hours/streak_since unset, loss_block=None. Admin loss_block verified None and untouched. Test assistant sessions deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use voicetest1 for block simulation (admin has auto_trade ON with real trading). Monkeypatch engine.send_tg when calling check_streak. Login form needs a ~1.5s wait after load before fill, otherwise the inputs get reset. Retest: hover-ask after a prior question in the same session (expect history kept + exactly 1 new DB msg), and hover-ask on /help."
+}
