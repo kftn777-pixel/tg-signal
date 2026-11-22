@@ -166,3 +166,42 @@ async def keep_loop() -> None:
                         await connected(s["_id"], a)
         except Exception as e:
             log.warning("po acc keep: %s", e)
+
+
+@router.get("/{aid}/chart")
+async def chart(aid: str, u: dict = Depends(get_current_user)):
+    """Balance line (stored after each trade; older trades reconstructed back from the current balance) + cumulative P/L per channel."""
+    from db import db
+    uid = u["user_id"]
+    s = await get_settings(uid)
+    a = next((x for x in s.get("po_accounts", []) if x["id"] == aid), None)
+    if not a:
+        raise HTTPException(404, "Счёт не найден")
+    rows = await db.trades.find({"user_id": uid, "kind": "pocket", "po_acc": aid, "status": "closed"},
+                                {"_id": 0, "channel_id": 1, "channel": 1, "profit": 1, "closed_at": 1, "balance_after": 1}).sort("closed_at", 1).to_list(5000)
+    m = _mgr.get((uid, aid))
+    live = None
+    if m and m.connected:
+        try:
+            live = round(await m.balance(), 2)
+        except Exception:
+            live = None
+    bal = [r.get("balance_after") for r in rows]
+    anchor = live if live is not None else next((b for b in reversed(bal) if b is not None), None)
+    if anchor is not None:
+        cur = anchor
+        for i in range(len(rows) - 1, -1, -1):
+            if bal[i] is None:
+                bal[i] = round(cur, 2)
+            cur = bal[i] - (rows[i].get("profit") or 0)
+    titles = {str(c["id"]): c.get("title") for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])}
+    cum, pts = {}, []
+    start = round(bal[0] - (rows[0].get("profit") or 0), 2) if rows and bal[0] is not None else anchor
+    if rows:
+        pts.append({"n": 0, "balance": start})
+    for i, r in enumerate(rows):
+        k = str(r.get("channel_id"))
+        cum[k] = round(cum.get(k, 0) + (r.get("profit") or 0), 2)
+        pts.append({"n": i + 1, "time": r["closed_at"], "balance": bal[i], **{f"ch_{c}": v for c, v in cum.items()}})
+    chs = [{"key": f"ch_{c}", "id": c, "title": titles.get(c) or c, "profit": v} for c, v in sorted(cum.items(), key=lambda x: -x[1])]
+    return {"points": pts, "channels": chs, "start": start, "balance": anchor, "profit": round(sum(cum.values()), 2), "trades": len(rows)}

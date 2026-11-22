@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
+import PoAccChart from "@/components/PoAccChart";
 import { Panel, StatusDot, inputCls, btnGhost, btnPrimary } from "@/components/kit";
 
 const OV = [["fixed_amount", "Фикс. $"], ["percent", "% баланса"], ["max_daily_loss", "Убыток/день $"], ["max_trades_per_day", "Сделок/день"]];
@@ -71,6 +72,7 @@ function AccCard({ a, channels, settings, reload }) {
         {a.connected ? `подключён · баланс ${a.balance ?? "—"}` : a.has_ssid ? (a.error ? `ошибка: ${a.error}` : "не подключён — сервер подключит сам") : "нет SSID"} · каналов: {a.channels.length}
       </div>
       {names.length > 0 && <div className="text-[10px] text-zinc-500 truncate">{names.join(", ")}</div>}
+      <PoAccChart a={a} />
       {!a.connected && a.has_ssid && <Button data-testid={`poacc-connect-${a.id}`} disabled={busy} onClick={conn} className={`${btnGhost} h-7`}><PlugZap size={12} className="mr-1" />{busy ? "Подключение..." : "Подключить сейчас"}</Button>}
       {open && <AccForm a={a} channels={channels} settings={settings} onSaved={() => { setOpen(false); reload(); }} />}
     </div>
