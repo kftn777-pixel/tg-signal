@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Brain, Trash2 } from "lucide-react";
+import { Brain, Trash2, History as HistoryIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
-import { btnPrimary, btnDanger } from "@/components/kit";
+import { btnGhost, btnPrimary, btnDanger } from "@/components/kit";
 
 const TFS = [60, 300, 900];
 
@@ -22,6 +22,24 @@ function Rules({ r }) {
       </div>
       <div className="text-zinc-300">{r.summary}</div>
       <ul className="list-disc pl-4 text-zinc-400">{(r.rules_text || []).map((t) => <li key={t}>{t}</li>)}</ul>
+    </div>
+  );
+}
+
+function History({ d, reload }) {
+  const h = d.history;
+  const run = async () => { if (await call(() => api.post(`/own/signals/${d.id}/history`), "Проверка на истории запущена — займёт 5–15 минут")) setTimeout(reload, 1500); };
+  return (
+    <div data-testid="own-history" className="border border-zinc-800 p-2 flex flex-col gap-1 text-[11px]">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-zinc-300">Проверка на истории (≈600 прошлых свечей, каждую ночь в 03:00 и после обучения)</span>
+        <Button data-testid="own-history-btn" disabled={!d.rules || h?.running} onClick={run} className={`${btnGhost} h-7`}><HistoryIcon size={12} className="mr-1" />{h?.running ? "Идёт..." : "Проверить сейчас"}</Button>
+      </div>
+      <div data-testid="own-history-status" className="font-mono text-zinc-400">
+        {h?.running ? `идёт с ${(h.started || "").slice(11, 16)} UTC — свечи Pocket Option грузятся по одной паре`
+          : h?.at ? (h.error ? `ошибка: ${h.error}` : `${h.at.slice(5, 16).replace("T", " ")} UTC · ${h.pairs} пар·ТФ · ${h.n} входов · WR ${h.wr ?? "—"}% · ${Math.round((h.secs || 0) / 60)} мин`)
+            : "ещё не проводилась"}
+      </div>
     </div>
   );
 }
@@ -43,6 +61,7 @@ export default function OwnSettings({ d, reload, onDeleted }) {
       </div>
       <Button data-testid="own-train-btn" disabled={busy || !d.images.length} onClick={train} className={btnPrimary}><Brain size={12} className="mr-1" />{busy ? "ИИ изучает картинки..." : d.rules ? "Переобучить по картинкам" : "Обучить по картинкам"}</Button>
       <Rules r={d.rules && { ...d.rules, rules_text: d.rules_text }} />
+      <History d={d} reload={reload} />
       <label className="flex items-center gap-2 text-xs"><Switch data-testid="own-active" checked={!!d.active} disabled={!d.rules} onCheckedChange={(v) => put({ active: v }, v ? "Мониторинг 24/7 включён" : "Мониторинг выключен")} className="scale-75 data-[state=checked]:bg-[#00E676] data-[state=unchecked]:bg-zinc-700" />Искать ситуацию 24/7 (раз в минуту, 20 пар с лучшей выплатой)</label>
       <label className="flex items-center gap-2 text-xs"><Switch data-testid="own-real" checked={!!d.real} onCheckedChange={(v) => put({ real: v }, v ? "Лучшие пары будут торговать в Pocket Option" : "Только виртуально")} className="scale-75 data-[state=checked]:bg-[#00E676] data-[state=unchecked]:bg-zinc-700" />Ставить в Pocket Option по «лучшим» парам (новые и средние — только внутренний демо-счёт)</label>
       <div className="flex items-center gap-3 text-xs">

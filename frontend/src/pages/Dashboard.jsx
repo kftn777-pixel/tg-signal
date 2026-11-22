@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import TopBar from "@/components/TopBar";
 import TelegramPanel from "@/components/TelegramPanel";
+import PoAccounts from "@/components/PoAccounts";
 import PocketPanel from "@/components/PocketPanel";
 import BotPanel from "@/components/BotPanel";
 import VirtualDemo from "@/components/VirtualDemo";
@@ -43,6 +44,7 @@ export default function Dashboard() {
           <TelegramPanel status={status} settings={settings} refresh={refresh} />
           <YouTubePanel tgChannels={status?.telegram?.channels || []} settings={settings} refresh={refresh} />
           <PocketPanel status={status} settings={settings} refresh={refresh} />
+          <PoAccounts status={status} settings={settings} />
           <BotPanel status={status} settings={settings} refresh={refresh} />
         </aside>
         <main className="md:col-span-8 lg:col-span-9 flex flex-col gap-4">

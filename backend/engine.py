@@ -562,9 +562,9 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
     return None
 
 
-async def daily_guard(uid: str, s: dict):
+async def daily_guard(uid: str, s: dict, acc_id: str = None):
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    q = {"user_id": uid, "kind": "pocket", "opened_at": {"$gte": iso(start)}}
+    q = {"user_id": uid, "kind": "pocket", "opened_at": {"$gte": iso(start)}, "po_acc": acc_id if acc_id else {"$exists": False}}
     if await db.trades.count_documents({**q, "status": {"$ne": "skipped"}}) >= s["max_trades_per_day"]:
         return "достигнут дневной лимит сделок"
     agg = await db.trades.aggregate([{"$match": {**q, "status": "closed"}},
@@ -612,7 +612,11 @@ async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: boo
 
 async def run_real(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
+    import poaccounts
+    acc = poaccounts.route(s, ctx["channel_id"]) if ctx["channel_id"] is not None else None
     po = po_for(uid)
+    if acc:
+        s = poaccounts.apply(s, acc)
     if not s["auto_trade"]:
         return "Pocket Option: автоторговля выключена"
     if not ctx["real_enabled"]:
@@ -625,13 +629,15 @@ async def run_real(ctx: dict, p: dict, s: dict):
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not access_info(user)["full_access"]:
         return "Pocket Option: нужна подписка"
+    if acc:
+        po = await poaccounts.connected(uid, acc)
     if not po.connected:
-        return "Pocket Option: не подключен"
+        return f"Pocket Option: счёт «{acc['name']}» не подключен — {po.error or 'проверьте SSID'}" if acc else "Pocket Option: не подключен"
     await check_streak(uid, ctx["ch"], s)
     blk = block_active(await get_settings(uid))
     if blk and str(ctx["channel_id"]) not in blk.get("unlocked", []):
         return f"Pocket Option: все каналы на паузе ({blk['n']} проигрышей подряд в «{blk['title']}») — разблокировка кнопкой или через {blk['hours']:g} ч"
-    guard = await daily_guard(uid, s) or await channel_guard(uid, ctx["channel_id"], s, await po.balance(), manual(s, ctx["ch"]))
+    guard = await daily_guard(uid, s, acc["id"] if acc else None) or await channel_guard(uid, ctx["channel_id"], s, await po.balance(), manual(s, ctx["ch"]))
     if guard:
         return f"Pocket Option: {guard}"
     vb = None
@@ -654,7 +660,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
     if amount < 1:
         return "Pocket Option: недостаточно средств"
     t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
-         "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb}
+         "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
     await db.trades.insert_one(dict(t))
     try:
         trade_id = await place_any(po, p, amount, t["id"])

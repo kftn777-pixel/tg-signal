@@ -155,6 +155,7 @@ class ExtendIn(BaseModel):
 
 def public_settings(s: dict) -> dict:
     out = {k: v for k, v in s.items() if k not in SECRET_FIELDS}
+    out["po_accounts"] = [{k: v for k, v in a.items() if k != "ssid"} for a in s.get("po_accounts", [])]
     for k in SECRET_FIELDS:
         out[f"has_{k}"] = bool(s.get(k))
     return out
@@ -691,6 +692,8 @@ import chmodel  # noqa: E402
 app.include_router(chmodel.router)
 import ownsig  # noqa: E402
 app.include_router(ownsig.router)
+import poaccounts  # noqa: E402
+app.include_router(poaccounts.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
@@ -755,7 +758,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop())]
 
     async def follow():
         for t in app.state.leader_tasks:

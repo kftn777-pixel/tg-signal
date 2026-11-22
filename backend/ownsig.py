@@ -49,7 +49,7 @@ indicators_seen — какие индикаторы видны на картин
 {"t":"breakout","lookback":20,"side":"high"|"low"}  — закрытие выше максимума/ниже минимума прошлых N свечей
 {"t":"level","lookback":30,"side":"support"|"resistance","tol_pct":0.02}  — касание уровня
 {"t":"trend","lookback":10,"dir":"up"|"down","min_pct":0.05}
-Проверь, что условия не противоречат друг другу для одной и той же свечи. Не придумывай условий, которых не видно на картинках или нет в пояснении. Учитывай пояснение трейдера как главное."""
+Проверь, что условия не противоречат друг другу для одной и той же свечи. Индикатор Volume (объём) не учитывай вообще — ни в условиях, ни в indicators_seen. Не придумывай условий, которых не видно на картинках или нет в пояснении. Учитывай пояснение трейдера как главное."""
 
 
 def _uid(u):
@@ -76,7 +76,7 @@ async def _sync_channel(uid: str, d: dict, remove: bool = False) -> None:
     await update_settings(uid, {"own_channels": chs})
 
 
-async def combo_stats(uid: str, sid: str) -> dict:
+async def combo_stats(uid: str, sid: str, hist: dict = None) -> dict:
     sigs = await db.signals.find({"user_id": uid, "channel_id": _cid(sid), "own_combo": {"$exists": True}},
                                  {"_id": 0, "id": 1, "own_combo": 1}).to_list(20000)
     combo_of = {x["id"]: x["own_combo"] for x in sigs}
@@ -93,14 +93,24 @@ async def combo_stats(uid: str, sid: str) -> dict:
             o["n"] += 1
             o["wins" if r["result"] == "win" else "losses"] += 1
         o["profit"] = round(o["profit"] + (r.get("profit") or 0), 2)
+    for k, h in ((hist or {}).get("combos") or {}).items():
+        if h.get("n"):
+            out.setdefault(k, {"n": 0, "wins": 0, "losses": 0, "fired": 0, "profit": 0.0})["hist"] = {"n": h["n"], "wr": h["wr"]}
     for o in out.values():
         o["wr"] = round(o["wins"] / o["n"] * 100, 1) if o["n"] else None
-        o["status"] = "explore" if o["n"] < MIN_N else "winner" if o["wr"] >= WIN_WR else "loser" if o["wr"] < LOSE_WR else "explore"
+        h = o.get("hist") or {}
+        if o["n"] >= MIN_N:
+            o["status"] = "winner" if o["wr"] >= WIN_WR else "loser" if o["wr"] < LOSE_WR else "explore"
+        else:
+            o["status"] = "loser_hist" if h.get("n", 0) >= MIN_N and h["wr"] < LOSE_WR else "explore"
     return out
 
 
 def _view(d: dict) -> dict:
     r = d.get("rules") or {}
+    h = d.get("history") or {}
+    if h.get("running") and (d["user_id"], d["id"]) not in _hist_busy:
+        d = {**d, "history": {**h, "running": False, "error": h.get("error") or "проверка прервана (перезапуск сервера) — запустите ещё раз"}}
     return {**d, "rules_text": [cr.describe(k) for k in r.get("conditions", [])]}
 
 
@@ -108,7 +118,7 @@ def _view(d: dict) -> dict:
 async def list_signals(u: dict = Depends(get_current_user)):
     out = []
     for d in await db.own_signals.find({"user_id": _uid(u)}, {"_id": 0}).sort("created_at", -1).to_list(100):
-        st = await combo_stats(_uid(u), d["id"])
+        st = await combo_stats(_uid(u), d["id"], d.get("history"))
         out.append({**_view(d), "combos": st, "stage_tfs": stage_tfs(d, st), "expand_n": EXPAND_N})
     return out
 
@@ -243,8 +253,9 @@ async def train(sid: str, u: dict = Depends(get_current_user)):
         log.warning("own train %s: %s", sid, e)
         raise HTTPException(502, "ИИ не ответил или ответил не по формату — попробуйте ещё раз")
     rules = _clean(parsed)
-    upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60}
+    upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60, "history": None}
     await db.own_signals.update_one({"id": sid}, {"$set": upd})
+    asyncio.create_task(run_history(_uid(u), sid))
     return _view({**d, **upd})
 
 
@@ -261,6 +272,98 @@ async def _candles(po, assets: list, tf: int, count: int) -> dict:
         log.info("own candles %s: %s ... %s", a, rows[:1], rows[-1:])
     return {a: [{k: float(r[k]) for k in ("open", "high", "low", "close")} for r in rows if r.get("close") is not None and r.get("open") is not None]
             for a, rows in data.items() if rows}
+
+
+HIST_PAGES = 2
+_hist_busy: set = set()
+
+
+def _norm(rows: list) -> list:
+    out = []
+    for r in rows or []:
+        t = r.get("time") or r.get("timestamp")
+        if t is None or r.get("close") is None or r.get("open") is None:
+            continue
+        out.append({"time": int(float(t)), **{k: float(r[k]) for k in ("open", "high", "low", "close")}})
+    return out
+
+
+async def _history(po, a: str, tf: int) -> list:
+    c = _norm(await asyncio.wait_for(po.client.candles(a, tf, 300), 40))
+    for _ in range(HIST_PAGES - 1):
+        if not c:
+            break
+        try:
+            older = _norm(await asyncio.wait_for(po.client.candles(a, tf, tf * 300, end_time=c[0]["time"]), 40))
+        except Exception as e:
+            log.info("own hist page %s %s: %s", a, tf, e)
+            break
+        older = [x for x in older if x["time"] < c[0]["time"]]
+        if not older:
+            break
+        c = sorted({x["time"]: x for x in older}.values(), key=lambda x: x["time"]) + c
+    return c
+
+
+async def run_history(uid: str, sid: str) -> None:
+    """Replay the rules on ~600 past candles of every pair and allowed timeframe (slow: PO serves candles one pair at a time)."""
+    from hub import po_for
+    if (uid, sid) in _hist_busy:
+        return
+    po = po_for(uid)
+    d = await db.own_signals.find_one({"user_id": uid, "id": sid}, {"_id": 0})
+    if not d or not d.get("rules") or not po.connected:
+        return
+    _hist_busy.add((uid, sid))
+    t0, combos, candles_n = time.time(), {}, 0
+    await db.own_signals.update_one({"id": sid}, {"$set": {"history.running": True, "history.started": iso()}})
+    try:
+        assets = await _assets(po)
+        for tf in d.get("timeframes") or TFS:
+            for a in assets:
+                try:
+                    c = await _history(po, a, tf)
+                except Exception as e:
+                    log.info("own hist %s %s: %s", a, tf, e)
+                    continue
+                candles_n += len(c)
+                b = cr.backtest(c, d["rules"])
+                combos[f"{a}|{tf}"] = {**b, "candles": len(c)}
+        w, n = sum(x["wins"] for x in combos.values()), sum(x["n"] for x in combos.values())
+        res = {"running": False, "at": iso(), "combos": combos, "n": n, "wr": round(w / n * 100, 1) if n else None,
+               "pairs": len(combos), "candles": candles_n, "secs": round(time.time() - t0)}
+    except Exception as e:
+        res = {**(d.get("history") or {}), "running": False, "error": str(e)[:200] or type(e).__name__, "at": iso()}
+    finally:
+        _hist_busy.discard((uid, sid))
+    log.info("own history %s: %s", sid, {k: v for k, v in res.items() if k != "combos"})
+    await db.own_signals.update_one({"id": sid}, {"$set": {"history": res}})
+
+
+@router.post("/signals/{sid}/history")
+async def history_now(sid: str, u: dict = Depends(get_current_user)):
+    from hub import po_for
+    d = await _mine(_uid(u), sid)
+    if not d.get("rules"):
+        raise HTTPException(400, "Сначала обучите сигнал")
+    if not po_for(_uid(u)).connected:
+        raise HTTPException(400, "Подключите Pocket Option — нужны свечи")
+    asyncio.create_task(run_history(_uid(u), sid))
+    return {"running": True}
+
+
+async def nightly(sigs_by_user: dict) -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    for uid, sigs in sigs_by_user.items():
+        tz = ZoneInfo((await get_settings(uid))["signal_tz"])
+        now_l = datetime.now(tz)
+        if now_l.hour != 3:
+            continue
+        for d in sigs:
+            last = (d.get("history") or {}).get("at")
+            if not last or datetime.fromisoformat(last).astimezone(tz).date() < now_l.date():
+                asyncio.create_task(run_history(uid, d["id"]))
 
 
 def _text(asset: str, direction: str, minutes: int) -> str:
@@ -320,7 +423,8 @@ def stage_tfs(d: dict, stats: dict) -> list:
     base = d.get("base_tf") or 60
     n = sum(o["n"] for k, o in stats.items() if k.endswith(f"|{base}"))
     allowed = d.get("timeframes") or TFS
-    return allowed if n >= EXPAND_N or base not in allowed else [base]
+    hist_done = bool((d.get("history") or {}).get("combos"))
+    return allowed if hist_done or n >= EXPAND_N or base not in allowed else [base]
 
 
 async def scan_user(uid: str, sigs: list) -> None:
@@ -330,7 +434,7 @@ async def scan_user(uid: str, sigs: list) -> None:
         log.info("own scan %s: Pocket Option не подключён", uid)
         return
     minute = int(time.time() // 60)
-    stats = {d["id"]: await combo_stats(uid, d["id"]) for d in sigs}
+    stats = {d["id"]: await combo_stats(uid, d["id"], d.get("history")) for d in sigs}
     use = {d["id"]: stage_tfs(d, stats[d["id"]]) for d in sigs}
     tfs = sorted({tf for v in use.values() for tf in v if minute % (tf // 60) == 0})
     if not tfs:
@@ -346,7 +450,7 @@ async def scan_user(uid: str, sigs: list) -> None:
             for a, c in data.items():
                 key = (d["id"], a, tf)
                 st = stats[d["id"]].get(f"{a}|{tf}", {}).get("status", "explore")
-                if st == "loser" or _last.get(key, 0) > time.time() or not cr.match(c, d["rules"]):
+                if st in ("loser", "loser_hist") or _last.get(key, 0) > time.time() or not cr.match(c, d["rules"]):
                     continue
                 _last[key] = time.time() + tf * (cr.expiry_for(c, d["rules"]) + 1)
                 await fire(uid, d, a, tf, c, st)
@@ -356,9 +460,12 @@ async def scan_loop() -> None:
     while True:
         await asyncio.sleep(60 - time.time() % 60 + 3)
         try:
-            by = {}
-            for d in await db.own_signals.find({"active": True, "rules": {"$ne": None}}, {"_id": 0}).to_list(500):
-                by.setdefault(d["user_id"], []).append(d)
+            by, trained = {}, {}
+            for d in await db.own_signals.find({"rules": {"$ne": None}}, {"_id": 0}).to_list(500):
+                trained.setdefault(d["user_id"], []).append(d)
+                if d.get("active"):
+                    by.setdefault(d["user_id"], []).append(d)
+            await nightly(trained)
             for uid, sigs in by.items():
                 try:
                     await scan_user(uid, sigs)
