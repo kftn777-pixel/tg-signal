@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import { SystemTester } from "@/components/SystemTester";
 import { Activity, AlertTriangle, LogOut, CreditCard, Shield, LayoutDashboard, Trophy, MessageCircle, BarChart3, Mic, Rocket, ScrollText, HelpCircle, Crosshair } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
@@ -47,6 +48,7 @@ export default function TopBar({ status }) {
             AUTO {status.auto_trade ? "ON" : "OFF"}
           </span>
         )}
+        <SystemTester />
         <LangSwitch />
         <AccessBadge u={user} />
         <NavLink to="/" icon={LayoutDashboard} label="Терминал" testId="nav-dashboard" />

@@ -50,6 +50,11 @@ async def connected(uid: str, a: dict) -> PocketManager:
     return m
 
 
+async def set_step(uid: str, aid: str, step: int) -> None:
+    from db import db
+    await db.settings.update_one({"_id": uid, "po_accounts.id": aid}, {"$set": {"po_accounts.$.mg_step": step}})
+
+
 def _view(uid: str, a: dict) -> dict:
     m = _mgr.get((uid, a["id"]))
     return {**{k: v for k, v in a.items() if k != "ssid"}, "has_ssid": bool(a.get("ssid")),
@@ -128,6 +133,8 @@ async def update(aid: str, body: AccIn, u: dict = Depends(get_current_user)):
 @router.delete("/{aid}")
 async def delete(aid: str, u: dict = Depends(get_current_user)):
     s = await get_settings(u["user_id"])
+    if not any(x["id"] == aid for x in s.get("po_accounts", [])):
+        raise HTTPException(404, "Счёт не найден")
     await _save(u["user_id"], [x for x in s.get("po_accounts", []) if x["id"] != aid])
     m = _mgr.pop((u["user_id"], aid), None)
     if m:

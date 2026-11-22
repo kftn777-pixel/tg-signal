@@ -18,7 +18,7 @@ export default function OwnCombos({ d }) {
         Этап: {d.stage_tfs?.length > 1
           ? <b className="text-zinc-100">поиск на всех отмеченных ТФ ({d.stage_tfs.map(tfL).join(", ")})</b>
           : <><b className="text-zinc-100">поиск на ТФ скриншотов {tfL(base)}</b> — закрыто {baseN}/{d.expand_n} вирт. сделок, потом подключатся остальные ТФ</>}
-        . История: пары с WR &lt; 48% (от 8 сделок) на прошлых свечах сразу отсеиваются, сильные всё равно сначала проверяются живьём. Пара+ТФ: после 8 живых сделок WR ≥ 55% — «лучшая» (идёт в Pocket Option, если включено), WR &lt; 48% — отсеивается.
+        . История: пары с WR &lt; 48% (от 5 входов) на прошлых свечах сразу отсеиваются, сильные всё равно сначала проверяются живьём. Пара+ТФ: после 8 живых сделок WR ≥ 55% — «лучшая» (идёт в Pocket Option, если включено), WR &lt; 48% — отсеивается.
       </div>
       <div data-testid="own-combos" className="border border-zinc-800 max-h-72 overflow-y-auto scroll-thin">
         <table className="w-full text-[11px] font-mono">

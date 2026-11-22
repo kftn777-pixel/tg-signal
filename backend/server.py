@@ -694,6 +694,8 @@ import ownsig  # noqa: E402
 app.include_router(ownsig.router)
 import poaccounts  # noqa: E402
 app.include_router(poaccounts.router)
+import tester  # noqa: E402
+app.include_router(tester.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),

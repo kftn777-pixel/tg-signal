@@ -39,6 +39,7 @@ function AccForm({ a, channels, settings, onSaved }) {
           </label>
         ))}
       </div>
+      <div className="text-[10px] text-zinc-500">Канал торгует только на одном отдельном счёте: если он уже выбран у другого счёта, то перейдёт сюда.</div>
       <div className="label-x">Ставки (пусто = общие настройки)</div>
       <div className="grid grid-cols-2 gap-1">
         {OV.map(([k, l]) => (

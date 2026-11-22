@@ -650,7 +650,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
     if p.get("overlap"):
         await wait_source_trades(uid, p, "pocket")
     balance = await po.balance()
-    step = s.get("real_mg_step", 0)
+    step = acc.get("mg_step", 0) if acc else s.get("real_mg_step", 0)
     if p.get("overlap"):
         amount = await overlap_amount(uid, p, "pocket", None, balance)
         if not amount:
@@ -695,10 +695,9 @@ async def run_real(ctx: dict, p: dict, s: dict):
     if s["notify_pocket"]:
         await notify_pocket(uid, {**t, "result": res, "profit": profit}, balance + profit)
     if s["strategy"] == "martingale":
-        if not p.get("overlap"):
-            await update_settings(uid, {"real_mg_step": next_mg_step(step, res, s["mg_max_steps"])})
-        elif res == "win":
-            await update_settings(uid, {"real_mg_step": 0})
+        nxt = next_mg_step(step, res, s["mg_max_steps"]) if not p.get("overlap") else 0 if res == "win" else None
+        if nxt is not None:
+            await (poaccounts.set_step(uid, acc["id"], nxt) if acc else update_settings(uid, {"real_mg_step": nxt}))
     return None
 
 

@@ -32,7 +32,7 @@ function History({ d, reload }) {
   return (
     <div data-testid="own-history" className="border border-zinc-800 p-2 flex flex-col gap-1 text-[11px]">
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-zinc-300">Проверка на истории (≈600 прошлых свечей, каждую ночь в 03:00 и после обучения)</span>
+        <span className="flex-1 text-zinc-300">Проверка на истории (до 900 прошлых свечей, каждую ночь в 03:00 и после обучения)</span>
         <Button data-testid="own-history-btn" disabled={!d.rules || h?.running} onClick={run} className={`${btnGhost} h-7`}><HistoryIcon size={12} className="mr-1" />{h?.running ? "Идёт..." : "Проверить сейчас"}</Button>
       </div>
       <div data-testid="own-history-status" className="font-mono text-zinc-400">

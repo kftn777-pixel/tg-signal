@@ -1,0 +1,34 @@
+{
+  "summary": "Tested extra Pocket Option accounts (backend CRUD, ssid hiding, routing/apply unit, full Terminal UI flow) and the own-signal history check (API 400, combo_stats/stage_tfs unit, /own UI history box + combos table). Backend: 9/9 pytest passed. Frontend: every requested flow passed. No functional bugs. One effectiveness issue: with the current history data, the history filter cannot drop any pair (see action items).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "ownsig.run_history / _history", "issue": "The history check rarely drops a pair. 'Вторая волна' got only 25 entries over 59 pair·TF combos, and the most entries any one combo got is 3. Since loser_hist needs at least 8 history entries (MIN_N), no combo can ever be marked 'отсеяна по истории' with rules this rare. The UI promises ≈600 candles, but the DB has 171–449 candles per combo, so the HIST_PAGES=2 paging (end_time) often returns fewer candles than expected."},
+      {"endpoint": "DELETE /api/po-accounts/{id}", "issue": "Returns 200 {ok:true} even for an id that does not exist. It should return 404 to be consistent with PUT."},
+      {"endpoint": "engine.run_real", "issue": "real_mg_step (the martingale step) is one global setting shared by the main account and all extra accounts. If martingale is used, a loss on one account raises the stake on the other. The per-account daily_guard works correctly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal / poacc-panel", "issues": ["When a channel is picked on a new account, it silently leaves the other account (that account shows 'каналов: 0'). Consider a short toast or hint that the channel was moved."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter37_po_accounts_history.py", "/app/test_reports/pytest/iter37.xml"],
+  "action_items": [
+    "Make the history check produce enough samples per combo to reach MIN_N=8. Options: fetch more candles (fix or extend paging so it really gets ~600+), lower the history threshold, or pool samples by pair across TFs. Otherwise 'отсеяна по истории' never triggers for rare rules like 'Вторая волна'.",
+    "Optional: return 404 from DELETE /api/po-accounts/{id} for unknown ids; keep a separate real_mg_step for each po_acc; show a notice when a channel moves between accounts."
+  ],
+  "critical_code_review_comments": [
+    "poaccounts.route skips accounts without an SSID, so their channels silently trade on the main account. This matches the spec, but the UI card does not warn about it ('нет SSID' only).",
+    "keep_loop reconnects only accounts that have channels, every 300 s. A failed connection is retried each cycle with no backoff. This is fine for now.",
+    "nightly() runs when local hour == 3 and the last history date is before today. If PO is not connected at 03:00, run_history returns before it starts, so that night is skipped."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter37_po_accounts_history.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_acc1/TEST_acc2 (API; acc2 had fake SSID 'TEST_SSID', connect -> 400 as expected), TEST_UI_acc/TEST_UI_acc2 (UI) and own signal TEST_iter37 hist. All deleted; DB check: no po_accounts remain for any user, no TEST_iter37 own signals. 'Вторая волна' was not modified and own-history-btn was not clicked.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter37_po_accounts_history.py -n 0. Channel checkboxes in poacc forms render only after /api/status loads (wait for [data-testid^=poacc-ch-new-]). Confirm dialogs on delete need page.on('dialog', accept). Own page: select own-item with text 'Вторая волна'; its thumbnails load slowly (about 5 s)."
+}

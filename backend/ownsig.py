@@ -25,6 +25,7 @@ log = logging.getLogger("ownsig")
 router = APIRouter(prefix="/api/own")
 TFS = [60, 300, 900]
 MIN_N, WIN_WR, LOSE_WR = 8, 55.0, 48.0
+HIST_MIN = 5
 MAX_ASSETS = 20
 MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 
@@ -102,7 +103,7 @@ async def combo_stats(uid: str, sid: str, hist: dict = None) -> dict:
         if o["n"] >= MIN_N:
             o["status"] = "winner" if o["wr"] >= WIN_WR else "loser" if o["wr"] < LOSE_WR else "explore"
         else:
-            o["status"] = "loser_hist" if h.get("n", 0) >= MIN_N and h["wr"] < LOSE_WR else "explore"
+            o["status"] = "loser_hist" if h.get("n", 0) >= HIST_MIN and h["wr"] < LOSE_WR else "explore"
     return out
 
 
@@ -274,7 +275,7 @@ async def _candles(po, assets: list, tf: int, count: int) -> dict:
             for a, rows in data.items() if rows}
 
 
-HIST_PAGES = 2
+HIST_PAGES = 3
 _hist_busy: set = set()
 
 
