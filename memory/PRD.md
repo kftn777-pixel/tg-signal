@@ -155,3 +155,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## 2026-06 — Автозагрузка cookies YouTube (расширение Chrome)
 - `ytext.py`: `GET /api/youtube/ext/extension.zip?app=<origin>` — MV3-расширение с личным токеном (хеш в settings.yt_ext_token_hash; повторное скачивание отзывает старое). Расширение раз в 15 мин спрашивает `/need` (нет cookies, старше 6 ч или добавлен новый YouTube-канал → `yt_cookies_need`) и шлёт `/push` (JSON cookies → Netscape). Клик по значку — принудительная отправка.
 - В панели YouTube: блок «Автозагрузка» со статусом и инструкцией установки.
+
+## 2026-06 — Авто-SSID Pocket Option через расширение
+- То же расширение (v2 «Signal Hub · помощник бота»): content script в MAIN world на pocketoption.com/po.trade перехватывает `WebSocket.send` с `42["auth",...]` → `POST /api/youtube/ext/po-ssid`.
+- Сопоставление: isDemo → DEMO/REAL; основной счёт обновляется, если его PO uid совпадает (или не известен); отдельные счета — по совпадению PO uid (uid берётся из сохранённого SSID) или пустому SSID. Переподключение сразу, `watch.on_ssid_saved` ведёт возраст.
+- `GET /po-need` (раз в 15 мин, не чаще раза в 50 мин): если SSID скоро истечёт/не работает/счёт без SSID → расширение открывает PO в фоновой вкладке и закрывает её после получения SSID (макс 90 с). Клик по значку — принудительно.
+- Telegram-стабильность в production: запрошен RCA у deployer (ожидается).
