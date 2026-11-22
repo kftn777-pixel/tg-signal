@@ -1,0 +1,37 @@
+{
+  "summary": "Tested the new Own Signals feature (backend API, candle_rules DSL, real gpt-5.4 vision training, full UI flow) and the delete button on the Special projects page. Backend: 13/13 pytest passed. Frontend: every requested flow passed. No blocking bugs found. A few code-review and robustness notes are listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/own/signals/{sid}/train", "issue": "Nothing catches an LLM exception or non-JSON output. _json -> json.loads raises ValueError, so the user gets a raw 500 instead of a 422/502 with a Russian message."},
+      {"endpoint": "PUT /api/own/signals/{sid}", "issue": "SigUpd accepts an arbitrary 'rules' dict without validation. If rules lack expiry_candles or direction, scan_user/fire raise KeyError on every scan, and the loop catches it per user, so that user's other own signals also stop scanning. Run rules through _clean() or drop the field."},
+      {"endpoint": "POST /api/own/signals/{sid}/images", "issue": "If one file in a batch is invalid, the files before it are already in object storage but never saved to the DB, so they become orphans. DELETE of a signal or image also never removes the stored objects."},
+      {"endpoint": "stage_tfs", "issue": "base_tf is always scanned, even when the user unchecked that timeframe in own-tf-*. For example, with base 60 and only M5 checked, it still scans M1 until it has 20 trades."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "OwnImages", "issue": "The delete-image button is opacity-0 and only appears on group-hover, so touch/mobile users cannot see it.", "selector": "[data-testid^=own-img-del-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/own settings", "issues": ["Switches in the off state (own-active, own-real) are almost invisible on the zinc-950 background (low contrast)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter36_own_signals.py", "/app/test_reports/pytest/iter36.xml"],
+  "action_items": [
+    "Wrap LLM call + _json in train() with try/except and return 422/502 with a friendly message",
+    "Validate or remove the 'rules' field in SigUpd",
+    "Optional: respect the unchecked base timeframe in stage_tfs; clean up storage objects on delete; show the image delete button without hover on touch devices; increase contrast of switches in the off state"
+  ],
+  "critical_code_review_comments": [
+    "ownsig.update/delete filter only by {'id': sid}. Ownership is checked first by _mine, but the ids are 8-char uuid prefixes, so cross-user collisions are possible. Add user_id to the update/delete filters.",
+    "The scan_loop error isolation is per user, not per signal: one bad signal stops the scan for all of that user's signals."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter36_own_signals.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_iter36 / TEST_UI36 own signals and special projects. All were deleted by id, and a DB check shows none left. The existing 'TEST_Молот после 3 красных' (04dafec8) was not touched and stays inactive. Monitoring was turned on for under 5 s and then off.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter36_own_signals.py -n 0. It includes a real gpt-5.4 train call (~10 s) and uses /tmp/own0-2.png. The AI returned call, expiry 1, rules colors[red,red,red,green] + lower wick>0.5 + body<0.35 + support level. UI flow checked: nav-own -> create -> upload 3 PNGs (thumbnails load, naturalWidth 800) -> image note and description saved on blur and kept after reload -> train -> own-rules -> active/real/tf toggles -> delete image -> delete signal. Special page: special-item-delete-<id> shows a confirm dialog and removes the row."
+}

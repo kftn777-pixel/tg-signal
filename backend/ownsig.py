@@ -137,6 +137,8 @@ class SigUpd(BaseModel):
 async def update(sid: str, body: SigUpd, u: dict = Depends(get_current_user)):
     d = await _mine(_uid(u), sid)
     upd = body.model_dump(exclude_none=True)
+    if "rules" in upd:
+        upd["rules"] = _clean(upd["rules"])
     if "timeframes" in upd:
         upd["timeframes"] = [t for t in upd["timeframes"] if t in TFS] or TFS
     if upd.get("active") and not d.get("rules"):
@@ -160,7 +162,7 @@ async def upload(sid: str, files: List[UploadFile] = File(...), u: dict = Depend
     d = await _mine(_uid(u), sid)
     if len(d["images"]) + len(files) > 20:
         raise HTTPException(400, "Не больше 20 картинок на сигнал")
-    added = []
+    batch = []
     for f in files:
         ext = (f.filename or "").rsplit(".", 1)[-1].lower()
         if ext not in MIME:
@@ -168,6 +170,9 @@ async def upload(sid: str, files: List[UploadFile] = File(...), u: dict = Depend
         data = await f.read()
         if len(data) > 8 * 1024 * 1024:
             raise HTTPException(400, f"{f.filename}: больше 8 МБ")
+        batch.append((f, ext, data))
+    added = []
+    for f, ext, data in batch:
         res = await asyncio.to_thread(storage.put_object, f"{storage.APP}/own/{_uid(u)}/{uuid.uuid4()}.{ext}", data, MIME[ext])
         added.append({"id": str(uuid.uuid4())[:8], "path": res["path"], "ct": MIME[ext], "name": f.filename, "note": ""})
     await db.own_signals.update_one({"id": sid}, {"$push": {"images": {"$each": added}}})
@@ -227,8 +232,13 @@ async def train(sid: str, u: dict = Depends(get_current_user)):
         imgs.append(ImageContent(image_base64=base64.b64encode(data).decode()))
     notes = "\n".join(f"Картинка {i + 1}: {im['note']}" for i, im in enumerate(d["images"][:12]) if im.get("note"))
     chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"own-{uuid.uuid4()}", system_message=RULE_SYS).with_model("openai", "gpt-5.4")
-    raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}", file_contents=imgs))
-    rules = _clean(_json(raw))
+    try:
+        raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}", file_contents=imgs))
+        parsed = _json(raw)
+    except Exception as e:
+        log.warning("own train %s: %s", sid, e)
+        raise HTTPException(502, "ИИ не ответил или ответил не по формату — попробуйте ещё раз")
+    rules = _clean(parsed)
     upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60}
     await db.own_signals.update_one({"id": sid}, {"$set": upd})
     return _view({**d, **upd})
@@ -305,7 +315,7 @@ def stage_tfs(d: dict, stats: dict) -> list:
     base = d.get("base_tf") or 60
     n = sum(o["n"] for k, o in stats.items() if k.endswith(f"|{base}"))
     allowed = d.get("timeframes") or TFS
-    return allowed if n >= EXPAND_N else [base]
+    return allowed if n >= EXPAND_N or base not in allowed else [base]
 
 
 async def scan_user(uid: str, sigs: list) -> None:

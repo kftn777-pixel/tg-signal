@@ -15,7 +15,7 @@ function Img({ d, im, reload }) {
     <div data-testid={`own-img-${im.id}`} className="border border-zinc-800 flex flex-col">
       <div className="relative group">
         <img src={`${BASE}/own/signals/${d.id}/images/${im.id}`} alt={im.name} className="w-full aspect-video object-cover bg-zinc-900" loading="lazy" />
-        <button data-testid={`own-img-del-${im.id}`} onClick={del} title="Удалить картинку" className="absolute top-1 right-1 p-1 bg-black/70 text-zinc-300 hover:text-[#FF3B30] opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 size={12} /></button>
+        <button data-testid={`own-img-del-${im.id}`} onClick={del} title="Удалить картинку" className="absolute top-1 right-1 p-1 bg-black/70 text-zinc-300 hover:text-[#FF3B30] md:opacity-0 md:group-hover:opacity-100 transition-opacity"><Trash2 size={12} /></button>
       </div>
       <Input data-testid={`own-img-note-${im.id}`} value={note} onChange={(e) => setNote(e.target.value)} onBlur={save} placeholder="что здесь важно (необязательно)" className={`${inputCls} h-7 text-[10px] border-0 border-t`} />
     </div>
