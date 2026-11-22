@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 35: tested the 4th special-project mode «Серии по 10» and the new project chart lines/tabs. Backend: new pytest file test_iter35_series_mode_chart.py with 9 tests covering series.py unit logic (outcomes, pick, pause_for, simulate, tune), the gate/opened/on_close/on_error state machine on a real TEST project, copy_trade series hooks with a fake PO (gate skip and open→close), PUT reverse_mode=series, POST /series, POST /series-tune, series_view, and the chart for all/demo/real. 8 of 9 pass. The one failure is a real tuning defect: tune() can recommend settings that earn less than not using series at all. Frontend on /special as voicetest1 with a temp project and 40 synthetic trades: everything requested works (all 4 mode buttons, series-box, fact, manual switch enabling the inputs, save persisting after reload, tune filling series-rec and the auto values, chart tabs All/DEMO/REAL refetching and changing the legend and lines). All temp projects and trades were deleted (checked in the DB: 0 left).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "series.tune (POST /series-tune, hourly autotune)", "issue": "The tuning grid has no 'no pause' option: PAUSE_LOSS starts at 5 and there is no plain no-pause setting. The recommended config can be less profitable than the baseline without series. Seen in the unit test (best 96 vs base 102) and in the UI on the seeded project (rec '→ +69$ ... без серий +75$'). Auto mode then applies these worse settings, which goes against the 'max PO profit' requirement. Fix: also evaluate the baseline (pause_loss=0, pause_win=0, max_day=0, or a no-pause option) and pick it when it is best, or never pick a config with profit < base_profit.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "series.tune performance", "issue": "Takes about 20 s for 5000 rows (320 grid combos × rows × pick over the last 30). pick() does not depend on the pause/day params, so it could be computed once per row before the grid loop, along with datetime parsing. POST /series and /series-tune block the HTTP request for that long, and the GIL-heavy thread slows the event loop during the hourly autotune."},
+      {"endpoint": "series.simulate", "issue": "For virtual (skipped) rows amount is None, so unit falls back to 1. When the 10th trade of a simulated series is virtual, pause_for() badness is computed against $10 instead of the real stake and comes out almost always 1, giving the maximum ×4 pause. series.virtual() uses min_stake for virtual P/L while real trades use the stake() amount, so units are mixed."},
+      {"endpoint": "series.opened/on_close (concurrency)", "issue": "Trades that run at the same time can overflow a series. If n reaches 10 while other trades are still open, those late closes count toward the next series (n>0), but opened() never ran for it, so 'today' is not incremented and the daily limit undercounts. A running series can also take more than 10 orders in flight."},
+      {"endpoint": "series.tune days", "issue": "days is counted from the UTC prefix of opened_at[:10] instead of the user's signal_tz, while simulate() uses tz days, so series_per_day can be slightly off."},
+      {"endpoint": "copy_trade series skip", "issue": "A virtual result is only computed when po.connected. If the project's PO is not connected while paused, skipped trades get no virtual result and the learning gap remains."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SeriesBox inputs", "issue": "max_day is sent as Number(value). A fractional entry such as 2.5 returns a 422 from the int field. Add step=1 or parseInt.", "selector": "[data-testid='series-max_day']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/special series box", "issues": ["The rec line openly shows tuned profit below 'без серий' (+69$ vs +75$). This will confuse users until the tune baseline bug is fixed."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter35_series_mode_chart.py", "/app/test_reports/pytest/iter35.xml"],
+  "action_items": [
+    "Fix series.tune so the recommendation is never worse than base_profit: add a no-pause option to the grid or fall back to the baseline.",
+    "Speed up tune: compute pick() sides and timestamps once, outside the 320-combination grid.",
+    "Use the real stake (or the project's min_stake) as the unit for virtual rows in simulate/pause_for.",
+    "Optional: handle trades still open when a series hits 10 (count late closes against the finished series, or block new orders when n+open >= 10).",
+    "Optional: use parseInt / step=1 for the max_day input."
+  ],
+  "critical_code_review_comments": [
+    "series.tune grid excludes the no-pause baseline, so auto mode can lower profit.",
+    "tune is O(320 × N × 30) in pure Python, about 20 s at N=5000.",
+    "Virtual rows use unit=1 in simulate's pause scaling.",
+    "Daily-limit counting breaks when trades overlap across a series boundary."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter35_series_mode_chart.py"],
+  "success_rate": {"backend": "89% (8/9; the 1 failure is the real tune-baseline bug)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary TEST_iter35 projects and TEST_s35_ trades for voicetest1 were created and deleted by id. The DB check shows 0 left. No real trades were placed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter35_series_mode_chart.py -n 0. test_simulate_and_tune asserts profit >= base_profit; it should pass once the tune baseline is fixed. The UI check used a temp project with 40 seeded trades (alternating demo/real, bal_before/bal_after, delay.hyp_result). The SeriesBox is keyed on series_view values, so its inputs refresh after tune/save. Clicking the already-active chart tab does not refetch, which is expected."
+}

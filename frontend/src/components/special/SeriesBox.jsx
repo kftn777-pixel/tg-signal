@@ -37,7 +37,7 @@ export function SeriesBox({ p, onChange }) {
   const sv = p.series_view || {};
   const [f, setF] = useState({ auto: sv.auto ?? true, max_day: sv.max_day ?? 0, pause_loss: sv.pause_loss ?? 30, pause_win: sv.pause_win ?? 0 });
   const [busy, setBusy] = useState(false);
-  const save = async (next = f) => { if (await call(() => api.post(`/special/projects/${p.id}/series`, { auto: next.auto, max_day: Number(next.max_day), pause_loss: Number(next.pause_loss), pause_win: Number(next.pause_win) }), "Настройки серий сохранены")) onChange(); };
+  const save = async (next = f) => { if (await call(() => api.post(`/special/projects/${p.id}/series`, { auto: next.auto, max_day: parseInt(next.max_day, 10) || 0, pause_loss: Number(next.pause_loss), pause_win: Number(next.pause_win) }), "Настройки серий сохранены")) onChange(); };
   const tune = async () => { setBusy(true); if (await call(() => api.post(`/special/projects/${p.id}/series-tune`), "Пересчитано по истории")) onChange(); setBusy(false); };
   const num = (k, label) => (
     <Field label={label}><Input data-testid={`series-${k}`} type="number" min={0} disabled={f.auto} className={inputCls} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>

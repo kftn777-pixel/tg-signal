@@ -10,7 +10,7 @@ from db import db, get_settings, iso
 
 LEN = 10
 TREND_N = 30
-PAUSE_LOSS = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240]
+PAUSE_LOSS = [0, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240]
 PAUSE_WIN = [0, 5, 15, 30]
 MAX_DAY = [1, 2, 3, 4, 6, 8, 12, 0]
 DEFAULT = {"auto": True, "max_day": 0, "pause_loss": 30, "pause_win": 0}
@@ -49,22 +49,28 @@ def pause_for(pnl: float, unit: float, base: float) -> float:
     return base * (1 + 3 * bad)
 
 
-def simulate(rows: list, tz: str, pause_loss: float, pause_win: float, max_day: int, thr=None) -> dict:
-    z = ZoneInfo(tz)
-    bal = peak = dd = 0.0
-    n = pnl = 0
-    until, day, today, taken, series = 0.0, None, 0, 0, 0
-    hist = []
+def prepare_rows(rows: list, tz: str, thr=None) -> list:
+    """Per usable trade once: time, local day, both outcomes, the direction rule's side and the stake."""
+    z, hist, out = ZoneInfo(tz), [], []
     for r in rows:
         o = outcomes(r)
         if not o:
             continue
         t = datetime.fromisoformat(r["opened_at"]).timestamp()
-        d = datetime.fromtimestamp(t, z).date()
-        if d != day:
-            day, today = d, 0
         side = pick(hist, thr, r.get("latency_ms") or 0)
         hist.append(r)
+        unit = abs(r.get("amount") or (r.get("virtual") or {}).get("amount") or 1)
+        out.append((t, datetime.fromtimestamp(t, z).date(), o[1] if side == "rev" else o[0], unit))
+    return out
+
+
+def simulate(prep: list, pause_loss: float, pause_win: float, max_day: int) -> dict:
+    bal = peak = dd = pnl = 0.0
+    n = taken = series = today = 0
+    until, day = 0.0, None
+    for t, d, x, unit in prep:
+        if d != day:
+            day, today = d, 0
         if t < until:
             continue
         if n == 0:
@@ -72,7 +78,6 @@ def simulate(rows: list, tz: str, pause_loss: float, pause_win: float, max_day: 
                 continue
             today += 1
             series += 1
-        x = o[1] if side == "rev" else o[0]
         bal += x
         pnl += x
         n += 1
@@ -80,25 +85,24 @@ def simulate(rows: list, tz: str, pause_loss: float, pause_win: float, max_day: 
         peak = max(peak, bal)
         dd = max(dd, peak - bal)
         if n >= LEN:
-            unit = abs(r.get("amount") or 1)
             until = t + 60 * (pause_win if pnl > 0 else pause_for(pnl, unit, pause_loss))
-            n = pnl = 0
+            n, pnl = 0, 0.0
     return {"profit": round(bal, 2), "dd": round(dd, 2), "trades": taken, "series": series}
 
 
 def tune(rows: list, tz: str, thr=None):
-    usable = [r for r in rows if outcomes(r)]
-    if len(usable) < 3 * LEN:
+    prep = prepare_rows(rows, tz, thr)
+    if len(prep) < 3 * LEN:
         return None
-    days = max(1, len({r["opened_at"][:10] for r in usable}))
+    days = max(1, len({d for _, d, _, _ in prep}))
     best = None
     for pl, pw, md in product(PAUSE_LOSS, PAUSE_WIN, MAX_DAY):
-        r = simulate(usable, tz, pl, pw, md, thr)
+        r = simulate(prep, pl, pw, md)
         key = (r["profit"], -r["dd"])
         if not best or key > best[0]:
             best = (key, {"pause_loss": pl, "pause_win": pw, "max_day": md, **r, "series_per_day": round(r["series"] / days, 1)})
-    base = simulate(usable, tz, 0, 0, 0, thr)
-    return {**best[1], "base_profit": base["profit"], "n": len(usable), "days": days, "at": iso()}
+    base = simulate(prep, 0, 0, 0)
+    return {**best[1], "base_profit": base["profit"], "n": len(prep), "days": days, "at": iso()}
 
 
 def cfg(p: dict) -> dict:
@@ -123,6 +127,8 @@ async def gate(uid: str, p: dict) -> str | None:
     c, st, tz = await _state(uid, p["id"])
     if st.get("paused_until") and st["paused_until"] > time.time():
         return f"Серии: пауза до {datetime.fromtimestamp(st['paused_until'], ZoneInfo(tz)).strftime('%H:%M')} после минусовой серии"
+    if st.get("n", 0) + st.get("open", 0) >= LEN:
+        return "Серии: серия из 10 уже набрана — жду закрытия сделок"
     if not st.get("n") and not st.get("open") and c["max_day"] and st.get("today", 0) >= c["max_day"]:
         return f"Серии: лимит {c['max_day']} серий в сутки исчерпан"
     return None
@@ -166,7 +172,7 @@ async def virtual(po, trade_id: str, asset: str, trader_dir: str, exp: int, amou
             return
         win = (p1 > p0) == (trader_dir == "call")
         a, pay = amount or 1, (payout or 80) / 100
-        await db.trades.update_one({"id": trade_id}, {"$set": {"virtual": {"trader": round(a * pay if win else -a, 2), "reverse": round(-a if win else a * pay, 2)}}})
+        await db.trades.update_one({"id": trade_id}, {"$set": {"virtual": {"trader": round(a * pay if win else -a, 2), "reverse": round(-a if win else a * pay, 2), "amount": a}}})
     except Exception:
         pass
 
