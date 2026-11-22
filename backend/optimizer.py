@@ -261,7 +261,9 @@ async def autotune(uid: str) -> dict:
     await update_settings(uid, upd)
     try:
         from special import autotune_payout
+        import series
         await autotune_payout(uid)
+        await series.autotune(uid)
     except Exception as e:
         import logging
         logging.getLogger(__name__).warning("payout tune: %s", e)

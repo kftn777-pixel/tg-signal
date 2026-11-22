@@ -29,7 +29,7 @@ class ProjectIn(BaseModel):
     min_stake: float = Field(1, ge=1)
     max_stake: float = Field(50, ge=1)
     daily_stop: float = Field(0, ge=0)
-    reverse_mode: str = Field("off", pattern="^(off|on|auto)$")
+    reverse_mode: str = Field("off", pattern="^(off|on|auto|series)$")
     vol_skip: bool = True
     vol_skip_main: bool = True
     min_payout: float = Field(80, ge=0, le=100)
@@ -55,7 +55,8 @@ async def _mine(uid: str, pid: str) -> dict:
 
 def _view(p: dict) -> dict:
     po = po_of(p["id"])
-    p = {k: v for k, v in p.items() if k not in ("ssid_demo", "ssid_real")} | {"has_ssid_demo": bool(p.get("ssid_demo")), "has_ssid_real": bool(p.get("ssid_real"))}
+    import series
+    p = {k: v for k, v in p.items() if k not in ("ssid_demo", "ssid_real")} | {"has_ssid_demo": bool(p.get("ssid_demo")), "has_ssid_real": bool(p.get("ssid_real")), "series_view": series.view(p)}
     return {**p, "po": {"connected": po.connected, "connecting": po.connecting, "account": po.account, "error": po.error}}
 
 
@@ -259,15 +260,27 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
     pre_ms = int((time.time() - captured) * 1000)
     vol_task = asyncio.create_task(volatility.indicators(po, asset, asset.replace("_otc", "").lstrip("#")))
     mode = p.get("reverse_mode", "off")
-    if mode == "auto" and p["id"] not in _thr_cache:
+    if mode in ("auto", "series") and p["id"] not in _thr_cache:
         await refresh_threshold(uid, p["id"])
     thr = _thr_cache.get(p["id"])
     rev = mode == "on" or (mode == "auto" and thr is not None and pre_ms >= thr)
+    s_gate = None
+    if mode == "series":
+        import series
+        s_gate = await series.gate(uid, p)
+        recent = (await db.trades.find({"user_id": uid, "project_id": p["id"]}, {"_id": 0}).sort("opened_at", -1).to_list(series.TREND_N))[::-1]
+        rev = series.pick(recent, thr, pre_ms) == "rev"
     direction = OPP[t["direction"]] if rev else t["direction"]
     rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "special", "project_id": p["id"], "account": p.get("account", "demo"),
            "asset": asset, "direction": direction, "trader_direction": t["direction"], "reversed": rev, "reverse_mode": mode, "amount": None, "expiry_seconds": exp, "stake_basis": None,
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
            "opened_at": iso(), "closed_at": None, "error": None}
+    if s_gate:
+        rec.update(status="skipped", skip_reason="series", error=s_gate, closed_at=iso(), latency_ms=pre_ms)
+        await db.trades.insert_one(dict(rec))
+        if po.connected:
+            asyncio.create_task(series.virtual(po, rec["id"], asset, t["direction"], exp, p.get("min_stake") or 1, _last_pay.get(asset, 80)))
+        return
     await db.trades.insert_one(dict(rec))
     vz = None
     try:
@@ -331,6 +344,8 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
             asset += "_otc"
             tid, _ = await fn(asset, amount, exp)
         t_open = time.time()
+        if mode == "series":
+            await series.opened(uid, p)
         lat = int((t_open - captured) * 1000)
         parts = {"upload_ms": t.get("upload_ms"), "ai_ms": t.get("ai_ms"), "checks_ms": checks_ms, "order_ms": int((t_open - t_ord) * 1000)}
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat, "lat_parts": parts, "bal_before": my_bal}})
@@ -363,11 +378,15 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         await db.trades.update_one({"id": rec["id"]}, {"$set": {
             "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1), "mirror": mirror, "bal_after": bal_after}})
         await refresh_threshold(uid, p["id"])
+        if mode == "series":
+            await series.on_close(p, profit, amount)
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
         from elog import event
         await event(uid, "special", "warn" if st == "skipped" else "error", f"Спецпроект {p['name']}: {asset} не скопирован", str(e))
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": st, "error": str(e)[:300], "closed_at": iso()}})
+        if mode == "series" and "t_open" in locals():
+            await series.on_error(p)
 
 
 class FrameIn(BaseModel):
@@ -417,7 +436,7 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
             "vol_main_skipped": sum(r.get("skip_reason") == "vol_main" for r in rows),
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
@@ -509,6 +528,31 @@ async def autotune_payout(uid: str, pid: str = None) -> None:
         if rec and p.get("payout_auto", True):
             upd["min_payout"] = rec["thr"]
         await db.projects.update_one({"id": p["id"]}, {"$set": upd})
+
+
+class SeriesIn(BaseModel):
+    auto: bool = True
+    max_day: int = Field(0, ge=0, le=100)
+    pause_loss: float = Field(30, ge=0, le=1440)
+    pause_win: float = Field(0, ge=0, le=1440)
+
+
+@router.post("/projects/{pid}/series")
+async def set_series(pid: str, body: SeriesIn, u: dict = Depends(get_current_user)):
+    await _mine(u["user_id"], pid)
+    await db.projects.update_one({"id": pid}, {"$set": {"series": body.model_dump()}})
+    if body.auto:
+        import series
+        await series.autotune(u["user_id"], pid)
+    return _view(await _mine(u["user_id"], pid))
+
+
+@router.post("/projects/{pid}/series-tune")
+async def series_tune(pid: str, u: dict = Depends(get_current_user)):
+    import series
+    await _mine(u["user_id"], pid)
+    await series.autotune(u["user_id"], pid)
+    return _view(await _mine(u["user_id"], pid))
 
 
 @router.post("/projects/{pid}/payout-tune")

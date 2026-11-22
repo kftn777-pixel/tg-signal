@@ -1,8 +1,9 @@
+import { SeriesBox } from "@/components/special/SeriesBox";
 import { Button } from "@/components/ui/button";
 import { api, call, fmt } from "@/lib/api";
 import { btnPrimary } from "@/components/kit";
 
-const MODES = { off: "Как у трейдера", on: "Разворот", auto: "Авто по задержке" };
+const MODES = { off: "Как у трейдера", on: "Разворот", auto: "Авто по задержке", series: "Серии по 10" };
 const sec = (ms) => (ms == null ? "∞" : `${ms / 1000}`);
 const pl = (v) => <span className={v >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}>{v >= 0 ? "+" : ""}{fmt(v)}</span>;
 
@@ -15,7 +16,7 @@ export function ReverseModes({ p, onChange }) {
   return (
     <div data-testid="special-reverse" className="flex flex-col gap-1">
       <div className="label-x">Направление сделок</div>
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-4 gap-1">
         {Object.entries(MODES).map(([k, l]) => (
           <button key={k} data-testid={`special-reverse-${k}`} onClick={() => k !== cur && set(k)}
             className={`h-8 text-[11px] border transition-colors ${cur === k ? (k === "off" ? "bg-white text-black border-white" : "bg-sky-500 text-black border-sky-500") : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"}`}>
@@ -23,7 +24,8 @@ export function ReverseModes({ p, onChange }) {
           </button>
         ))}
       </div>
-      <p className="text-[10px] text-zinc-500">«Разворот» — реальная ставка против трейдера. «Авто» — разворачивает только сделки, у которых задержка выше найденного порога. Обратное направление каждой сделки всегда считается виртуально.</p>
+      <p className="text-[10px] text-zinc-500">«Разворот» — реальная ставка против трейдера. «Авто» — разворачивает только сделки, у которых задержка выше найденного порога. Обратное направление каждой сделки всегда считается виртуально. «Серии по 10» — вход сериями по 10 сделок в самом выгодном сейчас направлении; плюс — сразу новая серия, минус — пауза.</p>
+      {cur === "series" && <SeriesBox key={JSON.stringify([p.series_view?.auto, p.series_view?.pause_loss, p.series_view?.pause_win, p.series_view?.max_day])} p={p} onChange={onChange} />}
     </div>
   );
 }
