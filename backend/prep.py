@@ -12,6 +12,7 @@ PREP: dict = {}
 RECENT: dict = defaultdict(lambda: deque(maxlen=60))
 _LEARNED: dict = {}
 WINDOW = 90
+_N = 0
 STOP = {"и", "в", "на", "не", "что", "это", "а", "я", "ну", "вот", "так", "как", "по", "с", "у", "мы", "вы", "он", "то", "да", "the", "a", "to", "and"}
 
 
@@ -74,6 +75,10 @@ async def observe(uid: str, cid: str, text: str) -> None:
     if not g:
         return
     RECENT[(uid, str(cid))].append((time.time(), g))
+    global _N
+    _N += 1
+    if _N % 500 == 0:
+        await db.phrases.delete_many({"user_id": uid, "channel_id": str(cid), "hits": {"$exists": False}, "seen": {"$lt": 3}})
     await db.phrases.bulk_write([UpdateOne({"user_id": uid, "channel_id": str(cid), "phrase": p}, {"$inc": {"seen": 1}}, upsert=True) for p in g], ordered=False)
     hit = [r for r in await _learned(uid, cid) if r["phrase"] in g]
     if not hit:

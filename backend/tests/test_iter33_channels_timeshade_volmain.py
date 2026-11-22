@@ -107,7 +107,8 @@ def test_stats_channels_time_stats(vs):
     ts = d["time_stats"]
     assert set(ts) >= {"hours", "days", "overall", "n", "tz", "day_names"}
     pts = d["equity"][1:]
-    assert pts and all("h" in p and "wd" in p for p in pts)
+    # equity may be empty right after a virtual reset (iter34: only post-reset trades counted)
+    assert all("h" in p and "wd" in p for p in pts)
     assert all(0 <= p["h"] <= 23 and 0 <= p["wd"] <= 6 for p in pts)
     for k in d["channels"]:
         assert k.startswith("c")

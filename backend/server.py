@@ -32,6 +32,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 INDEXES = {
+    "phrases": [IndexModel([("user_id", ASCENDING), ("channel_id", ASCENDING), ("phrase", ASCENDING)], name="phrase", unique=True),
+                IndexModel([("user_id", ASCENDING), ("channel_id", ASCENDING), ("hits", ASCENDING)], name="hits")],
     "users": [IndexModel([("email", ASCENDING)], name="email", unique=True),
               IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
     "login_attempts": [IndexModel([("identifier", ASCENDING)], name="identifier")],
@@ -485,7 +487,7 @@ async def stats(u: dict = Depends(get_current_user)):
     s = await get_settings(uid)
     accounts = {a["strategy"]: a for a in await db.virtual_accounts.find({"user_id": uid}, {"_id": 0}).to_list(10)}
     reset = s.get("virtual_reset_at")
-    vq = {"user_id": uid, "kind": "virtual", **({"opened_at": {"$gte": reset}} if reset else {})}
+    vq = {"user_id": uid, "kind": "virtual", **({"$or": [{"opened_at": {"$gte": reset}}, {"closed_at": {"$gte": reset}}]} if reset else {})}
     vrows = (await db.trades.find(vq, {"_id": 0}).sort("closed_at", -1).to_list(6000))[::-1]
     strategies = {}
     for st in STRATEGIES:

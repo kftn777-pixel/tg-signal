@@ -395,7 +395,7 @@ async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
 
 @router.get("/projects/{pid}/stats")
 async def stats(pid: str, u: dict = Depends(get_current_user)):
-    await _mine(u["user_id"], pid)
+    proj = await _mine(u["user_id"], pid)
     rows = await db.trades.find({"user_id": u["user_id"], "project_id": pid}, {"_id": 0}).sort("opened_at", -1).to_list(2000)
     closed = [r for r in rows if r["status"] == "closed"]
     w = sum(r["result"] == "win" for r in closed)
@@ -420,7 +420,7 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
                        "profit": round(sum(m["profit"] for m in mir), 2)},
-            "delay": __import__("delay").summary(rows), "speed": speed_tips(rows, p_full := await _mine(u["user_id"], pid))}
+            "delay": __import__("delay").summary(rows), "speed": speed_tips(rows, proj)}
 
 
 def speed_tips(rows: list, p: dict) -> dict:

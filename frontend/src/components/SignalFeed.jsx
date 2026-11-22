@@ -9,6 +9,7 @@ import { Panel, DirBadge, btnPrimary } from "@/components/kit";
 const STATUS = {
   parsing: ["Распознаю", "text-zinc-300"],
   waiting: ["Ждёт вход", "text-[#F5A623]"],
+  prepared: ["Подготовка", "text-sky-400"],
   executing: ["В работе", "text-[#F5A623]"],
   done: ["Готово", "text-[#00E676]"],
   ignored: ["Не сигнал", "text-zinc-500"],

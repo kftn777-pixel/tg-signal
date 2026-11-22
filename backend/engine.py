@@ -265,6 +265,8 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     minute = sp.get("time") or msk_now(s).strftime("%H:%M")
     mkey = msk_now(s).strftime("%Y%m%d") + minute.replace(":", "")
     result = {**sig, "status": "ignored"}
+    if sp["type"] == "open" and ch and sig["source"] == "youtube" and sig.get("origin") != "video":
+        return await yt_prepare(uid, sig, ch, sp.get("asset") or sess["asset"], sess["asset"] + ("_otc" if sess["otc"] else ""), sp["direction"], sp.get("expiry"), p_extra={"session": sp})
     if sp["type"] == "open":
         if sig.get("origin") not in ("voice", "video") and (sess.get("executed") or {}).get(mkey) == sp["direction"]:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
@@ -393,6 +395,21 @@ async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict):
     return z
 
 
+async def yt_prepare(uid, sig, ch, asset, po_asset, direction, expiry, p_extra=None) -> dict:
+    """YouTube voice/chat open: never trades by itself — prepares the pair and waits for the trade on the trader's screen."""
+    import prep
+    parsed = {"is_signal": False, "asset": asset, "direction": direction, **(p_extra or {})}
+    if not ch.get("video"):
+        note = "YouTube: без «видео» не торгуем — бот входит только когда трейдер открыл сделку на экране"
+        await set_signal(sig["id"], status="ignored", parsed=parsed, note=note)
+        return {**sig, "status": "ignored", "note": note}
+    x = prep.prepare(uid, ch["id"], asset, po_asset, direction, expiry, sig.get("origin") or "chat")
+    x["sig_id"] = sig["id"]
+    note = f"Подготовка: {asset} {'↑' if direction == 'call' else '↓'} — жду подтверждения на экране (до 2 мин)"
+    await set_signal(sig["id"], status="prepared", parsed=parsed, note=note)
+    return {**sig, "status": "prepared", "note": note}
+
+
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     s = effective(await get_settings(uid), ch)
     sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1}) or {}
@@ -400,13 +417,11 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     if ch and sg.get("source") == "youtube":
         import prep
         if sg.get("origin") != "video":
-            if not ch.get("video"):
-                await set_signal(sig_id, status="ignored", note="YouTube: без «видео» не торгуем — бот входит только когда трейдер открыл сделку на экране")
-                return
-            prep.prepare(uid, ch["id"], p["asset"], p["po_asset"], p["direction"], p.get("expiry_seconds"), sg.get("origin") or "chat")
-            await set_signal(sig_id, status="waiting", note=f"Подготовка: {p['asset']} {'↑' if p['direction'] == 'call' else '↓'} — жду подтверждения на экране")
+            await yt_prepare(uid, {"id": sig_id, "origin": sg.get("origin")}, ch, p["asset"], p["po_asset"], p["direction"], p.get("expiry_seconds"))
             return
         confirmed = prep.confirm(uid, ch["id"], p["direction"])
+        if confirmed and confirmed.get("sig_id"):
+            await set_signal(confirmed["sig_id"], note=f"Подготовка подтверждена экраном через {confirmed['lead_s']} с")
     skip = None if manual(s, ch) else await wait_entry(p.get("entry_time"), s["signal_tz"])
     if skip:
         await set_signal(sig_id, status="skipped", note=skip)

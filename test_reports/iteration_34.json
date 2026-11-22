@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 34: tested the YouTube rule that trades open only from the screen (engine.execute gate), prep.py phrase learning, delay.py lag/impact/track, virtual reset keeping history, special speed breakdown/tips/delay and copy_trade lat_parts + delay.track + parallel checks, plus all the new UI parts. Backend: 12/14 tests pass in the new file test_iter34_prep_delay_reset.py. 2 real logic bugs were confirmed: (1) the screen-confirmed signal is thrown away as a duplicate on the AI-parse path; (2) a voice/chat 'перекрытие' that only prepares still moves the channel session forward, so the next screen overlap links to a signal that has no trades. The main path (voice/chat prepares, then process_voice origin=video confirms through the session) works: prep is stored with lead_s/same_dir and trader_ts. Frontend: every requested element checked and working.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "engine.handle_session/session_trade (YouTube voice/chat open while video=on)", "issue": "A voice/chat 'open' only prepares (execute returns at the gate), but session_trade has already set channel_sessions.last_signal_id = that prep-only signal, raised step and marked executed[minute]. Reproduced: video open A, then voice 'перекрытие', then video overlap C. C.parsed.overlap.prev_signal_id = the voice signal (not A) and depth = 2 (expected 1). Effect: overlap_amount finds no source trade ('нет исходной ставки для перекрытия' after the 15 s wait_source_trades), and the max_overlaps limit is reached twice as fast.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "engine.process_signal YouTube duplicate check", "issue": "The duplicate query counts status 'waiting', and the voice/chat prep signal is set to 'waiting'. So a screen-confirmed signal (origin=video) with the same asset/direction within 60 s on the parse_signal (AI) path is ignored as 'Повтор сигнала за 60 сек' and never executes. Reproduced with process_signal('EURUSD OTC вверх 1 мин', origin voice, then origin video). Not hit on the normal session path (process_voice video → 'открыл покупку'), but it is hit on AI-mode channels or full-text video signals. Fix: give prep signals their own status (e.g. 'prepared') or exclude them from the duplicate query."},
+      {"endpoint": "engine.execute prep", "issue": "Prep signals stay in status 'waiting' forever. Nothing moves them to 'confirmed'/'not confirmed' when prep.confirm consumes the prep or when the 120 s window runs out, so the signal feed shows endless 'waiting' rows."},
+      {"endpoint": "prep.observe (db.phrases)", "issue": "Every voice chunk upserts every 2–3-word phrase (n-gram) it contains, so the collection grows without limit (mostly seen-only rows). There is no index on (user_id, channel_id, phrase) or (user_id, channel_id, hits). Add indexes and prune old rows that have hits=0."},
+      {"endpoint": "POST /api/virtual/reset", "issue": "A virtual trade opened before the reset and closed after it still changes the new account balance, but stats leave it out (opened_at < reset_at). Small mismatch between balance and stats right after a reset."},
+      {"endpoint": "special.stats", "issue": "Calls _mine() twice (once more for speed_tips). Trivial."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter34_prep_delay_reset.py", "/app/backend/tests/seed_iter34_ui.py", "/app/test_reports/pytest/iter34.xml"],
+  "action_items": [
+    "Fix the session state for prep-only YouTube opens. Do not set last_signal_id/step/executed in session_trade for voice/chat-origin opens while video is on (or roll it back in the execute gate). The screen overlap must link to the last signal that actually traded, with the right depth.",
+    "Leave prep 'waiting' signals out of the YouTube 60 s duplicate check (use a separate status such as 'prepared'), so the screen-confirmed signal is never ignored as 'Повтор'.",
+    "Move prep signals to a final status when they are confirmed (link to the confirming signal) or when the 120 s window runs out.",
+    "Add Mongo indexes on phrases (user_id, channel_id, phrase) and (user_id, channel_id, hits), and add pruning."
+  ],
+  "critical_code_review_comments": [
+    "engine.execute gate is correct: video off → ignored with 'без «видео» не торгуем'; video on → waiting + prep.prepare; origin video → prep.confirm stored on the signal.",
+    "delay.summary/impact numbers check out (impact = real P/L − hypothetical P/L at the trader's moment).",
+    "special.copy_trade: the payout and σ checks really run in parallel (checks_ms ≈ 1.0 s when each sleeps 1 s). The payout skip still works. lat_parts is stored and delay.track writes trade.delay.",
+    "prep.on_confirm counts one hit per phrase per trade even if the phrase was heard several times. Activation threshold works (≥3 hits and ≥25%), and a 19% phrase is not active."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter34_prep_delay_reset.py", "/app/backend/tests/seed_iter34_ui.py", "/app/backend/tests/test_iter33_channels_timeshade_volmain.py (made the equity check pass on the empty equity list you get after a virtual reset)"],
+  "success_rate": {"backend": "86% (12/14; the 2 failures are real bugs)", "frontend": "100%"},
+  "seed_data_creation": "Temporary data for voicetest1: a TEST_iter34_ui project, TEST_ui_* special/pocket trades and test_ui phrases. All removed with seed_iter34_ui.py clean, and the yt video flag was set back to False. The pytest fixture deletes its own TEST_ trades, signals, phrases and projects by id. Left over on purpose: voicetest1 virtual balances reset (virtual_reset_at set, as allowed) and channel_sessions for its YT channel now has asset EURUSD OTC.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n 0. The iter34 tests call engine.process_signal/process_voice in-process for voicetest1's channel yt:UCfiwzLy-8yKzIbsmZTzxDgw, switching video on and back off inside each test. auto_trade is off, so only virtual trades are created, and they are cleaned up by signal_id. The 2 expected failures (test_gate_video_on_prepares_then_video_executes, test_overlap_chain_after_voice_prep) should pass once the fixes are in. The admin account was not touched.",
+  "rca of the issue": "Bug 1: session_trade() writes the session state (last_signal_id, step, executed) and then calls execute(). Since iteration 34, execute() returns early for voice/chat on YouTube (prep only), but the session state was already moved forward. Bug 2: the duplicate query in process_signal uses status ∈ {executing, waiting, done}, and the prep gate reuses 'waiting'."
+}
