@@ -34,6 +34,8 @@ class ProjectIn(BaseModel):
     vol_skip_main: bool = True
     min_payout: float = Field(80, ge=0, le=100)
     payout_auto: bool = True
+    zone_auto: bool = False
+    zone_real: bool = False
 
     @model_validator(mode="after")
     def _range(self):
@@ -250,6 +252,41 @@ async def main_zone(uid: str, asset: str, vol) -> dict | None:
     return {**z, "src": src}
 
 
+def zone_color(ts: dict, h: int, wd: int):
+    """Colour of the chart background at this hour/weekday: red if either half is red, green if any green, else None."""
+    if not ts or ts.get("overall") is None:
+        return None
+    cols = []
+    for src, k in ((ts["hours"], h), (ts["days"], wd)):
+        c = src.get(str(k))
+        if c and c["n"] >= 8 and c["wr"] != ts["overall"]:
+            cols.append("green" if c["wr"] > ts["overall"] else "red")
+    return "red" if "red" in cols else "green" if "green" in cols else None
+
+
+_zone_ts: dict = {}
+
+
+async def zone_now(uid: str, pid: str) -> dict:
+    import chartx
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    tzn = (await get_settings(uid))["signal_tz"]
+    t, ts = _zone_ts.get(pid, (0, None))
+    if time.time() - t > 600:
+        rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed"}, {"_id": 0, "result": 1, "opened_at": 1, "closed_at": 1}).to_list(5000)
+        ts = chartx.time_stats(rows, tzn)
+        _zone_ts[pid] = (time.time(), ts)
+    n = _dt.now(ZoneInfo(tzn))
+    col = zone_color(ts, n.hour, n.weekday())
+    p = await db.projects.find_one({"id": pid}, {"_id": 0, "zone_on": 1}) or {}
+    on = p.get("zone_on", True) if col is None else col == "green"
+    if on != p.get("zone_on", True):
+        await db.projects.update_one({"id": pid}, {"$set": {"zone_on": on}})
+    return {"color": col, "trading": on, "hour": n.hour, "wd": n.weekday(),
+            "hour_wr": (ts or {}).get("hours", {}).get(str(n.hour)), "day_wr": (ts or {}).get("days", {}).get(str(n.weekday())), "overall": (ts or {}).get("overall")}
+
+
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
     import volatility
     po = po_of(p["id"])
@@ -275,8 +312,14 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
            "asset": asset, "direction": direction, "trader_direction": t["direction"], "reversed": rev, "reverse_mode": mode, "amount": None, "expiry_seconds": exp, "stake_basis": None,
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
            "opened_at": iso(), "closed_at": None, "error": None}
-    if s_gate:
-        rec.update(status="skipped", skip_reason="series", error=s_gate, closed_at=iso(), latency_ms=pre_ms)
+    z_gate = None
+    if p.get("zone_auto") and p.get("zone_real") and not s_gate:
+        zn = await zone_now(uid, p["id"])
+        if not zn["trading"]:
+            z_gate = "Авто-стоп: красная зона фона графика (неудачные по истории час/день) — жду зелёную"
+    if s_gate or z_gate:
+        import series
+        rec.update(status="skipped", skip_reason="series" if s_gate else "zone", error=s_gate or z_gate, closed_at=iso(), latency_ms=pre_ms)
         await db.trades.insert_one(dict(rec))
         if po.connected:
             asyncio.create_task(series.virtual(po, rec["id"], asset, t["direction"], exp, p.get("min_stake") or 1, _last_pay.get(asset, 80)))
@@ -436,7 +479,7 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series", "zone") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
             "vol_main_skipped": sum(r.get("skip_reason") == "vol_main" for r in rows),
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
@@ -565,7 +608,8 @@ async def payout_tune(pid: str, u: dict = Depends(get_current_user)):
 async def chart_data(uid: str, pid: str, account: str = None) -> dict:
     """Equity of the project (copy) and of the virtual reverse, plus volatility bars — same layout as the main panel."""
     from server import vol_bars
-    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", **({"account": account} if account else {})}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "$or": [{"status": "closed"}, {"status": "skipped", "virtual": {"$ne": None}}],
+                                 **({"account": account} if account else {})}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
     import chartx
     from zoneinfo import ZoneInfo
     tzn = (await get_settings(uid))["signal_tz"]
@@ -574,7 +618,16 @@ async def chart_data(uid: str, pid: str, account: str = None) -> dict:
     thr = analyse(rows)["threshold_ms"]
     cur, rev, auto, trd, eq = 0.0, 0.0, 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0, "auto": 0.0, "trader": 0.0}]
     n_trd, bal0, bal = 0, {}, {}
+    tstats = chartx.time_stats([r for r in rows if r["status"] == "closed"], tzn)
+    v2, v2_on, v2_n = 0.0, True, 0
     for r in rows:
+        g = chartx.tags(r, tz)
+        col = zone_color(tstats, g["h"], g["wd"])
+        v2_on = v2_on if col is None else col == "green"
+        if v2_on:
+            out = (r.get("profit") or 0) if r["status"] == "closed" else (r.get("virtual") or {}).get("trader", 0)
+            v2 += out or 0
+            v2_n += 1
         acc = r.get("account") or "demo"
         b = r.get("bal_after") if r.get("bal_after") is not None else (r["bal_before"] + (r.get("profit") or 0) if r.get("bal_before") is not None else None)
         if b is not None:
@@ -594,9 +647,9 @@ async def chart_data(uid: str, pid: str, account: str = None) -> dict:
             trd += r["amount"] * float(r.get("payout") or 80) / 100 if hyp == "win" else -r["amount"] if hyp == "loss" else 0
             n_trd += 1
         eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2),
-                   "auto": round(auto, 2), "trader": round(trd, 2), **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
+                   "auto": round(auto, 2), "trader": round(trd, 2), "v2": round(v2, 2), "zone": col, **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
                    **vb["by_id"].get(r["id"], {})})
-    return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": chartx.time_stats(rows, tzn), "auto_threshold_ms": thr, "trader_n": n_trd}
+    return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": tstats, "auto_threshold_ms": thr, "v2_n": v2_n, "zone_now": await zone_now(uid, pid), "trader_n": n_trd}
 
 
 @router.get("/projects/{pid}/chart")

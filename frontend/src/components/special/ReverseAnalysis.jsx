@@ -9,7 +9,7 @@ const pl = (v) => <span className={v >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}
 
 export function ReverseModes({ p, onChange }) {
   const set = async (reverse_mode) => {
-    const body = { name: p.name, url: p.url, enabled: p.enabled, min_stake: p.min_stake, max_stake: p.max_stake, daily_stop: p.daily_stop, vol_skip: p.vol_skip ?? true, vol_skip_main: p.vol_skip_main ?? true, min_payout: p.min_payout ?? 80, payout_auto: p.payout_auto ?? true, reverse_mode };
+    const body = { name: p.name, url: p.url, enabled: p.enabled, min_stake: p.min_stake, max_stake: p.max_stake, daily_stop: p.daily_stop, vol_skip: p.vol_skip ?? true, vol_skip_main: p.vol_skip_main ?? true, min_payout: p.min_payout ?? 80, payout_auto: p.payout_auto ?? true, zone_auto: !!p.zone_auto, zone_real: !!p.zone_real, reverse_mode };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), `Режим: ${MODES[reverse_mode]}`)) onChange();
   };
   const cur = p.reverse_mode || "off";
@@ -34,7 +34,7 @@ export default function ReverseAnalysis({ s, p, onChange }) {
   const a = s?.analysis;
   if (!a) return null;
   const apply = async () => {
-    const body = { name: p.name, url: p.url, enabled: p.enabled, min_stake: p.min_stake, max_stake: p.max_stake, daily_stop: p.daily_stop, vol_skip: p.vol_skip ?? true, vol_skip_main: p.vol_skip_main ?? true, min_payout: p.min_payout ?? 80, payout_auto: p.payout_auto ?? true, reverse_mode: a.recommend };
+    const body = { name: p.name, url: p.url, enabled: p.enabled, min_stake: p.min_stake, max_stake: p.max_stake, daily_stop: p.daily_stop, vol_skip: p.vol_skip ?? true, vol_skip_main: p.vol_skip_main ?? true, min_payout: p.min_payout ?? 80, payout_auto: p.payout_auto ?? true, zone_auto: !!p.zone_auto, zone_real: !!p.zone_real, reverse_mode: a.recommend };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), "Рекомендация применена")) onChange();
   };
   return (

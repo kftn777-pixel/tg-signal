@@ -57,3 +57,19 @@ export function OwnAccount({ p, onChange }) {
     </div>
   );
 }
+
+export function ZoneToggle({ f, set }) {
+  return (
+    <div data-testid="special-zone-box" className="flex flex-col gap-1 border border-zinc-800 p-2">
+      <label className="flex items-center justify-between text-xs" title="Красный фон графика (неудачные по истории час или день) — стоп, зелёный — снова торгуем">
+        Авто-стоп в красной зоне фона графика
+        <Switch data-testid="special-zone-auto" checked={!!f.zone_auto} onCheckedChange={(v) => set("zone_auto", v)} />
+      </label>
+      <label className={`flex items-center gap-2 text-[11px] ${f.zone_auto ? "text-zinc-300" : "text-zinc-600"}`}>
+        <input data-testid="special-zone-real" type="checkbox" disabled={!f.zone_auto} checked={!!f.zone_real} onChange={(e) => set("zone_real", e.target.checked)} className="accent-[#00E676]" />
+        применять к реальной торговле Pocket Option (DEMO и REAL)
+      </label>
+      <p className="text-[10px] text-zinc-500">Всегда считается «Виртуал 2» на графике — как шла бы торговля только в зелёное время. С галочкой то же правило останавливает реальные сделки; пропущенные сделки считаются виртуально.</p>
+    </div>
+  );
+}

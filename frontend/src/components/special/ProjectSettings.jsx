@@ -5,7 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
 import { ReverseModes } from "@/components/special/ReverseAnalysis";
-import { PayoutBox, OwnAccount } from "@/components/special/ProjectExtras";
+import { PayoutBox, OwnAccount, ZoneToggle } from "@/components/special/ProjectExtras";
 import { Field, StatusDot, btnDanger, btnPrimary, inputCls } from "@/components/kit";
 
 function AccountSwitch({ p, onChange }) {
@@ -42,7 +42,7 @@ export default function ProjectSettings({ p, onChange }) {
   const [f, setF] = useState(p);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const save = async () => {
-    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop), vol_skip: f.vol_skip ?? true, vol_skip_main: f.vol_skip_main ?? true, min_payout: Number(f.min_payout ?? 80), payout_auto: f.payout_auto ?? true };
+    const body = { reverse_mode: p.reverse_mode || "off", name: f.name, url: f.url, enabled: f.enabled, min_stake: Number(f.min_stake), max_stake: Number(f.max_stake), daily_stop: Number(f.daily_stop), vol_skip: f.vol_skip ?? true, vol_skip_main: f.vol_skip_main ?? true, min_payout: Number(f.min_payout ?? 80), payout_auto: f.payout_auto ?? true, zone_auto: !!f.zone_auto, zone_real: !!f.zone_real };
     if (await call(() => api.put(`/special/projects/${p.id}`, body), "Проект сохранён")) onChange();
   };
   const del = async () => { if (window.confirm(tr("Удалить проект?")) && await call(() => api.delete(`/special/projects/${p.id}`), "Проект удалён")) onChange(true); };
@@ -53,6 +53,7 @@ export default function ProjectSettings({ p, onChange }) {
       <ReverseModes p={p} onChange={onChange} />
       <label className="flex items-center justify-between">Копирование включено <Switch data-testid="special-enabled" checked={!!f.enabled} onCheckedChange={(v) => set("enabled", v)} /></label>
       <label className="flex items-center justify-between" title="Перед входом бот меряет σ пары; если она в красной зоне по истории проекта — сделка не копируется">Пропуск по σ проекта (красная зона по сделкам проекта) <Switch data-testid="special-vol-skip" checked={f.vol_skip ?? true} onCheckedChange={(v) => set("vol_skip", v)} /></label>
+      <ZoneToggle f={f} set={set} />
       <label className="flex items-center justify-between" title="Красная зона по истории основной панели: сначала эта пара, если мало сделок — её рынок (как фильтр на главной)">Пропуск по σ основной панели (история пары / рынка) <Switch data-testid="special-vol-skip-main" checked={f.vol_skip_main ?? true} onCheckedChange={(v) => set("vol_skip_main", v)} /></label>
       <PayoutBox p={p} f={f} set={set} onChange={onChange} />
       <Field label="Название"><Input data-testid="special-name" value={f.name} onChange={(e) => set("name", e.target.value)} className={inputCls} /></Field>
