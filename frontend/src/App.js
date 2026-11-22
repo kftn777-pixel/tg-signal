@@ -14,6 +14,7 @@ import SpecialPage from "@/pages/SpecialPage";
 import LogsPage from "@/pages/LogsPage";
 import ListenPage from "@/pages/ListenPage";
 import HelpPage from "@/pages/HelpPage";
+import OwnSignalsPage from "@/pages/OwnSignalsPage";
 import HelpWidget from "@/components/help/HelpWidget";
 import HoverHint from "@/components/help/HoverHint";
 
@@ -41,6 +42,7 @@ function AppRouter() {
       <Route path="/stats" element={<Protected><StatsPage /></Protected>} />
       <Route path="/listen" element={<Protected><ListenPage /></Protected>} />
       <Route path="/special" element={<Protected><SpecialPage /></Protected>} />
+      <Route path="/own" element={<Protected><OwnSignalsPage /></Protected>} />
       <Route path="/logs" element={<Protected><LogsPage /></Protected>} />
       <Route path="/support" element={<Protected><SupportPage /></Protected>} />
       <Route path="/help" element={<Protected><HelpPage /></Protected>} />

@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "tg_session": "",
     "tg_channels": [],
     "yt_channels": [],
+    "own_channels": [],
     "po_ssid_demo": "",
     "po_ssid_real": "",
     "po_account": "demo",

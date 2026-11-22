@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, Plus, Rocket, Settings2, BarChart3 } from "lucide-react";
+import { Eye, Plus, Rocket, Settings2, BarChart3, Trash2 } from "lucide-react";
+import { tr } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import TopBar from "@/components/TopBar";
@@ -89,6 +90,10 @@ export default function SpecialPage() {
     setSel((s) => (pick === true ? d[0]?.id : pick || s || d[0]?.id || null));
   }, []);
   useEffect(() => { load(); }, [load]);
+  const del = async (x) => {
+    if (!window.confirm(`${tr("Удалить проект")} «${x.name}»? ${tr("История его сделок останется в статистике.")}`)) return;
+    if (await call(() => api.delete(`/special/projects/${x.id}`), "Проект удалён")) load(x.id === sel ? true : undefined);
+  };
   const p = list?.find((x) => x.id === sel);
   useEffect(() => {
     if (!sel) return undefined;
@@ -105,11 +110,14 @@ export default function SpecialPage() {
             <div className="flex flex-col gap-1 mb-3">
               {list?.length === 0 && <span className="text-xs text-zinc-500">Пока нет проектов.</span>}
               {list?.map((x) => (
-                <button key={x.id} data-testid={`special-item-${x.id}`} onClick={() => setSel(x.id)}
-                  className={`text-left px-2 py-1.5 text-xs border transition-colors ${x.id === sel ? "border-white bg-zinc-900" : "border-zinc-800 hover:bg-zinc-900"}`}>
-                  <div className="font-semibold">{x.name}</div>
-                  <div className="font-mono text-[10px] text-zinc-500">{x.account === "real" ? "REAL" : "DEMO"} · {x.enabled ? "вкл" : "выкл"}</div>
-                </button>
+                <div key={x.id} className={`flex items-stretch border transition-colors ${x.id === sel ? "border-white bg-zinc-900" : "border-zinc-800 hover:bg-zinc-900"}`}>
+                  <button data-testid={`special-item-${x.id}`} onClick={() => setSel(x.id)} className="flex-1 min-w-0 text-left px-2 py-1.5 text-xs">
+                    <div className="font-semibold truncate">{x.name}</div>
+                    <div className="font-mono text-[10px] text-zinc-500">{x.account === "real" ? "REAL" : "DEMO"} · {x.enabled ? "вкл" : "выкл"}</div>
+                  </button>
+                  <button data-testid={`special-item-delete-${x.id}`} title="Удалить проект" onClick={() => del(x)}
+                    className="px-2 text-zinc-500 hover:text-[#FF3B30] hover:bg-red-500/10 transition-colors"><Trash2 size={13} /></button>
+                </div>
               ))}
             </div>
             <NewProject onDone={load} />

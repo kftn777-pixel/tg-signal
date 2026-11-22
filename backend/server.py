@@ -184,7 +184,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
-        "loss_block": engine.block_active(s), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", [])],
+        "loss_block": engine.block_active(s), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
     }
 
 
@@ -502,7 +502,7 @@ async def stats(u: dict = Depends(get_current_user)):
     import chartx
     from zoneinfo import ZoneInfo
     tz = ZoneInfo(s["signal_tz"])
-    titles = {str(c["id"]): c.get("title") for c in s["tg_channels"] + s.get("yt_channels", [])}
+    titles = {str(c["id"]): c.get("title") for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])}
     split, ch_names = chartx.channel_split([r for r in fixed if r["status"] == "closed"], titles)
     carry: dict = {}
     for r in vrows:
@@ -689,6 +689,8 @@ import assistant  # noqa: E402
 app.include_router(assistant.router)
 import chmodel  # noqa: E402
 app.include_router(chmodel.router)
+import ownsig  # noqa: E402
+app.include_router(ownsig.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
@@ -753,7 +755,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop())]
 
     async def follow():
         for t in app.state.leader_tasks:

@@ -80,7 +80,7 @@ def manual(s: dict, ch) -> bool:
 
 
 def channel_meta(s: dict, chat_id):
-    for c in s["tg_channels"] + s.get("yt_channels", []):
+    for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", []):
         if c["id"] == chat_id:
             return c
     return None
@@ -413,7 +413,7 @@ async def yt_prepare(uid, sig, ch, asset, po_asset, direction, expiry, p_extra=N
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     s = effective(await get_settings(uid), ch)
-    sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1}) or {}
+    sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1, "own_virtual_only": 1}) or {}
     confirmed = None
     if ch and sg.get("source") == "youtube":
         import prep
@@ -432,7 +432,7 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
         await db.signals.update_one({"id": sig_id}, {"$set": {"prep": confirmed}})
     ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None, "ch": ch,
            "trader_ts": sg.get("trader_ts"), "screen_open": sg.get("screen_open"),
-           "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
+           "channel": ch["title"] if ch else "Ручной тест", "real_enabled": (ch.get("real", True) if ch else True) and not sg.get("own_virtual_only"),
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
            "vol_task": asyncio.create_task(volatility.indicators(po_for(uid), p["po_asset"], p["asset"]))}
     z = None

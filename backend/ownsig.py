@@ -1,0 +1,355 @@
+"""Own signals: user uploads chart screenshots + description -> AI turns them into candle rules -> 24/7 scan of all
+currency pairs and timeframes -> fires into the normal pipeline as a virtual channel «own:<id>»; losing pair/timeframe
+combos are dropped, winners are allowed to trade on Pocket Option."""
+import asyncio
+import base64
+import io
+import json
+import logging
+import os
+import time
+import uuid
+from typing import List, Optional
+
+from emergentintegrations.llm.chat import ImageContent, LlmChat, UserMessage
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+import candle_rules as cr
+import storage
+from auth import get_current_user
+from db import db, get_settings, iso, update_settings
+
+log = logging.getLogger("ownsig")
+router = APIRouter(prefix="/api/own")
+TFS = [60, 300, 900]
+MIN_N, WIN_WR, LOSE_WR = 8, 55.0, 48.0
+MAX_ASSETS = 20
+MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
+
+RULE_SYS = """Ты — аналитик графиков бинарных опционов. Тебе дают скриншоты типовой ситуации (свечи, индикаторы) и пояснение
+трейдера. Найди общее для всех картинок и опиши ситуацию МАШИННЫМИ правилами по последним закрытым свечам.
+Верни ТОЛЬКО JSON:
+{"direction":"call"|"put","expiry_candles":1..5,"timeframe_sec":60|300|900|null,"indicators_seen":["RSI 14", ...],"summary":"1-2 предложения по-русски","conditions":[...]}
+timeframe_sec — таймфрейм свечей на скриншотах (M1=60, M5=300, M15=900), если виден подпись/шкала; иначе null.
+indicators_seen — какие индикаторы видны на картинках (с периодами, если видны); используй их в условиях.
+Доступные условия (2-6 штук, все должны выполняться; i=-1 последняя закрытая свеча, -2 предпоследняя):
+{"t":"colors","seq":["red","red","green"]}  — цвета последних свечей по порядку от старой к новой; ПОСЛЕДНИЙ элемент = последняя закрытая свеча (i=-1). Если сигнальная свеча (молот, доджи) идёт после серии — включи её в конец seq (например "any" или "doji")
+{"t":"rsi","period":14,"op":"<"|">","v":30}
+{"t":"stoch","period":14,"op":"<"|">","v":20}
+{"t":"ema_cross","fast":9,"slow":21,"dir":"up"|"down","within":2}
+{"t":"price_vs_ema","period":50,"side":"above"|"below"}
+{"t":"bb","period":20,"k":2,"side":"upper"|"lower"}  — свеча коснулась/пробила полосу Боллинджера
+{"t":"body","i":-1,"op":">"|"<","v":0.6}  — доля тела от размаха свечи
+{"t":"wick","i":-1,"side":"upper"|"lower","op":">","v":0.5}  — доля тени от размаха
+{"t":"breakout","lookback":20,"side":"high"|"low"}  — закрытие выше максимума/ниже минимума прошлых N свечей
+{"t":"level","lookback":30,"side":"support"|"resistance","tol_pct":0.02}  — касание уровня
+{"t":"trend","lookback":10,"dir":"up"|"down","min_pct":0.05}
+Проверь, что условия не противоречат друг другу для одной и той же свечи. Не придумывай условий, которых не видно на картинках или нет в пояснении. Учитывай пояснение трейдера как главное."""
+
+
+def _uid(u):
+    return u["user_id"]
+
+
+async def _mine(uid: str, sid: str) -> dict:
+    d = await db.own_signals.find_one({"user_id": uid, "id": sid}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Сигнал не найден")
+    return d
+
+
+def _cid(sid: str) -> str:
+    return f"own:{sid}"
+
+
+async def _sync_channel(uid: str, d: dict, remove: bool = False) -> None:
+    s = await get_settings(uid)
+    chs = [c for c in s.get("own_channels", []) if c["id"] != _cid(d["id"])]
+    if not remove:
+        old = next((c for c in s.get("own_channels", []) if c["id"] == _cid(d["id"])), {})
+        chs.append({**old, "id": _cid(d["id"]), "title": f"Свой: {d['name']}", "real": bool(d.get("real")), "parse_mode": "auto"})
+    await update_settings(uid, {"own_channels": chs})
+
+
+async def combo_stats(uid: str, sid: str) -> dict:
+    sigs = await db.signals.find({"user_id": uid, "channel_id": _cid(sid), "own_combo": {"$exists": True}},
+                                 {"_id": 0, "id": 1, "own_combo": 1}).to_list(20000)
+    combo_of = {x["id"]: x["own_combo"] for x in sigs}
+    out = {}
+    for k in set(combo_of.values()):
+        out[k] = {"n": 0, "wins": 0, "losses": 0, "fired": 0, "profit": 0.0}
+    for k in combo_of.values():
+        out[k]["fired"] += 1
+    rows = await db.trades.find({"user_id": uid, "signal_id": {"$in": list(combo_of)}, "kind": "virtual", "strategy": "fixed", "status": "closed"},
+                                {"_id": 0, "signal_id": 1, "result": 1, "profit": 1}).to_list(20000)
+    for r in rows:
+        o = out[combo_of[r["signal_id"]]]
+        if r.get("result") in ("win", "loss"):
+            o["n"] += 1
+            o["wins" if r["result"] == "win" else "losses"] += 1
+        o["profit"] = round(o["profit"] + (r.get("profit") or 0), 2)
+    for o in out.values():
+        o["wr"] = round(o["wins"] / o["n"] * 100, 1) if o["n"] else None
+        o["status"] = "explore" if o["n"] < MIN_N else "winner" if o["wr"] >= WIN_WR else "loser" if o["wr"] < LOSE_WR else "explore"
+    return out
+
+
+def _view(d: dict) -> dict:
+    r = d.get("rules") or {}
+    return {**d, "rules_text": [cr.describe(k) for k in r.get("conditions", [])]}
+
+
+@router.get("/signals")
+async def list_signals(u: dict = Depends(get_current_user)):
+    out = []
+    for d in await db.own_signals.find({"user_id": _uid(u)}, {"_id": 0}).sort("created_at", -1).to_list(100):
+        st = await combo_stats(_uid(u), d["id"])
+        out.append({**_view(d), "combos": st, "stage_tfs": stage_tfs(d, st), "expand_n": EXPAND_N})
+    return out
+
+
+class SigIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    description: str = Field("", max_length=3000)
+
+
+@router.post("/signals")
+async def create(body: SigIn, u: dict = Depends(get_current_user)):
+    d = {"id": str(uuid.uuid4())[:8], "user_id": _uid(u), "name": body.name.strip(), "description": body.description.strip(), "images": [],
+         "rules": None, "active": False, "real": False, "timeframes": TFS, "created_at": iso()}
+    await db.own_signals.insert_one(dict(d))
+    await _sync_channel(_uid(u), d)
+    return _view(d)
+
+
+class SigUpd(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=60)
+    description: Optional[str] = Field(None, max_length=3000)
+    active: Optional[bool] = None
+    real: Optional[bool] = None
+    timeframes: Optional[List[int]] = None
+    rules: Optional[dict] = None
+
+
+@router.put("/signals/{sid}")
+async def update(sid: str, body: SigUpd, u: dict = Depends(get_current_user)):
+    d = await _mine(_uid(u), sid)
+    upd = body.model_dump(exclude_none=True)
+    if "timeframes" in upd:
+        upd["timeframes"] = [t for t in upd["timeframes"] if t in TFS] or TFS
+    if upd.get("active") and not d.get("rules"):
+        raise HTTPException(400, "Сначала обучите сигнал по картинкам")
+    await db.own_signals.update_one({"id": sid}, {"$set": upd})
+    d.update(upd)
+    await _sync_channel(_uid(u), d)
+    return _view(d)
+
+
+@router.delete("/signals/{sid}")
+async def delete(sid: str, u: dict = Depends(get_current_user)):
+    d = await _mine(_uid(u), sid)
+    await db.own_signals.delete_one({"id": sid})
+    await _sync_channel(_uid(u), d, remove=True)
+    return {"ok": True}
+
+
+@router.post("/signals/{sid}/images")
+async def upload(sid: str, files: List[UploadFile] = File(...), u: dict = Depends(get_current_user)):
+    d = await _mine(_uid(u), sid)
+    if len(d["images"]) + len(files) > 20:
+        raise HTTPException(400, "Не больше 20 картинок на сигнал")
+    added = []
+    for f in files:
+        ext = (f.filename or "").rsplit(".", 1)[-1].lower()
+        if ext not in MIME:
+            raise HTTPException(400, f"{f.filename}: нужен PNG, JPG или WEBP")
+        data = await f.read()
+        if len(data) > 8 * 1024 * 1024:
+            raise HTTPException(400, f"{f.filename}: больше 8 МБ")
+        res = await asyncio.to_thread(storage.put_object, f"{storage.APP}/own/{_uid(u)}/{uuid.uuid4()}.{ext}", data, MIME[ext])
+        added.append({"id": str(uuid.uuid4())[:8], "path": res["path"], "ct": MIME[ext], "name": f.filename, "note": ""})
+    await db.own_signals.update_one({"id": sid}, {"$push": {"images": {"$each": added}}})
+    return {"added": added}
+
+
+class NoteIn(BaseModel):
+    note: str = Field("", max_length=500)
+
+
+@router.put("/signals/{sid}/images/{iid}")
+async def note_image(sid: str, iid: str, body: NoteIn, u: dict = Depends(get_current_user)):
+    await _mine(_uid(u), sid)
+    await db.own_signals.update_one({"id": sid, "images.id": iid}, {"$set": {"images.$.note": body.note.strip()}})
+    return {"ok": True}
+
+
+@router.delete("/signals/{sid}/images/{iid}")
+async def del_image(sid: str, iid: str, u: dict = Depends(get_current_user)):
+    await _mine(_uid(u), sid)
+    await db.own_signals.update_one({"id": sid}, {"$pull": {"images": {"id": iid}}})
+    return {"ok": True}
+
+
+@router.get("/signals/{sid}/images/{iid}")
+async def image(sid: str, iid: str, u: dict = Depends(get_current_user)):
+    d = await _mine(_uid(u), sid)
+    im = next((x for x in d["images"] if x["id"] == iid), None)
+    if not im:
+        raise HTTPException(404, "Картинка не найдена")
+    data, _ = await asyncio.to_thread(storage.get_object, im["path"])
+    return Response(content=data, media_type=im["ct"], headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _json(raw: str) -> dict:
+    return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+
+
+def _clean(r: dict) -> dict:
+    conds = [k for k in (r.get("conditions") or []) if isinstance(k, dict) and k.get("t") in
+             ("colors", "rsi", "stoch", "ema_cross", "price_vs_ema", "bb", "body", "wick", "breakout", "level", "trend")][:6]
+    if not conds or r.get("direction") not in ("call", "put"):
+        raise HTTPException(422, "ИИ не смог выделить правила — добавьте картинок или подробнее опишите ситуацию")
+    tf = r.get("timeframe_sec")
+    return {"direction": r["direction"], "expiry_candles": max(1, min(5, int(r.get("expiry_candles") or 1))), "summary": str(r.get("summary", ""))[:400],
+            "timeframe": tf if tf in TFS else None, "indicators": [str(x)[:40] for x in (r.get("indicators_seen") or [])][:8], "conditions": conds}
+
+
+@router.post("/signals/{sid}/train")
+async def train(sid: str, u: dict = Depends(get_current_user)):
+    d = await _mine(_uid(u), sid)
+    if not d["images"]:
+        raise HTTPException(400, "Загрузите хотя бы одну картинку")
+    imgs = []
+    for im in d["images"][:12]:
+        data, _ = await asyncio.to_thread(storage.get_object, im["path"])
+        imgs.append(ImageContent(image_base64=base64.b64encode(data).decode()))
+    notes = "\n".join(f"Картинка {i + 1}: {im['note']}" for i, im in enumerate(d["images"][:12]) if im.get("note"))
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"own-{uuid.uuid4()}", system_message=RULE_SYS).with_model("openai", "gpt-5.4")
+    raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}", file_contents=imgs))
+    rules = _clean(_json(raw))
+    upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60}
+    await db.own_signals.update_one({"id": sid}, {"$set": upd})
+    return _view({**d, **upd})
+
+
+async def _assets(po) -> list:
+    rows = await asyncio.wait_for(po.client.active_assets(), 20)
+    fx = [a for a in rows if a.get("asset_type") == "currency" and a.get("is_active", True) and (a.get("payout") or 0) >= 70]
+    fx.sort(key=lambda a: -(a.get("payout") or 0))
+    return [a["symbol"] for a in fx[:MAX_ASSETS]]
+
+
+async def _candles(po, assets: list, tf: int, count: int) -> dict:
+    data = await asyncio.wait_for(po.client.candles_many(assets, tf, count=count, timeout=40), 45)
+    for a, rows in list(data.items())[:1]:
+        log.info("own candles %s: %s ... %s", a, rows[:1], rows[-1:])
+    return {a: [{k: float(r[k]) for k in ("open", "high", "low", "close")} for r in rows if r.get("close") is not None and r.get("open") is not None]
+            for a, rows in data.items() if rows}
+
+
+def _text(asset: str, direction: str, minutes: int) -> str:
+    base = asset.replace("_otc", "")
+    return f"{base[:3]}/{base[3:6]}{' OTC' if asset.endswith('_otc') else ''} {'вверх' if direction == 'call' else 'вниз'} M{minutes}"
+
+
+def candle_png(title: str, c: list) -> bytes:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(8, 4), facecolor="#0a0a0a")
+    ax.set_facecolor("#0a0a0a")
+    ax.tick_params(colors="#a1a1aa", labelsize=7)
+    for sp in ax.spines.values():
+        sp.set_color("#27272a")
+    for i, x in enumerate(c):
+        col = "#00E676" if x["close"] >= x["open"] else "#FF3B30"
+        ax.vlines(i, x["low"], x["high"], color=col, linewidth=0.8)
+        ax.bar(i, abs(x["close"] - x["open"]) or (x["high"] - x["low"]) * 0.02, bottom=min(x["open"], x["close"]), color=col, width=0.7)
+    ax.axvline(len(c) - 1, color="#FACC15", linewidth=0.6, linestyle="--")
+    ax.set_title(title, color="#fafafa", fontsize=10, loc="left")
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=100, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return buf.getvalue()
+
+
+_last: dict = {}
+
+
+async def fire(uid: str, d: dict, asset: str, tf: int, c: list, status: str) -> None:
+    import engine
+    import watch
+    r = d["rules"]
+    minutes = max(1, tf * r["expiry_candles"] // 60)
+    text = _text(asset, r["direction"], minutes)
+    combo = f"{asset}|{tf}"
+    virt = status != "winner"
+    await db.own_signals.update_one({"id": d["id"]}, {"$push": {"fires": {"$each": [{"at": iso(), "combo": combo, "text": text, "status": status}], "$slice": -30}}})
+    asyncio.create_task(engine.process_signal(uid, text, _cid(d["id"]), extra={"own_combo": combo, "own_virtual_only": virt}))
+    cap = f"🎯 Свой сигнал «{d['name']}»: {text} · ТФ {tf // 60}м · {'только виртуально (проверка пары)' if virt else 'пара в плюсе — торгуем'}"
+    try:
+        png = await asyncio.to_thread(candle_png, f"{d['name']} · {asset} · {tf // 60}м", c[-50:])
+        await watch.send_photo(uid, png, cap)
+    except Exception as e:
+        log.warning("own photo: %s", e)
+
+
+EXPAND_N = 20
+
+
+def stage_tfs(d: dict, stats: dict) -> list:
+    """First only the screenshot timeframe; once it has EXPAND_N closed virtual trades — all allowed timeframes."""
+    base = d.get("base_tf") or 60
+    n = sum(o["n"] for k, o in stats.items() if k.endswith(f"|{base}"))
+    allowed = d.get("timeframes") or TFS
+    return allowed if n >= EXPAND_N else [base]
+
+
+async def scan_user(uid: str, sigs: list) -> None:
+    from hub import po_for
+    po = po_for(uid)
+    if not po.connected:
+        log.info("own scan %s: Pocket Option не подключён", uid)
+        return
+    minute = int(time.time() // 60)
+    stats = {d["id"]: await combo_stats(uid, d["id"]) for d in sigs}
+    use = {d["id"]: stage_tfs(d, stats[d["id"]]) for d in sigs}
+    tfs = sorted({tf for v in use.values() for tf in v if minute % (tf // 60) == 0})
+    if not tfs:
+        return
+    assets = await _assets(po)
+    for tf in tfs:
+        t0 = time.time()
+        data = await _candles(po, assets, tf, 60)
+        log.info("own scan %s tf=%s: %s/%s пар за %.1f с", uid, tf, len(data), len(assets), time.time() - t0)
+        for d in sigs:
+            if tf not in use[d["id"]]:
+                continue
+            for a, c in data.items():
+                key = (d["id"], a, tf)
+                st = stats[d["id"]].get(f"{a}|{tf}", {}).get("status", "explore")
+                if st == "loser" or _last.get(key, 0) > time.time() or not cr.match(c, d["rules"]):
+                    continue
+                _last[key] = time.time() + tf * (d["rules"]["expiry_candles"] + 1)
+                await fire(uid, d, a, tf, c, st)
+
+
+async def scan_loop() -> None:
+    while True:
+        await asyncio.sleep(60 - time.time() % 60 + 3)
+        try:
+            by = {}
+            for d in await db.own_signals.find({"active": True, "rules": {"$ne": None}}, {"_id": 0}).to_list(500):
+                by.setdefault(d["user_id"], []).append(d)
+            for uid, sigs in by.items():
+                try:
+                    await scan_user(uid, sigs)
+                except Exception as e:
+                    log.warning("own scan %s: %s", uid, e)
+        except Exception as e:
+            log.warning("own loop: %s", e)
+
+
