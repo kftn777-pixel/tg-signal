@@ -1,3 +1,4 @@
+import { CookieExtension } from "@/components/CookieExtension";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Youtube, Plus, Trash2, Mic, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -114,6 +115,7 @@ function CookiesBox({ has, refresh }) {
         {has && <button data-testid="yt-cookies-delete" onClick={remove} className="text-zinc-500 hover:text-[#FF3B30]"><Trash2 size={12} /></button>}
       </div>
       <p className="text-zinc-500 leading-snug">Нужны, чтобы бот читал субтитры (голос) эфира. В браузере войдите в YouTube → расширение «Get cookies.txt LOCALLY» → экспорт для youtube.com → загрузите файл сюда. Лучше использовать отдельный Google-аккаунт.</p>
+      <CookieExtension />
     </div>
   );
 }
@@ -145,7 +147,7 @@ export default function YouTubePanel({ tgChannels = [], settings, refresh }) {
           <Input data-testid="yt-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@канал, ссылка на канал или видео" />
           <Button data-testid="yt-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
         </div>
-        {settings?.has_yt_cookies && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
+        {(settings?.has_yt_cookies || list.length > 0) && <CookiesBox has={!!settings?.has_yt_cookies} refresh={refresh} />}
         <p className="text-[11px] text-zinc-400 leading-snug">Бот раз в минуту проверяет эфир и читает чат (владелец и модераторы). «Голос» — бот слушает трейдера через вкладку «Слушать эфир» в Chrome и понимает команды «открываю покупку», «перекрываемся» и т.п. Сигнал из чата старше 20 сек, из голоса — 45 сек пропускается.</p>
       </div>
     </Panel>

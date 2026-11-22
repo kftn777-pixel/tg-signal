@@ -49,7 +49,7 @@ INDEXES = {
                IndexModel([("status", ASCENDING), ("method", ASCENDING)], name="status_method")],
 }
 
-SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real", "yt_cookies"]
+SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real", "yt_cookies", "yt_ext_token_hash"]
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
@@ -185,7 +185,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
-        "loss_block": engine.block_active(s), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
+        "loss_block": engine.block_active(s), "daily_block": await engine.daily_guard(uid, s), "limits_reset_at": s.get("limits_reset_at"), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
     }
 
 
@@ -422,6 +422,14 @@ async def charts_now(u: dict = Depends(get_current_user)):
     n = await watch.send_charts(uid_of(u))
     await update_settings(uid_of(u), {"last_charts_at": iso()})
     return {"ok": True, "sent": n}
+
+
+@api.post("/bot/reset-limits")
+async def bot_reset_limits(u: dict = Depends(get_current_user)):
+    """Manual restart: daily trade/loss limits are counted from now; auto-trading is switched on. Channel pauses stay."""
+    uid = uid_of(u)
+    await update_settings(uid, {"limits_reset_at": iso(), "auto_trade": True})
+    return {"ok": True, "daily_block": await engine.daily_guard(uid, await get_settings(uid))}
 
 
 class UnlockIn(BaseModel):
@@ -696,6 +704,8 @@ import poaccounts  # noqa: E402
 app.include_router(poaccounts.router)
 import tester  # noqa: E402
 app.include_router(tester.router)
+import ytext  # noqa: E402
+app.include_router(ytext.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),

@@ -54,7 +54,11 @@ class YtListIn(BaseModel):
 
 
 async def _save_yt(uid: str, chans: list) -> list:
-    await update_settings(uid, {"yt_channels": chans})
+    old = {c["id"] for c in (await get_settings(uid))["yt_channels"]}
+    upd = {"yt_channels": chans}
+    if {c["id"] for c in chans} - old:
+        upd["yt_cookies_need"] = True
+    await update_settings(uid, upd)
     await yt_monitor.sync(yt_monitor.fan_out)
     return chans
 
@@ -112,7 +116,7 @@ async def yt_cookies(body: CookiesIn, u: dict = Depends(get_current_user)):
     lines = [x for x in body.cookies.splitlines() if x.strip() and not x.startswith("#")]
     if not any("youtube.com" in x and len(x.split("\t")) >= 7 for x in lines):
         raise HTTPException(400, "Это не файл cookies YouTube (нужен формат Netscape cookies.txt)")
-    await update_settings(u["user_id"], {"yt_cookies": body.cookies})
+    await update_settings(u["user_id"], {"yt_cookies": body.cookies, "yt_cookies_at": iso(), "yt_cookies_src": "file", "yt_cookies_need": False})
     await yt_monitor.sync(yt_monitor.fan_out)
     return {"ok": True, "lines": len(lines)}
 

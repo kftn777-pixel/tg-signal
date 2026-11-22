@@ -128,7 +128,7 @@ async def check_youtube(s: dict) -> list:
     if not yt:
         return []
     return [_c("youtube", "YouTube-эфиры", "ok" if s.get("yt_cookies") else "warn", f"{len(yt)} каналов · cookies {'загружены' if s.get('yt_cookies') else 'нет'}",
-               None if s.get("yt_cookies") else "Загрузите cookies YouTube на панели «YouTube-эфиры», иначе голос трейдера не читается.")]
+               None if s.get("yt_cookies") else "Установите расширение Chrome для автозагрузки cookies (панель «YouTube-эфиры» → «Автозагрузка») или загрузите файл вручную.")]
 
 
 async def check_own(uid: str, po_ok: bool) -> list:
