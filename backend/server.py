@@ -687,6 +687,12 @@ async def unhandled(request, exc):
 app.include_router(auth_router)
 app.include_router(billing_router)
 app.include_router(api)
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
 app.include_router(admin)
 app.include_router(extras_router)
 app.include_router(optimizer_router)

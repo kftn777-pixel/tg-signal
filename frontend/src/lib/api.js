@@ -8,6 +8,11 @@ api.interceptors.response.use(
   (r) => r,
   async (err) => {
     const cfg = err.config;
+    if (err.response?.status === 503 && err.response.headers?.["x-cluster-retry"] === "1" && (cfg._cr || 0) < 4) {
+      cfg._cr = (cfg._cr || 0) + 1;
+      await new Promise((r) => setTimeout(r, 700 * cfg._cr));
+      return api(cfg);
+    }
     if (err.response?.status === 401 && !cfg._retry && !cfg.url.startsWith("/auth/")) {
       cfg._retry = true;
       try {

@@ -23,17 +23,29 @@ _http = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=3))
 HOP = {"host", "content-length", "transfer-encoding", "connection", "keep-alive", "x-cluster-hop", "content-encoding"}
 
 
-def my_addr() -> str:
+PORTS = (8001, 8080)
+_good: dict = {}
+
+
+def _ip() -> str:
     try:
-        ip = socket.gethostbyname(socket.gethostname())
+        return socket.gethostbyname(socket.gethostname())
     except Exception:
-        ip = "127.0.0.1"
-    return f"http://{ip}:{PORT}"
+        return "127.0.0.1"
+
+
+def my_addr() -> str:
+    return f"http://{_ip()}:{PORT}"
+
+
+def my_addrs() -> list:
+    ip = _ip()
+    return [f"http://{ip}:{p}" for p in PORTS]
 
 
 async def _try_lease() -> bool:
     now = datetime.now(timezone.utc)
-    doc = {"holder": INSTANCE, "addr": my_addr(), "expires": now + timedelta(seconds=LEASE_S), "renewed": now}
+    doc = {"holder": INSTANCE, "addr": my_addr(), "addrs": my_addrs(), "expires": now + timedelta(seconds=LEASE_S), "renewed": now}
     r = await db.cluster.update_one({"_id": "leader", "$or": [{"holder": INSTANCE}, {"expires": {"$lt": now}}]}, {"$set": doc})
     if r.matched_count:
         return True
@@ -43,6 +55,7 @@ async def _try_lease() -> bool:
     except Exception:
         cur = await db.cluster.find_one({"_id": "leader"})
         state["leader_addr"] = cur and cur.get("addr")
+        state["leader_addrs"] = (cur or {}).get("addrs") or ([cur["addr"]] if cur and cur.get("addr") else [])
         return False
 
 
@@ -67,19 +80,45 @@ async def lease_loop(on_start, on_stop) -> None:
         await asyncio.sleep(8)
 
 
+async def _forward(request: Request, body: bytes):
+    """Try the leader's addresses (uvicorn :8001, then the pod nginx :8080), remembering the one that works."""
+    addrs = state.get("leader_addrs") or [state["leader_addr"]]
+    good = _good.get(state["leader_addr"])
+    order = ([good] if good in addrs else []) + [a for a in addrs if a != good]
+    path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
+    headers["x-cluster-hop"] = INSTANCE
+    err = None
+    for attempt in range(2):
+        for a in order:
+            try:
+                r = await _http.request(request.method, a + path, headers=headers, content=body)
+                _good[state["leader_addr"]] = a
+                return r
+            except httpx.ConnectError as e:
+                err = e
+            except Exception as e:
+                err = e
+                break
+        await asyncio.sleep(0.4)
+    raise err or RuntimeError("leader unreachable")
+
+
 async def proxy_middleware(request: Request, call_next):
     path = request.url.path
     if state["leader"] or not path.startswith("/api") or path.startswith("/api/logs/cluster") or request.headers.get("x-cluster-hop") \
             or not state["leader_addr"]:
         return await call_next(request)
-    url = f"{state['leader_addr']}{path}" + (f"?{request.url.query}" if request.url.query else "")
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
-    headers["x-cluster-hop"] = INSTANCE
     try:
-        r = await _http.request(request.method, url, headers=headers, content=await request.body())
+        r = await _forward(request, await request.body())
     except Exception as e:
-        log.warning("proxy to leader failed (%s): %s — serving locally", url, e)
-        return await call_next(request)
+        state["proxy_fail"] = state.get("proxy_fail", 0) + 1
+        if state["proxy_fail"] % 50 == 1:
+            log.warning("proxy to leader failed x%s (%s): %s", state["proxy_fail"], state.get("leader_addrs"), e)
+        # Telegram / Pocket Option live only in the leader: never answer "disconnected" from here, ask the client to retry
+        safe = isinstance(e, httpx.ConnectError) or request.method == "GET"
+        return Response(content='{"detail":"Сервер переключается — повторите через пару секунд"}', status_code=503,
+                        media_type="application/json", headers={"x-cluster-retry": "1" if safe else "0", "Retry-After": "1"})
     out = Response(content=r.content, status_code=r.status_code)
     for k, v in r.headers.multi_items():
         if k.lower() not in HOP:
