@@ -4,18 +4,49 @@ import { api } from "@/lib/api";
 import VolBars from "@/components/VolBars";
 import { shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
 
-const LINES = { copy: ["Копия", "#00E676"], reverse: ["Разворот (вирт.)", "#38BDF8"] };
+const BASE = { copy: ["Копия", "#00E676"], reverse: ["Разворот (вирт.)", "#38BDF8"], auto: ["Авто по задержке", "#FACC15"], trader: ["Трейдер (цены PO)", "#F472B6"] };
+const BAL = { bal_demo: ["Баланс PO DEMO (изм.)", "#FFFFFF"], bal_real: ["Баланс PO REAL (изм.)", "#FB923C"] };
+const DASH = { auto: "5 3", trader: "2 2" };
+const sgn = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v}`);
+
+function AccTabs({ acc, setAcc }) {
+  return (
+    <div className="flex gap-1 mb-1" data-testid="special-chart-account">
+      {[["", "Все"], ["demo", "DEMO"], ["real", "REAL"]].map(([k, l]) => (
+        <button key={k || "all"} data-testid={`special-chart-acc-${k || "all"}`} onClick={() => setAcc(k)}
+          className={`px-2 py-0.5 text-[10px] font-mono border ${acc === k ? "border-zinc-200 text-zinc-100 bg-zinc-800" : "border-zinc-800 text-zinc-500 hover:text-zinc-200"}`}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function Note({ d }) {
+  const b = d?.balances || {};
+  const bal = Object.entries(b).map(([a, v]) => `${a.toUpperCase()} $${v.start} → $${v.now}`).join(", ");
+  return (
+    <div data-testid="special-chart-note" className="text-[10px] text-zinc-500 mb-1">
+      «Авто по задержке» — как сыграл бы режим «авто»: разворот при задержке {d?.auto_threshold_ms != null ? `от ${(d.auto_threshold_ms / 1000).toFixed(0)} с` : "— порог ещё не найден (нужно больше сделок), линия = копия"}.
+      {" "}«Баланс PO» — изменение реального баланса счёта (вкл. сделки вне проекта){bal ? `: ${bal}` : " — появится по новым сделкам"}.
+      {" "}«Трейдер (цены PO)» — та же ставка, но вход в момент трейдера по ценам Pocket Option{d?.trader_n ? ` (${d.trader_n} сд. с данными)` : " — появится по новым сделкам"}.
+    </div>
+  );
+}
 
 export default function ProjectChart({ pid, tick }) {
   const [d, setD] = useState(null);
-  useEffect(() => { api.get(`/special/projects/${pid}/chart`).then((r) => setD(r.data)).catch(() => {}); }, [pid, tick]);
+  const [acc, setAcc] = useState("");
+  useEffect(() => { api.get(`/special/projects/${pid}/chart`, { params: acc ? { account: acc } : {} }).then((r) => setD(r.data)).catch(() => {}); }, [pid, tick, acc]);
   const eq = d?.equity || [];
-  const dom = yDomain(eq, Object.keys(LINES));
+  const lines = { ...BASE, ...Object.fromEntries(Object.entries(BAL).filter(([k]) => eq.some((p) => p[k] != null))) };
+  const dom = yDomain(eq, Object.keys(lines));
+  const last = (k) => { for (let i = eq.length - 1; i >= 0; i -= 1) if (eq[i][k] != null) return eq[i][k]; return null; };
   return (
     <div data-testid="special-chart">
-      <div className="flex gap-4 text-[11px] font-mono mb-1">
-        {Object.entries(LINES).map(([k, [l, c]]) => <span key={k} style={{ color: c }}>— {l}: {eq.length ? `${eq[eq.length - 1][k] >= 0 ? "+" : ""}${eq[eq.length - 1][k]}` : "—"}</span>)}
+      <AccTabs acc={acc} setAcc={setAcc} />
+      <div className="flex flex-wrap gap-x-4 text-[11px] font-mono mb-1">
+        {Object.entries(lines).map(([k, [l, c]]) => <span key={k} style={{ color: c }}>— {l}: {sgn(last(k))}</span>)}
       </div>
+      <Note d={d} />
       <div className="h-56 border border-zinc-800 p-2" data-testid="special-equity-chart">
         {eq.length <= 1 ? <div className="h-full grid place-items-center text-xs text-zinc-500">[ СДЕЛОК ПОКА НЕТ ]</div> : (
           <ResponsiveContainer width="100%" height="100%">
@@ -26,8 +57,10 @@ export default function ProjectChart({ pid, tick }) {
               {shadeAreas(eq, d?.time_stats, dom)}
               <ReferenceLine y={0} stroke="#52525b" />
               <Tooltip contentStyle={{ background: "#18181b", border: "1px solid #27272a", borderRadius: 2, fontSize: 11, fontFamily: "JetBrains Mono" }}
-                formatter={(v, name) => [`$${v}`, LINES[name]?.[0] || name]} labelFormatter={(l) => `Сделка #${l}`} />
-              {Object.entries(LINES).map(([k, [, c]]) => <Line key={k} type="stepAfter" dataKey={k} stroke={c} dot={false} strokeWidth={1.5} isAnimationActive={false} />)}
+                formatter={(v, name) => [`$${v}`, lines[name]?.[0] || name]} labelFormatter={(l) => `Сделка #${l}`} />
+              {Object.entries(lines).map(([k, [, c]]) => (
+                <Line key={k} type="stepAfter" dataKey={k} stroke={c} dot={false} strokeWidth={DASH[k] ? 1.2 : 1.5} strokeDasharray={DASH[k]} connectNulls={k.startsWith("bal_")} isAnimationActive={false} />
+              ))}
             </LineChart>
           </ResponsiveContainer>
         )}

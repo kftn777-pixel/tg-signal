@@ -223,13 +223,14 @@ async def send_charts(uid: str) -> int:
         lines.update({k: (f"Фикс. · {n}", pal[i % len(pal)]) for i, (k, n) in enumerate((st.get("channels") or {}).items())})
         png = await asyncio.to_thread(_png, "Демо-счета стратегий, каналы и волатильность входа (фон: зел./красн. — удачные/неудачные часы и дни)", st["equity"][-1500:], lines, st.get("time_stats"))
         sent += await send_photo(uid, png, cap)
-    for p in await db.projects.find({"user_id": uid}, {"_id": 0, "id": 1, "name": 1, "account": 1}).to_list(20):
-        d = await special.chart_data(uid, p["id"])
+    for p, acc in [(p, a) for p in await db.projects.find({"user_id": uid}, {"_id": 0, "id": 1, "name": 1}).to_list(20) for a in ("demo", "real")]:
+        p = {**p, "account": acc}
+        d = await special.chart_data(uid, p["id"], acc)
         if len(d["equity"]) <= 1:
             continue
         last = d["equity"][-1]
         cap = f"🚀 Спецпроект «{p['name']}» ({(p.get('account') or 'demo').upper()}) · копия {last['copy']:+.2f} · разворот (вирт.) {last['reverse']:+.2f} · сделок {len(d['equity']) - 1}"
-        png = await asyncio.to_thread(_png, f"Спецпроект «{p['name']}»: P/L копии и разворота", d["equity"][-1500:], {"copy": ("Копия", "#00E676"), "reverse": ("Разворот (вирт.)", "#38bdf8")}, d.get("time_stats"))
+        png = await asyncio.to_thread(_png, f"Спецпроект «{p['name']}»: P/L копии и разворота", d["equity"][-1500:], {"copy": ("Копия", "#00E676"), "reverse": ("Разворот (вирт.)", "#38bdf8"), "auto": ("Авто по задержке", "#FACC15"), "trader": ("Трейдер (цены PO)", "#F472B6"), f"bal_{acc}": ("Баланс PO (изм.)", "#FFFFFF")}, d.get("time_stats"))
         sent += await send_photo(uid, png, cap)
     return sent
 

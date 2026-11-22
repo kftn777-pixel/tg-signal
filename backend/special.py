@@ -333,7 +333,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         t_open = time.time()
         lat = int((t_open - captured) * 1000)
         parts = {"upload_ms": t.get("upload_ms"), "ai_ms": t.get("ai_ms"), "checks_ms": checks_ms, "order_ms": int((t_open - t_ord) * 1000)}
-        await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat, "lat_parts": parts}})
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat, "lat_parts": parts, "bal_before": my_bal}})
         import delay
         asyncio.create_task(delay.track(po, rec["id"], asset, direction, delay.trader_ts(captured, t), t_open, exp,
                                         None if rev else t.get("open_price")))
@@ -356,8 +356,12 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         mres = INV.get(res, "draw")
         mprofit = round(amount * pay / 100 if mres == "win" else -amount if mres == "loss" else 0, 2)
         mirror = {"direction": OPP[direction], "result": mres, "profit": mprofit} if pay or mres != "win" else None
+        try:
+            bal_after = await asyncio.wait_for(po.balance(), 5)
+        except Exception:
+            bal_after = None
         await db.trades.update_one({"id": rec["id"]}, {"$set": {
-            "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1), "mirror": mirror}})
+            "status": "closed", "result": res, "profit": profit, "closed_at": iso(), "payout": round(pay, 1), "mirror": mirror, "bal_after": bal_after}})
         await refresh_threshold(uid, p["id"])
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
@@ -514,24 +518,44 @@ async def payout_tune(pid: str, u: dict = Depends(get_current_user)):
     return _view(await _mine(u["user_id"], pid))
 
 
-async def chart_data(uid: str, pid: str) -> dict:
+async def chart_data(uid: str, pid: str, account: str = None) -> dict:
     """Equity of the project (copy) and of the virtual reverse, plus volatility bars — same layout as the main panel."""
     from server import vol_bars
-    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", **({"account": account} if account else {})}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
     import chartx
     from zoneinfo import ZoneInfo
     tzn = (await get_settings(uid))["signal_tz"]
     tz = ZoneInfo(tzn)
     vb = vol_bars(rows)
-    cur, rev, eq = 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0}]
+    thr = analyse(rows)["threshold_ms"]
+    cur, rev, auto, trd, eq = 0.0, 0.0, 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0, "auto": 0.0, "trader": 0.0}]
+    n_trd, bal0, bal = 0, {}, {}
     for r in rows:
-        cur += r.get("profit") or 0
-        rev += (r.get("mirror") or {}).get("profit") or 0
-        eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2), **vb["by_id"].get(r["id"], {})})
-    return {"equity": eq, "vol_link": vb["summary"], "time_stats": chartx.time_stats(rows, tzn)}
+        acc = r.get("account") or "demo"
+        b = r.get("bal_after") if r.get("bal_after") is not None else (r["bal_before"] + (r.get("profit") or 0) if r.get("bal_before") is not None else None)
+        if b is not None:
+            bal0.setdefault(acc, r["bal_before"] if r.get("bal_before") is not None else b - (r.get("profit") or 0))
+            bal[acc] = b
+        real = r.get("profit") or 0
+        mir = (r.get("mirror") or {}).get("profit")
+        cur += real
+        rev += mir or 0
+        as_trader, opposite = (mir, real) if r.get("reversed") else (real, mir)
+        flip = thr is not None and r.get("latency_ms") is not None and r["latency_ms"] >= thr
+        auto += (opposite if flip else as_trader) or 0
+        hyp = (r.get("delay") or {}).get("hyp_result")
+        if hyp and r.get("amount"):
+            if r.get("reversed"):
+                hyp = {"win": "loss", "loss": "win"}.get(hyp, hyp)
+            trd += r["amount"] * float(r.get("payout") or 80) / 100 if hyp == "win" else -r["amount"] if hyp == "loss" else 0
+            n_trd += 1
+        eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2),
+                   "auto": round(auto, 2), "trader": round(trd, 2), **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
+                   **vb["by_id"].get(r["id"], {})})
+    return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": chartx.time_stats(rows, tzn), "auto_threshold_ms": thr, "trader_n": n_trd}
 
 
 @router.get("/projects/{pid}/chart")
-async def chart(pid: str, u: dict = Depends(get_current_user)):
+async def chart(pid: str, account: Optional[str] = None, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
-    return await chart_data(u["user_id"], pid)
+    return await chart_data(u["user_id"], pid, account if account in ("demo", "real") else None)
