@@ -49,7 +49,7 @@ export default function TopBar({ status }) {
         )}
         <LangSwitch />
         <AccessBadge u={user} />
-        <NavLink to="/" icon={LayoutDashboard} label="Панель" testId="nav-dashboard" />
+        <NavLink to="/" icon={LayoutDashboard} label="Терминал" testId="nav-dashboard" />
         <NavLink to="/stats" icon={BarChart3} label="Статистика" testId="nav-stats" />
         <NavLink to="/listen" icon={Mic} label="Слушать эфир" testId="nav-listen" />
         <NavLink to="/special" icon={Rocket} label="Спецпроекты" testId="nav-special" />
