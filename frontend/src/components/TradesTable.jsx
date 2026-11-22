@@ -1,3 +1,4 @@
+import { DelaySummary } from "@/components/DelayInfo";
 import { useState } from "react";
 import { ListOrdered } from "lucide-react";
 import { fmt, fmtTime, STRATEGY_LABELS } from "@/lib/api";
@@ -54,6 +55,7 @@ export default function TradesTable({ trades, stats }) {
         </div>
       }
     >
+      {stats?.delay?.n > 0 && <div className="mb-2"><DelaySummary d={stats.delay} testId="pocket-delay-summary" /></div>}
       <div className="-m-3 overflow-x-auto scroll-thin">
         <table className="w-full text-left">
           <thead>

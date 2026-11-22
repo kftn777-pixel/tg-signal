@@ -276,46 +276,53 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 await _connect(uid, p, p.get("account", "demo"))
             except HTTPException as e:
                 raise RuntimeError(e.detail)
+        t_chk = time.time()
         mp = p.get("min_payout", 80)
-        if mp:
+
+        async def _pay():
             try:
-                pay = await asyncio.wait_for(po.payout(asset), 4)
+                return await asyncio.wait_for(po.payout(asset), 4) if mp else None
             except Exception as e:
-                pay = None
                 log.info("special payout: %s", e)
+
+        async def _vol():
+            try:
+                return await asyncio.wait_for(asyncio.shield(vol_task), 6) if p.get("vol_skip", True) or p.get("vol_skip_main", True) else None
+            except Exception as e:
+                log.info("special vol pre: %s", e)
+
+        pay, vol_now = await asyncio.gather(_pay(), _vol())
+        if mp:
             if pay is not None:
                 await db.trades.update_one({"id": rec["id"]}, {"$set": {"payout": pay}})
                 if float(pay) < mp:
                     await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "payout", "closed_at": iso(),
                                                                              "error": f"Пропуск: выплата {pay}% ниже порога {mp:g}%"}})
                     return
+        if p.get("vol_skip", True) and vol_now:
+            vz, zm = await asyncio.gather(vol_zone(uid, p["id"], asset, vol_now), main_zone(uid, asset, vol_now) if p.get("vol_skip_main", True) else asyncio.sleep(0))
+        else:
+            zm = await main_zone(uid, asset, vol_now) if p.get("vol_skip_main", True) and vol_now else None
         if p.get("vol_skip", True):
-            try:
-                vz = await vol_zone(uid, p["id"], asset, await asyncio.wait_for(asyncio.shield(vol_task), 8))
-            except Exception as e:
-                log.info("special vol pre: %s", e)
             if vz and vz.get("danger"):
                 await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol", "vol": vz, "closed_at": iso(),
                                                                          "error": "Пропуск: σ пары в красной зоне на входе"}})
                 return
         if p.get("vol_skip_main", True):
-            try:
-                zm = await main_zone(uid, asset, await asyncio.wait_for(asyncio.shield(vol_task), 8))
-            except Exception as e:
-                zm = None
-                log.info("special vol main: %s", e)
             if zm:
                 await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol_main": zm}})
                 if zm.get("danger"):
                     await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol_main", "closed_at": iso(),
                                                                              "error": f"Пропуск: красная зона σ по истории основной панели ({'пара' if zm['src'] == 'pair' else 'рынок'})"}})
                     return
+        checks_ms = int((time.time() - t_chk) * 1000)
         my_bal = await po.balance()
         if not my_bal:
             raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
         amount, why = stake(p, t, my_bal, tr_bal)
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account}})
         fn = po.client.buy if direction == "call" else po.client.sell
+        t_ord = time.time()
         try:
             tid, _ = await fn(asset, amount, exp)
         except Exception as e:
@@ -323,8 +330,13 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 raise
             asset += "_otc"
             tid, _ = await fn(asset, amount, exp)
-        lat = int((time.time() - captured) * 1000)
-        await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat}})
+        t_open = time.time()
+        lat = int((t_open - captured) * 1000)
+        parts = {"upload_ms": t.get("upload_ms"), "ai_ms": t.get("ai_ms"), "checks_ms": checks_ms, "order_ms": int((t_open - t_ord) * 1000)}
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"po_trade_id": str(tid), "asset": asset, "latency_ms": lat, "lat_parts": parts}})
+        import delay
+        asyncio.create_task(delay.track(po, rec["id"], asset, direction, delay.trader_ts(captured, t), t_open, exp,
+                                        None if rev else t.get("open_price")))
         try:
             await db.trades.update_one({"id": rec["id"]}, {"$set": {"vol": vz or await vol_zone(uid, p["id"], asset, await asyncio.wait_for(vol_task, 15))}})
         except Exception as e:
@@ -374,8 +386,9 @@ async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
     if bal:
         _trader_bal[pid] = bal
     fresh = video.new_trades(uid, f"proj:{pid}", trades)
+    ai_ms = int((time.time() - t0) * 1000)
     for t in fresh:
-        asyncio.create_task(copy_trade(uid, p, t, captured, _trader_bal.get(pid)))
+        asyncio.create_task(copy_trade(uid, p, {**t, "ai_ms": ai_ms, "upload_ms": max(0, int((t0 - captured) * 1000))}, captured, _trader_bal.get(pid)))
     return {"trades": trades, "new": fresh, "trader_balance": _trader_bal.get(pid), "ms": int((time.time() - t0) * 1000),
             **video.state(uid, f"proj:{pid}")}
 
@@ -406,7 +419,36 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
-                       "profit": round(sum(m["profit"] for m in mir), 2)}}
+                       "profit": round(sum(m["profit"] for m in mir), 2)},
+            "delay": __import__("delay").summary(rows), "speed": speed_tips(rows, p_full := await _mine(u["user_id"], pid))}
+
+
+def speed_tips(rows: list, p: dict) -> dict:
+    """Where the copy delay comes from and every way to cut it, from in-app switches to hosting on a VPS."""
+    import delay
+    parts = [r["lat_parts"] for r in rows if r.get("lat_parts")]
+    avg = lambda k: round(sum(x.get(k) or 0 for x in parts) / len(parts)) if parts else None  # noqa: E731
+    b = {k: avg(k) for k in ("upload_ms", "ai_ms", "checks_ms", "order_ms")}
+    lag = delay.summary(rows)
+    tips = []
+    if b["upload_ms"] is not None and b["upload_ms"] > 400:
+        tips.append(("Передача кадра", f"кадр идёт на сервер ~{b['upload_ms']} мс: обведите рамкой только блок открытых сделок (меньше картинка — быстрее), закройте лишние вкладки, используйте проводной интернет."))
+    if b["ai_ms"] is not None and b["ai_ms"] > 1500:
+        tips.append(("Чтение экрана ИИ", f"ИИ читает кадр ~{b['ai_ms']} мс: узкая рамка вокруг списка сделок ускоряет распознавание в 1.5–2 раза."))
+    if b["checks_ms"] is not None and b["checks_ms"] > 700:
+        tips.append(("Фильтры перед входом", f"проверки выплаты и σ занимают ~{b['checks_ms']} мс: если важнее скорость, отключите «Пропуск по σ проекта/панели» или поставьте мин. выплату 0."))
+    if b["order_ms"] is not None and b["order_ms"] > 600:
+        tips.append(("Ответ Pocket Option", f"ставка открывается ~{b['order_ms']} мс — сервер далеко от Pocket Option. VPS в Европе (Франкфурт / Амстердам) обычно даёт 50–150 мс."))
+    tips += [
+        ("Live-край эфира", "держите эфир на самом «живом» месте (кнопка LIVE на YouTube, скорость 1×); при отставании плеера на 5–20 с сделки трейдера уже идут — часть задержки именно здесь."),
+        ("Захват в Chrome", "запускайте копирование в Chrome на этой же вкладке — захват привязан к окну эфира и не теряет рамку при прокрутке."),
+        ("Авто-разворот", "при большой задержке включите режим «авто» в развороте — бот сам переворачивает вход, когда задержка выше порога, при котором копия по истории проигрывает."),
+        ("VPS для браузера", "вынесите браузер с вкладкой «Спецпроект» на Windows-VPS в Европе рядом с серверами Pocket Option и YouTube: кадры не идут через домашний интернет, задержка стабильная, ПК можно выключать."),
+        ("Свой аккаунт PO", "отдельный SSID для проекта (ниже) не делит соединение с основной панелью — нет очереди ставок при одновременных сигналах."),
+    ]
+    if p.get("reverse_mode") != "auto" and (lag.get("lag_avg") or 0) > 5:
+        tips.insert(0, ("Задержка велика", f"средняя задержка от входа трейдера {lag['lag_avg']} с — копия входит по худшей цене; включите авто-разворот или сократите задержку по советам ниже."))
+    return {"breakdown": b, "tips": [{"title": t, "text": x} for t, x in tips]}
 
 
 def _line(label: str, xs: list) -> str:

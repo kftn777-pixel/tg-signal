@@ -484,7 +484,9 @@ async def stats(u: dict = Depends(get_current_user)):
     uid = uid_of(u)
     s = await get_settings(uid)
     accounts = {a["strategy"]: a for a in await db.virtual_accounts.find({"user_id": uid}, {"_id": 0}).to_list(10)}
-    vrows = await db.trades.find({"user_id": uid, "kind": "virtual"}, {"_id": 0}).sort("closed_at", 1).to_list(5000)
+    reset = s.get("virtual_reset_at")
+    vq = {"user_id": uid, "kind": "virtual", **({"opened_at": {"$gte": reset}} if reset else {})}
+    vrows = (await db.trades.find(vq, {"_id": 0}).sort("closed_at", -1).to_list(6000))[::-1]
     strategies = {}
     for st in STRATEGIES:
         rows = [r for r in vrows if r["strategy"] == st]
@@ -514,8 +516,11 @@ async def stats(u: dict = Depends(get_current_user)):
                 carry = {}
             equity.append(pt)
     prows = await db.trades.find({"user_id": uid, "kind": "pocket"}, {"_id": 0}).to_list(5000)
-    return {"start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"],
-            "channels": ch_names, "time_stats": chartx.time_stats([r for r in fixed if r["status"] == "closed" and not r.get("overlap")], s["signal_tz"])}
+    import delay
+    return {"delay": delay.summary([r for r in prows if r.get("delay")]), "reset_at": s.get("virtual_reset_at"), "start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"],
+            "channels": ch_names, "time_stats": chartx.time_stats(await db.trades.find(
+                {"user_id": uid, "kind": "virtual", "strategy": "fixed", "status": "closed", "overlap": {"$ne": True}, "opened_at": {"$gte": iso(now() - timedelta(days=30))}},
+                {"_id": 0, "result": 1, "opened_at": 1, "closed_at": 1}).to_list(20000), s["signal_tz"])}
 
 
 def vol_bars(rows: list) -> dict:
@@ -586,7 +591,7 @@ async def channel_stats(u: dict = Depends(get_current_user)):
 @api.post("/virtual/reset")
 async def virtual_reset(u: dict = Depends(get_current_user)):
     uid = uid_of(u)
-    await db.trades.delete_many({"user_id": uid, "kind": "virtual", "status": {"$ne": "open"}})
+    await update_settings(uid, {"virtual_reset_at": iso()})
     await ensure_virtual_accounts(uid, reset=True)
     return {"ok": True}
 

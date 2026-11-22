@@ -42,8 +42,8 @@ export default function VirtualDemo({ stats, refresh }) {
   const dom = yDomain(eq, [...Object.keys(STRATEGY_LABELS), ...chs.map(([k]) => k)]);
   const names = { ...STRATEGY_LABELS, ...Object.fromEntries(chs.map(([k, n]) => [k, `Фикс. · ${n}`])) };
   const reset = async () => {
-    if (!window.confirm(tr("Сбросить виртуальные счета и историю?"))) return;
-    await call(() => api.post("/virtual/reset"), "Виртуальные счета сброшены");
+    if (!window.confirm(tr("Сбросить только балансы демо-счетов? История сделок останется для аналитики."))) return;
+    await call(() => api.post("/virtual/reset"), "Балансы сброшены — история сохранена");
     refresh();
   };
   return (

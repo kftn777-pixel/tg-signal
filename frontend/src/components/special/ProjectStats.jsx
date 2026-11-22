@@ -1,3 +1,4 @@
+import { delayCell } from "@/components/DelayInfo";
 import { DirBadge, ResultBadge } from "@/components/kit";
 import { fmt, fmtTime } from "@/lib/api";
 import { VolNum } from "@/components/MarketVol";
@@ -33,9 +34,9 @@ export default function ProjectStats({ s }) {
       )}
       <div className="max-h-80 overflow-y-auto scroll-thin">
         <table className="w-full text-[11px]">
-          <thead><tr className="text-left">{["Время", "Пара", "", "σ входа", "Ставка", "У трейдера", "Задержка", "Итог", "P/L", "Разворот (вирт.)"].map((h, i) => <th key={i} className="label-x px-2 py-1">{h}</th>)}</tr></thead>
+          <thead><tr className="text-left">{["Время", "Пара", "", "σ входа", "Ставка", "У трейдера", "Задержка", "От трейдера", "Итог", "P/L", "Разворот (вирт.)"].map((h, i) => <th key={i} className="label-x px-2 py-1">{h}</th>)}</tr></thead>
           <tbody>
-            {s.recent.length === 0 && <tr><td colSpan={10} className="px-2 py-3 text-zinc-500 font-mono">[ СДЕЛОК ПОКА НЕТ ]</td></tr>}
+            {s.recent.length === 0 && <tr><td colSpan={11} className="px-2 py-3 text-zinc-500 font-mono">[ СДЕЛОК ПОКА НЕТ ]</td></tr>}
             {s.recent.map((r) => (
               <tr key={r.id} data-testid={`special-trade-${r.id}`} className="border-t border-zinc-900" title={r.error || r.stake_basis || ""}>
                 <td className="px-2 py-1 font-mono text-zinc-400">{fmtTime(r.opened_at)}</td>
@@ -45,6 +46,7 @@ export default function ProjectStats({ s }) {
                 <td className="px-2 py-1 font-mono">${fmt(r.amount)} · {r.expiry_seconds}с</td>
                 <td className="px-2 py-1 font-mono text-zinc-400">{r.trader_amount ? `$${r.trader_amount}` : "—"}{r.trader_balance ? ` / $${fmt(r.trader_balance, 0)}` : ""}</td>
                 <td className="px-2 py-1 font-mono">{r.latency_ms ? `${(r.latency_ms / 1000).toFixed(1)}s` : "—"}</td>
+                <td data-testid={`special-delay-${r.id}`} className="px-2 py-1 font-mono text-zinc-400" title="задержка от момента входа трейдера и итог, если бы вошли в его момент">{delayCell(r)}</td>
                 <td className="px-2 py-1">{r.skip_reason
                   ? <span data-testid={`special-skip-${r.id}`} className="text-[10px] font-mono text-[#FF9500] border border-[#FF9500]/40 px-1">{{ vol: "пропуск σ проекта", vol_main: "пропуск σ панели", payout: "пропуск: выплата" }[r.skip_reason] || "пропуск"}</span>
                   : <ResultBadge result={r.result} status={r.status} />}</td>

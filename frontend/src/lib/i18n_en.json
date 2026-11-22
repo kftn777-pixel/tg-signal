@@ -930,5 +930,6 @@
  "⭐ Отзыв": "⭐ Review",
  "💬 Поддержка ·": "💬 Support ·",
  "📊 Отчёт за": "📊 Report for",
- "🧪 Демо ·": "🧪 Demo ·"
+ "🧪 Демо ·": "🧪 Demo ·",
+ "Сбросить только балансы демо-счетов? История сделок останется для аналитики.": "Reset demo balances only? Trade history stays for analytics."
 }

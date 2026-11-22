@@ -7,6 +7,8 @@ import VideoWatch from "@/components/VideoWatch";
 import ProjectSettings from "@/components/special/ProjectSettings";
 import ProjectStats from "@/components/special/ProjectStats";
 import ProjectChart from "@/components/special/ProjectChart";
+import { DelaySummary, SpeedTips } from "@/components/DelayInfo";
+import { Zap } from "lucide-react";
 import { LineChart as LineChartIcon } from "lucide-react";
 import ReverseAnalysis from "@/components/special/ReverseAnalysis";
 import { Shuffle } from "lucide-react";
@@ -120,6 +122,9 @@ export default function SpecialPage() {
               <Panel testId="special-copier" title={`Копирование · ${p.name}`} icon={Eye}><Copier p={p} /></Panel>
               <Panel testId="special-chart-panel" title="График проекта · P/L и волатильность входа" icon={LineChartIcon}><ProjectChart pid={p.id} tick={`${stats?.trades}-${stats?.open}`} /></Panel>
               <Panel testId="special-ledger" title="Учёт проекта" icon={BarChart3}><ProjectStats s={stats} /></Panel>
+              <Panel testId="special-speed-panel" title="Задержка и как ускорить копирование" icon={Zap}>
+                <div className="flex flex-col gap-3"><DelaySummary d={stats?.delay} testId="special-delay-summary" /><SpeedTips sp={stats?.speed} /></div>
+              </Panel>
               <Panel testId="special-reverse-panel" title="Задержка и разворот" icon={Shuffle}><ReverseAnalysis s={stats} p={p} onChange={load} /></Panel>
             </>
           ) : (

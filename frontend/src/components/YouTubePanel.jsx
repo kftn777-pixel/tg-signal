@@ -9,6 +9,7 @@ import { Panel, StatusDot, inputCls, btnGhost } from "@/components/kit";
 import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { DialectDialog } from "@/components/DialectDialog";
+import { PhrasesDialog } from "@/components/YtPhrases";
 
 export const LANGS = [["auto", "язык: авто"], ["ru-RU", "Русский"], ["en-US", "English"], ["uk-UA", "Українська"], ["es-ES", "Español"], ["pt-BR", "Português"], ["hi-IN", "हिन्दी"]];
 export const autoLang = (c) => (c?.lang && c.lang !== "auto" ? c.lang : c?.lang_auto || "ru-RU");
@@ -32,6 +33,7 @@ const listening = (c) => (c.voice_state?.status || "").startsWith("слушаю"
 
 function whyNot(c, settings) {
   if (!c.live) return "нет эфира";
+  if (!c.video) return "«видео» выключено — по YouTube бот входит только когда видит сделку трейдера на экране; голос и чат лишь готовят вход";
   if (!c.voice && !c.chat_all) return "голос выключен — бот читает только сообщения владельца и модераторов";
   if (c.voice && !listening(c)) return "эфир идёт, но вкладка «Слушать эфир» не открыта";
   if (c.real === false) return "ставки Pocket Option для канала выключены (только виртуально)";
@@ -64,7 +66,7 @@ function Row({ c, save, list, tgChannels, settings }) {
         <label className="flex items-center gap-1">PO <Switch data-testid={`yt-real-${c.id}`} checked={c.real !== false} onCheckedChange={(v) => upd({ real: v })} className="scale-75 data-[state=checked]:bg-[#00E676]" /></label>
         <label className="flex items-center gap-1">весь чат <Switch data-testid={`yt-chatall-${c.id}`} checked={!!c.chat_all} onCheckedChange={(v) => upd({ chat_all: v })} className="scale-75" /></label>
         <label className="flex items-center gap-1">голос <Switch data-testid={`yt-voice-${c.id}`} checked={!!c.voice} onCheckedChange={(v) => upd({ voice: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
-        <label className="flex items-center gap-1" title="Бот смотрит на экран трейдера через вкладку «Слушать эфир» и копирует открытые сделки">видео <Switch data-testid={`yt-video-${c.id}`} checked={!!c.video} onCheckedChange={(v) => upd({ video: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
+        <label className="flex items-center gap-1" title="Бот смотрит на экран трейдера через вкладку «Слушать эфир» и открывает сделку только когда трейдер её открыл. Голос/чат при этом заранее готовят пару">видео <Switch data-testid={`yt-video-${c.id}`} checked={!!c.video} onCheckedChange={(v) => upd({ video: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
         <PrioritySelect testId={`yt-priority-${c.id}`} value={c.priority} onChange={(v) => upd({ priority: v })} />
         <label className="flex items-center gap-0.5">×<input data-testid={`yt-mult-${c.id}`} defaultValue={c.mult ?? 1}
           onBlur={(e) => { const n = Number(e.target.value.replace(",", ".")); if (n > 0 && n <= 20 && n !== c.mult) upd({ mult: n }); }}
@@ -83,6 +85,7 @@ function Row({ c, save, list, tgChannels, settings }) {
         )}
         <ScheduleButton c={c} onSave={upd} />
         <DialectDialog c={c} onToggleLearn={(v) => upd({ learn: v })} />
+        {c.video && <PhrasesDialog c={c} />}
         <span className="ml-auto">сообщ.: {c.messages || 0}</span>
       </div>
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}

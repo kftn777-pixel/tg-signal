@@ -193,6 +193,9 @@ async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), fi
         return {"text": "", "detections": 0}
     before = voice.browser_state(u["user_id"], channel_id).get("detections", 0)
     st = await voice.ingest(u["user_id"], channel_id, text, ch.get("learn", True))
+    if ch.get("video"):
+        import prep
+        asyncio.create_task(prep.observe(u["user_id"], channel_id, text))
     return {"text": text, "detections": st["detections"] - before, "total_detections": st["detections"], "learned": st["learned"]}
 
 
@@ -215,12 +218,24 @@ async def video_frame(body: FrameIn, u: dict = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
     fresh = video.new_trades(u["user_id"], body.channel_id, trades)
+    import delay
+    import prep
     for t in fresh:
+        asyncio.create_task(prep.on_confirm(u["user_id"], body.channel_id, t["direction"]))
         det = {"kind": "open", "asset": t["asset"] if len(t["asset"]) == 6 else None, "otc": t["otc"], "direction": t["direction"],
                "overlap": video.is_overlap(u["user_id"], body.channel_id, t["amount"]), "expiry": t["expiry"]}
         text = f"[видео] {t['asset']}{' OTC' if t['otc'] else ''} {'вверх' if t['direction'] == 'call' else 'вниз'} ${t['amount'] or '?'}"
-        asyncio.create_task(process_voice(u["user_id"], body.channel_id, det, ts, text, origin="video"))
-    return {"trades": trades, "new": fresh, "ms": int((time.time() - ts) * 1000), **video.state(u["user_id"], body.channel_id)}
+        asyncio.create_task(process_voice(u["user_id"], body.channel_id, det, ts, text, origin="video",
+                                          more={"trader_ts": delay.trader_ts(ts, t), "screen_open": t.get("open_price")}))
+    return {"trades": trades, "new": fresh, "ms": int((time.time() - ts) * 1000), **video.state(u["user_id"], body.channel_id),
+            "prep": prep.current(u["user_id"], body.channel_id)}
+
+
+@router.get("/youtube/prep")
+async def yt_prep(channel_id: str, u: dict = Depends(get_current_user)):
+    import prep
+    await _my_yt(u["user_id"], channel_id)
+    return {"prep": prep.current(u["user_id"], channel_id), "phrases": await prep.top(u["user_id"], channel_id)}
 
 
 @router.get("/youtube/dialect")

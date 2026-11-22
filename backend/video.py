@@ -12,10 +12,10 @@ log = logging.getLogger("video")
 
 SYS = """You read a cropped screenshot of a trader's Pocket Option screen during a live stream.
 List every trade that is currently OPEN (active, with a running countdown) that you can see.
-Return ONLY JSON: {"balance": 1234.5, "trades": [{"asset": "EUR/USD", "otc": true, "direction": "call"|"put", "amount": 10, "seconds_left": 25}]}
+Return ONLY JSON: {"balance": 1234.5, "trades": [{"asset": "EUR/USD", "otc": true, "direction": "call"|"put", "amount": 10, "seconds_left": 25, "open_price": 1.08345}]}
 balance: the account balance shown on screen as a number, or null if not visible.
 direction: call = up / higher / buy / green arrow up; put = down / lower / sell / red arrow down.
-amount: stake as a number or null. seconds_left: remaining time in seconds or null. If nothing is open return {"trades": []}. Never guess unreadable assets."""
+amount: stake as a number or null. seconds_left: remaining time in seconds or null. open_price: the trade's opening price if shown, else null. If nothing is open return {"trades": []}. Never guess unreadable assets."""
 
 STD = [5, 10, 15, 30, 60, 120, 180, 300, 600, 900, 1800, 3600]
 STATE: dict = {}
@@ -44,7 +44,9 @@ async def read_frame_full(b64: str):
         if len(a) < 3 or t.get("direction") not in ("call", "put"):
             continue
         out.append({"asset": a, "otc": bool(t.get("otc")) or "OTC" in str(t.get("asset")).upper(), "direction": t["direction"],
-                    "amount": t.get("amount"), "expiry": std_expiry(t.get("seconds_left"))})
+                    "amount": t.get("amount"), "expiry": std_expiry(t.get("seconds_left")),
+                    "left": t.get("seconds_left") if isinstance(t.get("seconds_left"), (int, float)) else None,
+                    "open_price": t.get("open_price") if isinstance(t.get("open_price"), (int, float)) else None})
     bal = data.get("balance")
     return out, (float(bal) if isinstance(bal, (int, float)) and bal > 0 else None)
 

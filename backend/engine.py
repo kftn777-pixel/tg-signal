@@ -1,5 +1,6 @@
 import re
 import asyncio
+import time
 import uuid
 import logging
 from datetime import datetime, timedelta
@@ -346,7 +347,7 @@ _LAST_OPEN: dict = {}
 CROSS_DEDUPE = 8
 
 
-async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False, origin: str = "voice") -> list:
+async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False, origin: str = "voice", more: dict = None) -> list:
     s = await get_settings(uid)
     ch = channel_meta(s, cid)
     if not ch or not (ch.get(origin) or force):
@@ -358,7 +359,7 @@ async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: st
             return []
         _LAST_OPEN[k] = (ts, origin)
     key = {"user_id": uid, "channel_key": str(ch.get("merge_with") or cid)}
-    extra = {"origin": origin, "transcript": transcript[-300:]}
+    extra = {"origin": origin, "transcript": transcript[-300:], **(more or {})}
     out = []
     if det.get("asset"):
         sess = await db.channel_sessions.find_one(key, {"_id": 0, "asset": 1, "otc": 1})
@@ -394,12 +395,27 @@ async def tag_vol(uid: str, sig_id: str, ctx: dict, p: dict, s: dict):
 
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     s = effective(await get_settings(uid), ch)
+    sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1}) or {}
+    confirmed = None
+    if ch and sg.get("source") == "youtube":
+        import prep
+        if sg.get("origin") != "video":
+            if not ch.get("video"):
+                await set_signal(sig_id, status="ignored", note="YouTube: без «видео» не торгуем — бот входит только когда трейдер открыл сделку на экране")
+                return
+            prep.prepare(uid, ch["id"], p["asset"], p["po_asset"], p["direction"], p.get("expiry_seconds"), sg.get("origin") or "chat")
+            await set_signal(sig_id, status="waiting", note=f"Подготовка: {p['asset']} {'↑' if p['direction'] == 'call' else '↓'} — жду подтверждения на экране")
+            return
+        confirmed = prep.confirm(uid, ch["id"], p["direction"])
     skip = None if manual(s, ch) else await wait_entry(p.get("entry_time"), s["signal_tz"])
     if skip:
         await set_signal(sig_id, status="skipped", note=skip)
         return
     await set_signal(sig_id, status="executing")
+    if confirmed:
+        await db.signals.update_one({"id": sig_id}, {"$set": {"prep": confirmed}})
     ctx = {"uid": uid, "sig_id": sig_id, "channel_id": ch["id"] if ch else None, "ch": ch,
+           "trader_ts": sg.get("trader_ts"), "screen_open": sg.get("screen_open"),
            "channel": ch["title"] if ch else "Ручной тест", "real_enabled": ch.get("real", True) if ch else True,
            "mult": float(ch.get("mult", 1.0)) if ch else 1.0,
            "vol_task": asyncio.create_task(volatility.indicators(po_for(uid), p["po_asset"], p["asset"]))}
@@ -637,6 +653,9 @@ async def run_real(ctx: dict, p: dict, s: dict):
         await event(uid, "pocket", "error", f"Ошибка ставки {p['po_asset']}", msg)
         return f"Pocket Option: ошибка ставки — {e}"
     upd = {"po_trade_id": trade_id}
+    if ctx.get("trader_ts"):
+        import delay
+        asyncio.create_task(delay.track(po, t["id"], p["po_asset"], p["direction"], ctx["trader_ts"], time.time(), p["expiry_seconds"], ctx.get("screen_open")))
     if not s.get("vol_filter"):
         vol = await ctx["vol_task"]
         upd.update(vol=vol, vol_blocked=volatility.blocked_by(await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], s["strategy"]), vol))
