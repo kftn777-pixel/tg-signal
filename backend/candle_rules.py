@@ -34,6 +34,76 @@ def stoch(c: list, n: int = 14):
     return 50.0 if hi == lo else (c[-1]["close"] - lo) / (hi - lo) * 100
 
 
+def _sma(v: list, n: int) -> list:
+    return [sum(v[max(0, i - n + 1):i + 1]) / len(v[max(0, i - n + 1):i + 1]) for i in range(len(v))]
+
+
+def stoch_kd(c: list, n: int = 14, smooth: int = 3, d: int = 3) -> tuple:
+    """Slow stochastic like Pocket Option «Stochastic Oscillator 14 3 3»: raw %K over n, smoothed %K, %D."""
+    raw = []
+    for i in range(len(c)):
+        w = c[max(0, i - n + 1):i + 1]
+        hi, lo = max(x["high"] for x in w), min(x["low"] for x in w)
+        raw.append(50.0 if hi == lo else (c[i]["close"] - lo) / (hi - lo) * 100)
+    k = _sma(raw, smooth)
+    return k, _sma(k, d)
+
+
+def _peaks(v: list, lo: int, hi: int, top: bool = True) -> list:
+    r = range(max(lo, 1), min(hi, len(v) - 1))
+    return [i for i in r if v[i] >= v[i - 1] and v[i] > v[i + 1]] if top else [i for i in r if v[i] <= v[i - 1] and v[i] < v[i + 1]]
+
+
+def stoch_double(c: list, k: dict) -> bool:
+    """Second hump of %K in the extreme zone (top: both peaks > level, dip between, now turning away)."""
+    kk, _ = stoch_kd(c, int(k.get("period", 14)), int(k.get("smooth", 3)), int(k.get("d", 3)))
+    top, lv, n = k.get("side", "top") == "top", float(k.get("level", 80 if k.get("side", "top") == "top" else 20)), int(k.get("lookback", 30))
+    v = kk if top else [100 - x for x in kk]
+    lv = lv if top else 100 - lv
+    pk = [i for i in _peaks(v, len(v) - n, len(v) - 1, True) if v[i] > lv]
+    if len(pk) < 2 or pk[-1] < len(v) - 4 or not v[-1] < v[pk[-1]]:
+        return False
+    a, b = pk[-2], pk[-1]
+    dip = min(v[a:b + 1])
+    return min(v[a], v[b]) - dip >= float(k.get("min_dip", 5))
+
+
+def price_double(c: list, k: dict) -> bool:
+    """Double top/bottom on price: two swing extremes within tol_pct, a pullback between, the last candle turning away."""
+    top, n, tol = k.get("side", "top") == "top", int(k.get("lookback", 40)), float(k.get("tol_pct", 0.15)) / 100
+    v = [x["high"] for x in c] if top else [-x["low"] for x in c]
+    pk = _peaks(v, len(v) - n, len(v) - 1, True)
+    if len(pk) < 2 or pk[-1] < len(v) - 5:
+        return False
+    b = pk[-1]
+    a = max((i for i in pk[:-1] if b - i >= 4), key=lambda i: v[i], default=None)
+    if a is None or abs(v[a] - v[b]) > abs(v[a]) * tol:
+        return False
+    dip = min(v[a:b + 1])
+    return min(v[a], v[b]) - dip >= abs(v[a]) * tol and v[-1] < v[b]
+
+
+def halfwave(c: list, period: int = 14, smooth: int = 3, d: int = 3, hi: float = 80, lo: float = 20):
+    """Average number of candles %K takes to travel from the upper zone to the lower one (and back)."""
+    kk, _ = stoch_kd(c, period, smooth, d)
+    runs, start, side = [], None, None
+    for i, x in enumerate(kk):
+        z = "hi" if x >= hi else "lo" if x <= lo else None
+        if z and z != side:
+            if side is not None:
+                runs.append(i - start)
+            start, side = i, z
+    return round(sum(runs) / len(runs)) if runs else None
+
+
+def expiry_for(c: list, rules: dict) -> int:
+    base = max(1, int(rules.get("expiry_candles", 1)))
+    if rules.get("expiry_mode") == "stoch_halfwave":
+        hw = halfwave(c, *[int(x) for x in (rules.get("stoch") or [14, 3, 3])])
+        return max(1, min(12, hw)) if hw else base
+    return base
+
+
 def color(x: dict) -> str:
     rng = x["high"] - x["low"]
     if rng <= 0 or abs(x["close"] - x["open"]) < 0.1 * rng:
@@ -63,7 +133,12 @@ def cond_ok(c: list, k: dict) -> bool:
     if t == "rsi":
         return _cmp(rsi(cl, int(k.get("period", 14))), k.get("op", "<"), float(k.get("v", 30)))
     if t == "stoch":
-        return _cmp(stoch(c, int(k.get("period", 14))), k.get("op", "<"), float(k.get("v", 20)))
+        kk, dd = stoch_kd(c, int(k.get("period", 14)), int(k.get("smooth", 3)), int(k.get("d", 3)))
+        return _cmp((dd if k.get("line") == "d" else kk)[-1], k.get("op", "<"), float(k.get("v", 20)))
+    if t == "stoch_double":
+        return stoch_double(c, k)
+    if t == "double":
+        return price_double(c, k)
     if t == "ema_cross":
         f, s, w = ema(cl, int(k.get("fast", 9))), ema(cl, int(k.get("slow", 21))), int(k.get("within", 1))
         up = k.get("dir", "up") == "up"
@@ -115,11 +190,12 @@ def match(c: list, rules: dict) -> bool:
 
 def backtest(c: list, rules: dict) -> dict:
     """Hypothetical results of the rules on a candle history: entry at close of the matching candle."""
-    exp, call = max(1, int(rules.get("expiry_candles", 1))), rules.get("direction") == "call"
+    call = rules.get("direction") == "call"
     w = l_ = 0
     i = 30
-    while i < len(c) - exp:
-        if match(c[:i + 1], rules):
+    while i < len(c) - 1:
+        exp = expiry_for(c[:i + 1], rules)
+        if i + exp < len(c) and match(c[:i + 1], rules):
             d = c[i + exp]["close"] - c[i]["close"]
             if d != 0:
                 w, l_ = (w + 1, l_) if (d > 0) == call else (w, l_ + 1)
@@ -133,7 +209,9 @@ def describe(k: dict) -> str:
     m = {
         "colors": lambda: "свечи подряд: " + " ".join({"green": "🟩", "red": "🟥", "doji": "➕", "any": "·"}.get(s, s) for s in k.get("seq", [])),
         "rsi": lambda: f"RSI({k.get('period', 14)}) {k.get('op')} {k.get('v')}",
-        "stoch": lambda: f"Stoch({k.get('period', 14)}) {k.get('op')} {k.get('v')}",
+        "stoch": lambda: f"Stoch({k.get('period', 14)},{k.get('smooth', 3)},{k.get('d', 3)}) {'%D' if k.get('line') == 'd' else '%K'} {k.get('op')} {k.get('v')}",
+        "stoch_double": lambda: f"второй горб стохастика {'выше' if k.get('side', 'top') == 'top' else 'ниже'} {k.get('level', 80 if k.get('side', 'top') == 'top' else 20)} и разворот (за {k.get('lookback', 30)} св.)",
+        "double": lambda: f"двойная {'вершина' if k.get('side', 'top') == 'top' else 'впадина'} цены (±{k.get('tol_pct', 0.15)}%, за {k.get('lookback', 40)} св.)",
         "ema_cross": lambda: f"EMA{k.get('fast')} пересекла EMA{k.get('slow')} {'вверх' if k.get('dir') == 'up' else 'вниз'} (за {k.get('within', 1)} св.)",
         "price_vs_ema": lambda: f"цена {'выше' if k.get('side') == 'above' else 'ниже'} EMA{k.get('period')}",
         "bb": lambda: f"касание {'верхней' if k.get('side') == 'upper' else 'нижней'} полосы Боллинджера ({k.get('period', 20)}, {k.get('k', 2)})",

@@ -31,13 +31,16 @@ MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "
 RULE_SYS = """Ты — аналитик графиков бинарных опционов. Тебе дают скриншоты типовой ситуации (свечи, индикаторы) и пояснение
 трейдера. Найди общее для всех картинок и опиши ситуацию МАШИННЫМИ правилами по последним закрытым свечам.
 Верни ТОЛЬКО JSON:
-{"direction":"call"|"put","expiry_candles":1..5,"timeframe_sec":60|300|900|null,"indicators_seen":["RSI 14", ...],"summary":"1-2 предложения по-русски","conditions":[...]}
+{"direction":"call"|"put","expiry_candles":1..5,"expiry_mode":"fixed"|"stoch_halfwave","stoch":[14,3,3],"timeframe_sec":60|300|900|null,"indicators_seen":["RSI 14", ...],"summary":"1-2 предложения по-русски","conditions":[...]}
+expiry_mode="stoch_halfwave" — если трейдер просит время экспирации по длине волны стохастика: бот сам считает среднюю длину полуволны %K (от зоны 80 до зоны 20) на текущей паре; stoch — параметры стохастика.
 timeframe_sec — таймфрейм свечей на скриншотах (M1=60, M5=300, M15=900), если виден подпись/шкала; иначе null.
 indicators_seen — какие индикаторы видны на картинках (с периодами, если видны); используй их в условиях.
 Доступные условия (2-6 штук, все должны выполняться; i=-1 последняя закрытая свеча, -2 предпоследняя):
 {"t":"colors","seq":["red","red","green"]}  — цвета последних свечей по порядку от старой к новой; ПОСЛЕДНИЙ элемент = последняя закрытая свеча (i=-1). Если сигнальная свеча (молот, доджи) идёт после серии — включи её в конец seq (например "any" или "doji")
 {"t":"rsi","period":14,"op":"<"|">","v":30}
-{"t":"stoch","period":14,"op":"<"|">","v":20}
+{"t":"stoch","period":14,"smooth":3,"d":3,"line":"k"|"d","op":"<"|">","v":20}  — Stochastic 14 3 3 (как в Pocket Option)
+{"t":"stoch_double","period":14,"smooth":3,"d":3,"side":"top"|"bottom","level":80,"lookback":30,"min_dip":5}  — «второй горб»: два пика %K в зоне (выше 80 / ниже 20), провал между ними, сейчас линия разворачивается
+{"t":"double","side":"top"|"bottom","lookback":40,"tol_pct":0.15}  — двойная вершина/впадина цены, последняя свеча уходит от второго пика
 {"t":"ema_cross","fast":9,"slow":21,"dir":"up"|"down","within":2}
 {"t":"price_vs_ema","period":50,"side":"above"|"below"}
 {"t":"bb","period":20,"k":2,"side":"upper"|"lower"}  — свеча коснулась/пробила полосу Боллинджера
@@ -213,12 +216,13 @@ def _json(raw: str) -> dict:
 
 def _clean(r: dict) -> dict:
     conds = [k for k in (r.get("conditions") or []) if isinstance(k, dict) and k.get("t") in
-             ("colors", "rsi", "stoch", "ema_cross", "price_vs_ema", "bb", "body", "wick", "breakout", "level", "trend")][:6]
+             ("colors", "rsi", "stoch", "stoch_double", "double", "ema_cross", "price_vs_ema", "bb", "body", "wick", "breakout", "level", "trend")][:6]
     if not conds or r.get("direction") not in ("call", "put"):
         raise HTTPException(422, "ИИ не смог выделить правила — добавьте картинок или подробнее опишите ситуацию")
     tf = r.get("timeframe_sec")
     return {"direction": r["direction"], "expiry_candles": max(1, min(5, int(r.get("expiry_candles") or 1))), "summary": str(r.get("summary", ""))[:400],
-            "timeframe": tf if tf in TFS else None, "indicators": [str(x)[:40] for x in (r.get("indicators_seen") or [])][:8], "conditions": conds}
+            "timeframe": tf if tf in TFS else None, "expiry_mode": "stoch_halfwave" if r.get("expiry_mode") == "stoch_halfwave" else "fixed",
+            "stoch": [int(x) for x in (r.get("stoch") or [14, 3, 3])][:3], "indicators": [str(x)[:40] for x in (r.get("indicators_seen") or [])][:8], "conditions": conds}
 
 
 @router.post("/signals/{sid}/train")
@@ -293,11 +297,12 @@ async def fire(uid: str, d: dict, asset: str, tf: int, c: list, status: str) -> 
     import engine
     import watch
     r = d["rules"]
-    minutes = max(1, tf * r["expiry_candles"] // 60)
+    exp = cr.expiry_for(c, r)
+    minutes = max(1, tf * exp // 60)
     text = _text(asset, r["direction"], minutes)
     combo = f"{asset}|{tf}"
     virt = status != "winner"
-    await db.own_signals.update_one({"id": d["id"]}, {"$push": {"fires": {"$each": [{"at": iso(), "combo": combo, "text": text, "status": status}], "$slice": -30}}})
+    await db.own_signals.update_one({"id": d["id"]}, {"$push": {"fires": {"$each": [{"at": iso(), "combo": combo, "text": text, "status": status, "exp": exp}], "$slice": -30}}})
     asyncio.create_task(engine.process_signal(uid, text, _cid(d["id"]), extra={"own_combo": combo, "own_virtual_only": virt}))
     cap = f"🎯 Свой сигнал «{d['name']}»: {text} · ТФ {tf // 60}м · {'только виртуально (проверка пары)' if virt else 'пара в плюсе — торгуем'}"
     try:
@@ -333,7 +338,7 @@ async def scan_user(uid: str, sigs: list) -> None:
     assets = await _assets(po)
     for tf in tfs:
         t0 = time.time()
-        data = await _candles(po, assets, tf, 60)
+        data = await _candles(po, assets, tf, 80)
         log.info("own scan %s tf=%s: %s/%s пар за %.1f с", uid, tf, len(data), len(assets), time.time() - t0)
         for d in sigs:
             if tf not in use[d["id"]]:
@@ -343,7 +348,7 @@ async def scan_user(uid: str, sigs: list) -> None:
                 st = stats[d["id"]].get(f"{a}|{tf}", {}).get("status", "explore")
                 if st == "loser" or _last.get(key, 0) > time.time() or not cr.match(c, d["rules"]):
                     continue
-                _last[key] = time.time() + tf * (d["rules"]["expiry_candles"] + 1)
+                _last[key] = time.time() + tf * (cr.expiry_for(c, d["rules"]) + 1)
                 await fire(uid, d, a, tf, c, st)
 
 

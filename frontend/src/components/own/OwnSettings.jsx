@@ -16,7 +16,7 @@ function Rules({ r }) {
     <div data-testid="own-rules" className="border border-zinc-800 p-2 flex flex-col gap-1 text-[11px]">
       <div className="flex flex-wrap gap-x-3 font-mono">
         <span className={r.direction === "call" ? "text-[#00E676]" : "text-[#FF3B30]"}>{r.direction === "call" ? "▲ ВВЕРХ" : "▼ ВНИЗ"}</span>
-        <span className="text-zinc-300">экспирация: {r.expiry_candles} св.</span>
+        <span className="text-zinc-300" data-testid="own-rules-expiry">экспирация: {r.expiry_mode === "stoch_halfwave" ? `по полуволне Stochastic ${(r.stoch || [14, 3, 3]).join(" ")} (считается на паре)` : `${r.expiry_candles} св.`}</span>
         <span className="text-zinc-300">ТФ скриншотов: {r.timeframe ? `M${r.timeframe / 60}` : "не виден → M1"}</span>
         {r.indicators?.length > 0 && <span className="text-sky-400">индикаторы: {r.indicators.join(", ")}</span>}
       </div>

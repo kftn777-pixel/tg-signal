@@ -25,7 +25,7 @@ function Fires({ d }) {
   return (
     <div data-testid="own-fires" className="text-[11px] font-mono max-h-40 overflow-y-auto scroll-thin flex flex-col gap-0.5">
       {f.length === 0 && <span className="text-zinc-500">[ СРАБАТЫВАНИЙ ПОКА НЕТ ]</span>}
-      {f.map((x) => <div key={x.at + x.combo} className="text-zinc-300"><span className="text-zinc-500">{x.at.slice(5, 16).replace("T", " ")}</span> {x.text} <span className={x.status === "winner" ? "text-[#00E676]" : "text-zinc-500"}>· {x.status === "winner" ? "в PO" : "вирт."}</span></div>)}
+      {f.map((x) => <div key={x.at + x.combo} className="text-zinc-300"><span className="text-zinc-500">{x.at.slice(5, 16).replace("T", " ")}</span> {x.text}{x.exp ? ` (${x.exp} св.)` : ""} <span className={x.status === "winner" ? "text-[#00E676]" : "text-zinc-500"}>· {x.status === "winner" ? "в PO" : "вирт."}</span></div>)}
     </div>
   );
 }
