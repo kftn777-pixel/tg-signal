@@ -36,6 +36,9 @@ class ProjectIn(BaseModel):
     payout_auto: bool = True
     zone_auto: bool = False
     zone_real: bool = False
+    exp_auto: bool = True
+    exp_min_s: int = Field(0, ge=0, le=3600)
+    exp_min_vol: str = Field("any", pattern="^(any|low|mid|high)$")
 
     @model_validator(mode="after")
     def _range(self):
@@ -343,7 +346,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
 
         async def _vol():
             try:
-                return await asyncio.wait_for(asyncio.shield(vol_task), 6) if p.get("vol_skip", True) or p.get("vol_skip_main", True) else None
+                return await asyncio.wait_for(asyncio.shield(vol_task), 6) if p.get("vol_skip", True) or p.get("vol_skip_main", True) or p.get("exp_auto", True) or p.get("exp_min_vol", "any") != "any" else None
             except Exception as e:
                 log.info("special vol pre: %s", e)
 
@@ -371,6 +374,13 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                     await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "vol_main", "closed_at": iso(),
                                                                              "error": f"Пропуск: красная зона σ по истории основной панели ({'пара' if zm['src'] == 'pair' else 'рынок'})"}})
                     return
+        if p.get("exp_auto", True) or p.get("exp_min_s"):
+            import expvol
+            why = await expvol.gate(uid, p, exp, vol_now)
+            if why:
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "exp_vol", "closed_at": iso(), "error": why,
+                                                                         **({"vol": vz} if vz else {})}})
+                return
         checks_ms = int((time.time() - t_chk) * 1000)
         my_bal = await po.balance()
         if not my_bal:
@@ -479,9 +489,10 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series", "zone") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series", "zone", "exp_vol") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
             "vol_main_skipped": sum(r.get("skip_reason") == "vol_main" for r in rows),
+            "exp_vol_skipped": sum(r.get("skip_reason") == "exp_vol" for r in rows),
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
@@ -651,6 +662,13 @@ async def chart_data(uid: str, pid: str, account: str = None, slot: int = 15) ->
                    **vb["by_id"].get(r["id"], {})})
     return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": tstats, "auto_threshold_ms": thr, "v2_n": v2_n, "zone_now": await zone_now(uid, pid), "trader_n": n_trd,
             "payout": {**chartx.payout_bars(rows, slot, tz), "thr": float((await db.projects.find_one({"id": pid}, {"_id": 0, "min_payout": 1}) or {}).get("min_payout", 80))}}
+
+
+@router.get("/projects/{pid}/expvol")
+async def expvol_table(pid: str, u: dict = Depends(get_current_user)):
+    import expvol
+    await _mine(u["user_id"], pid)
+    return await expvol.table(u["user_id"], pid)
 
 
 @router.get("/projects/{pid}/chart")
