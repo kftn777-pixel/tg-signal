@@ -605,7 +605,7 @@ async def payout_tune(pid: str, u: dict = Depends(get_current_user)):
     return _view(await _mine(u["user_id"], pid))
 
 
-async def chart_data(uid: str, pid: str, account: str = None) -> dict:
+async def chart_data(uid: str, pid: str, account: str = None, slot: int = 15) -> dict:
     """Equity of the project (copy) and of the virtual reverse, plus volatility bars — same layout as the main panel."""
     from server import vol_bars
     rows = await db.trades.find({"user_id": uid, "project_id": pid, "$or": [{"status": "closed"}, {"status": "skipped", "virtual": {"$ne": None}}],
@@ -649,10 +649,11 @@ async def chart_data(uid: str, pid: str, account: str = None) -> dict:
         eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2),
                    "auto": round(auto, 2), "trader": round(trd, 2), "v2": round(v2, 2), "zone": col, **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
                    **vb["by_id"].get(r["id"], {})})
-    return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": tstats, "auto_threshold_ms": thr, "v2_n": v2_n, "zone_now": await zone_now(uid, pid), "trader_n": n_trd}
+    return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": tstats, "auto_threshold_ms": thr, "v2_n": v2_n, "zone_now": await zone_now(uid, pid), "trader_n": n_trd,
+            "payout": {**chartx.payout_bars(rows, slot, tz), "thr": float((await db.projects.find_one({"id": pid}, {"_id": 0, "min_payout": 1}) or {}).get("min_payout", 80))}}
 
 
 @router.get("/projects/{pid}/chart")
-async def chart(pid: str, account: Optional[str] = None, u: dict = Depends(get_current_user)):
+async def chart(pid: str, account: Optional[str] = None, slot: int = 15, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
-    return await chart_data(u["user_id"], pid, account if account in ("demo", "real") else None)
+    return await chart_data(u["user_id"], pid, account if account in ("demo", "real") else None, slot if slot in (5, 15) else 15)

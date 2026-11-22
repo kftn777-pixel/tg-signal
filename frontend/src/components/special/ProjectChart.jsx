@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "@/lib/api";
 import VolBars from "@/components/VolBars";
+import PayoutBars from "@/components/special/PayoutBars";
 import { shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
 
 const BASE = { copy: ["Копия", "#00E676"], reverse: ["Разворот (вирт.)", "#38BDF8"], auto: ["Авто по задержке", "#FACC15"], trader: ["Трейдер (цены PO)", "#F472B6"], v2: ["Виртуал 2 (только зелёное)", "#A3E635"] };
@@ -46,7 +47,8 @@ function Note({ d }) {
 export default function ProjectChart({ pid, tick }) {
   const [d, setD] = useState(null);
   const [acc, setAcc] = useState("");
-  useEffect(() => { api.get(`/special/projects/${pid}/chart`, { params: acc ? { account: acc } : {} }).then((r) => setD(r.data)).catch(() => {}); }, [pid, tick, acc]);
+  const [slot, setSlot] = useState(15);
+  useEffect(() => { api.get(`/special/projects/${pid}/chart`, { params: { slot, ...(acc ? { account: acc } : {}) } }).then((r) => setD(r.data)).catch(() => {}); }, [pid, tick, acc, slot]);
   const eq = d?.equity || [];
   const lines = { ...BASE, ...Object.fromEntries(Object.entries(BAL).filter(([k]) => eq.some((p) => p[k] != null))) };
   const dom = yDomain(eq, Object.keys(lines));
@@ -79,6 +81,7 @@ export default function ProjectChart({ pid, tick }) {
       </div>
       {eq.length > 1 && <TimeStrip ts={d?.time_stats} />}
       {eq.length > 1 && <VolBars data={eq} summary={d?.vol_link} />}
+      <PayoutBars p={d?.payout} slot={slot} setSlot={setSlot} />
     </div>
   );
 }

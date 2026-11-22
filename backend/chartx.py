@@ -71,3 +71,23 @@ def channel_split(rows: list, titles: dict) -> tuple:
         else:
             out[r["id"]] = {"pre": None, "end": False, "vals": {keys[c]: round(split["base"] + d, 2) for c, d in split["delta"].items()}}
     return out, names
+
+
+def payout_bars(rows: list, minutes: int, tz: ZoneInfo, limit: int = 96) -> dict:
+    """Average PO payout of own trades per N-minute slot: for the trader's current asset and across all assets."""
+    rows = sorted((r for r in rows if r.get("payout") and r.get("asset") and (r.get("opened_at") or r.get("closed_at"))),
+                  key=lambda r: r.get("opened_at") or r["closed_at"])
+    if not rows:
+        return {"bars": [], "asset": None, "minutes": minutes}
+    cur = rows[-1]["asset"]
+    slots = {}
+    for r in rows:
+        t = _dt(r.get("opened_at") or r["closed_at"]).astimezone(tz)
+        k = t.replace(minute=t.minute - t.minute % minutes, second=0, microsecond=0)
+        s = slots.setdefault(k, [[], []])
+        s[0].append(float(r["payout"]))
+        if r["asset"] == cur:
+            s[1].append(float(r["payout"]))
+    avg = lambda v: round(sum(v) / len(v), 1) if v else None  # noqa: E731
+    bars = [{"t": k.strftime("%d.%m %H:%M"), "all": avg(a), "cur": avg(c), "n": len(a), "n_cur": len(c)} for k, (a, c) in sorted(slots.items())]
+    return {"bars": bars[-limit:], "asset": cur, "minutes": minutes}
