@@ -108,3 +108,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Под графиком спецпроекта: гистограмма средней выплаты PO (по своим сделкам) за 5/15 мин (переключатель, по умолчанию 15).
 - Два столбика на слот: текущий актив трейдера (яркий) и среднее по всем активам проекта (бледный); зелёный ≥ порога min_payout, красный < порога; жёлтая линия порога.
 - Backend: `chartx.payout_bars`, поле `payout` в `GET /api/special/projects/{pid}/chart?slot=5|15`. Frontend: `components/special/PayoutBars.jsx`.
+
+## 2026-06 — Графики по каждому каналу (главная панель)
+- Под общим графиком демо-счёта — отдельный график на каждый канал, один под другим (сортировка по числу сделок).
+- 3 линии: Фиксированная / % от баланса / Мартингейл = стартовый баланс + P/L сделок только этого канала.
+- Фон красный/зелёный по часам и дням — по истории только этого канала (30 дней, fixed, ≥8 сделок на ячейку) + полоска часов/дней.
+- Backend: `chartx.per_channel`, поле `per_channel` в `GET /api/stats`. Frontend: `components/chart/ChannelCharts.jsx`; `TimeStrip` получил `prefix` для testid.

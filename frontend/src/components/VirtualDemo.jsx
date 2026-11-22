@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api, call, fmt, STRATEGY_LABELS, STRATEGY_COLORS } from "@/lib/api";
 import { Panel, btnGhost } from "@/components/kit";
 import VolBars from "@/components/VolBars";
+import ChannelCharts from "@/components/chart/ChannelCharts";
 import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { CH_COLORS, endLabel, shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
@@ -91,6 +92,7 @@ export default function VirtualDemo({ stats, refresh }) {
       )}
       {shade && <TimeStrip ts={stats?.time_stats} />}
       <VolBars data={eq} summary={stats?.vol_link} />
+      <ChannelCharts list={stats?.per_channel} start={start} shade={shade} />
     </Panel>
   );
 }

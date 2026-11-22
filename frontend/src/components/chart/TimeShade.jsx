@@ -42,13 +42,13 @@ function Cell({ label, c, overall, testId }) {
   );
 }
 
-export function TimeStrip({ ts }) {
+export function TimeStrip({ ts, prefix = "time" }) {
   if (ts?.overall == null) return null;
   return (
-    <div data-testid="time-strip" className="flex flex-col gap-1 mt-1 text-[10px] text-zinc-500">
+    <div data-testid={`${prefix}-strip`} className="flex flex-col gap-1 mt-1 text-[10px] text-zinc-500">
       <div>Фон графика: верх — время суток, низ — день недели ({ts.tz}). Зелёный — по истории WR выше среднего ({ts.overall}%), красный — ниже; чем ярче, тем сильнее. Нужно ≥8 сделок на ячейку.</div>
-      <div className="flex">{Array.from({ length: 24 }, (_, h) => <Cell key={h} label={h} c={ts.hours[String(h)]} overall={ts.overall} testId={`time-hour-${h}`} />)}</div>
-      <div className="flex">{ts.day_names.map((d, i) => <Cell key={d} label={d} c={ts.days[String(i)]} overall={ts.overall} testId={`time-day-${i}`} />)}</div>
+      <div className="flex">{Array.from({ length: 24 }, (_, h) => <Cell key={h} label={h} c={ts.hours[String(h)]} overall={ts.overall} testId={`${prefix}-hour-${h}`} />)}</div>
+      <div className="flex">{ts.day_names.map((d, i) => <Cell key={d} label={d} c={ts.days[String(i)]} overall={ts.overall} testId={`${prefix}-day-${i}`} />)}</div>
     </div>
   );
 }

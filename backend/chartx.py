@@ -91,3 +91,23 @@ def payout_bars(rows: list, minutes: int, tz: ZoneInfo, limit: int = 96) -> dict
     avg = lambda v: round(sum(v) / len(v), 1) if v else None  # noqa: E731
     bars = [{"t": k.strftime("%d.%m %H:%M"), "all": avg(a), "cur": avg(c), "n": len(a), "n_cur": len(c)} for k, (a, c) in sorted(slots.items())]
     return {"bars": bars[-limit:], "asset": cur, "minutes": minutes}
+
+
+def per_channel(vrows: list, ts_rows: list, titles: dict, start: float, strategies: list, tz_name: str) -> list:
+    """One equity chart per channel: start balance + only this channel's P/L per strategy, shaded by its own history."""
+    tz = ZoneInfo(tz_name)
+    out = {}
+    for r in vrows:
+        if r["status"] != "closed" or r.get("strategy") not in strategies:
+            continue
+        ch = str(r.get("channel_id"))
+        c = out.setdefault(ch, {"id": ch, "name": titles.get(ch) or r.get("channel") or ch, "cur": {s: start for s in strategies}, "equity": None})
+        if c["equity"] is None:
+            c["equity"] = [{"n": 0, **c["cur"]}]
+        c["cur"][r["strategy"]] += r.get("profit") or 0
+        c["equity"].append({"n": len(c["equity"]), "time": r["closed_at"], **tags(r, tz), **{s: round(v, 2) for s, v in c["cur"].items()}})
+    for ch, c in out.items():
+        c["time_stats"] = time_stats([r for r in ts_rows if str(r.get("channel_id")) == ch], tz_name)
+        c["trades"] = sum(1 for p in c["equity"][1:])
+        c.pop("cur")
+    return sorted(out.values(), key=lambda c: -c["trades"])

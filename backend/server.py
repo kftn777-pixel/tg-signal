@@ -519,10 +519,12 @@ async def stats(u: dict = Depends(get_current_user)):
             equity.append(pt)
     prows = await db.trades.find({"user_id": uid, "kind": "pocket"}, {"_id": 0}).to_list(5000)
     import delay
+    ts_rows = await db.trades.find(
+        {"user_id": uid, "kind": "virtual", "strategy": "fixed", "status": "closed", "overlap": {"$ne": True}, "opened_at": {"$gte": iso(now() - timedelta(days=30))}},
+        {"_id": 0, "result": 1, "opened_at": 1, "closed_at": 1, "channel_id": 1}).to_list(20000)
     return {"delay": delay.summary([r for r in prows if r.get("delay")]), "reset_at": s.get("virtual_reset_at"), "start_balance": start, "strategies": strategies, "equity": equity, "pocket": summarize(prows), "vol_link": vbar["summary"],
-            "channels": ch_names, "time_stats": chartx.time_stats(await db.trades.find(
-                {"user_id": uid, "kind": "virtual", "strategy": "fixed", "status": "closed", "overlap": {"$ne": True}, "opened_at": {"$gte": iso(now() - timedelta(days=30))}},
-                {"_id": 0, "result": 1, "opened_at": 1, "closed_at": 1}).to_list(20000), s["signal_tz"])}
+            "channels": ch_names, "time_stats": chartx.time_stats(ts_rows, s["signal_tz"]),
+            "per_channel": chartx.per_channel(vrows, ts_rows, titles, start, list(STRATEGIES), s["signal_tz"])}
 
 
 def vol_bars(rows: list) -> dict:
