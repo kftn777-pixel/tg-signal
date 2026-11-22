@@ -161,7 +161,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
         return {**sig, "status": "ignored"}
     try:
-        parsed = await parse_signal(text)
+        import chmodel
+        parsed = await parse_signal(text, await chmodel.memory(uid, chat_id, db) if chat_id is not None else None)
         if parsed.get("asset"):
             if re.search(r"OTC|ОТС", str(parsed["asset"]), re.I):
                 parsed["otc"] = True

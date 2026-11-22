@@ -60,7 +60,7 @@ async def _proc(uid, text, chat, patch=None):
     engine.db = dbm.db
     orig = engine.parse_signal
     if patch:
-        async def fake(t):
+        async def fake(t, mem=None):
             return dict(patch)
         engine.parse_signal = fake
     try:

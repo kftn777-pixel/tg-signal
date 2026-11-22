@@ -74,14 +74,16 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-async def parse_signal(text: str) -> dict:
-    q = quick_parse(text)
+async def parse_signal(text: str, mem: dict = None) -> dict:
+    """mem: per-channel AI memory (chmodel); when present the AI with that memory decides instead of the fast path."""
+    q = None if mem else quick_parse(text)
     if q:
         return q
+    import chmodel
     chat = LlmChat(
         api_key=os.environ["EMERGENT_LLM_KEY"],
         session_id=f"parse-{uuid.uuid4()}",
-        system_message=SYSTEM,
+        system_message=SYSTEM + chmodel.prompt_addon(mem),
     ).with_model("openai", "gpt-5.4-mini")
     raw = await chat.send_message(UserMessage(text=text[:3000]))
     data = _extract_json(raw)
@@ -90,7 +92,7 @@ async def parse_signal(text: str) -> dict:
         return {"is_signal": False, "is_overlap": True, "multiplier": float(m) if m else None,
                 "expiry_seconds": expiry_from_text(text)}
     has_core = data.get("asset") and data.get("direction") in ("call", "put")
-    if not has_core or not (data.get("is_signal") or expiry_from_text(text) or DIR_WORD.search(text)):
+    if not has_core or not (data.get("is_signal") or (not mem and (expiry_from_text(text) or DIR_WORD.search(text)))):
         return {"is_signal": False}
     asset = str(data["asset"]).upper().replace("/", "").replace(" ", "").replace("_OTC", "")
     return {

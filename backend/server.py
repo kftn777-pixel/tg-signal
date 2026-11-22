@@ -687,6 +687,8 @@ app.include_router(special_router)
 app.include_router(elog.router)
 import assistant  # noqa: E402
 app.include_router(assistant.router)
+import chmodel  # noqa: E402
+app.include_router(chmodel.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),

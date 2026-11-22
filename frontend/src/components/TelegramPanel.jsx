@@ -11,6 +11,7 @@ import { api, call } from "@/lib/api";
 import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } from "@/components/kit";
 import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
+import { ChannelAI } from "@/components/ChannelAI";
 
 function KeysForm({ settings, f, setF }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -254,6 +255,7 @@ function ChannelManager({ selected, refresh }) {
             </select>
             <PrioritySelect testId={`tg-channel-priority-${c.id}`} value={c.priority} onChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, priority: v } : x)), "Приоритет сохранён")} />
             <ScheduleButton c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Расписание сохранено")} />
+            <ChannelAI c={c} />
             <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />
