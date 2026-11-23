@@ -16,6 +16,9 @@ const queryClient = new QueryClient({
   },
 });
 
+window.addEventListener("unhandledrejection", (e) => {
+  if (e.reason?.response?.status === 401) e.preventDefault();
+});
 const root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(
   <React.StrictMode>

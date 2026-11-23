@@ -73,6 +73,7 @@ export default function LoginPage() {
           <span className="flex-1 h-px bg-zinc-800" /> или <span className="flex-1 h-px bg-zinc-800" />
         </div>
         <Button data-testid="google-login-btn" onClick={googleLogin} className={`${btnGhost} w-full`}>Войти через Google</Button>
+        <p data-testid="google-403-hint" className="text-[10px] text-zinc-500 text-center">Если после «Войти через Google» открылась страница 403 — вернитесь сюда и войдите по email и паролю (или очистите cookies сайта emergentagent.com).</p>
         {mode === "register" && <p className="text-[11px] text-zinc-400 mt-4">После регистрации — бесплатный пробный период с полным доступом.</p>}
       </div>
     </div>

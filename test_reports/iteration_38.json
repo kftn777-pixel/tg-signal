@@ -1,0 +1,29 @@
+{
+  "summary": "Frontend-only test of session-survival fix (preview, admin kftn777). PASS: (1) access_token deleted -> silent refresh, stays on /special; (2) refresh returns 503 x2 (Playwright route) with access_token deleted -> both on full reload (check() path) and in-app nav to Terminal (interceptor path; 32 queued 401s waited for one shared refresh, all re-sent and got 200) -> no redirect, recovered, no errors; (3) both cookies deleted -> next API call/reload -> /login (as expected); (4) reload with refresh_token only -> stays logged in; (5) visibilitychange calls POST /auth/refresh 200 (keep-alive). FAIL: data-testid=google-403-hint is NOT in LoginPage.jsx (count 0 in DOM; grep finds no hint text). Minor: after a real expiry, 2 'Unhandled rejection: Request failed with status code 401' (pageerror) show up and the Emergent dev error overlay appears on /login.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LoginPage", "issue": "The hint under the Google button (data-testid=google-403-hint) was never added. LoginPage.jsx only has google-login-btn (line 75) and the register trial text.", "selector": "[data-testid='google-403-hint']", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Real session expiry (both cookies gone) while on an app page", "issue": "Redirects to /login correctly, but 2 API promises reject with 401 and nothing catches them (window pageerror). The Emergent 'A background operation failed' overlay then shows. Some page or component fetch in useEffect has no .catch. Source: an api.get on the dashboard or special page, triggered on navigation after the cookies were deleted.", "affected_selectors": []}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Add the hint under google-login-btn in frontend/src/pages/LoginPage.jsx with data-testid='google-403-hint'.",
+    "Optional: add .catch to the fire-and-forget api calls in page useEffects, or ignore 401 rejections after auth:expired, so the 401 unhandled rejections stop on logout."
+  ],
+  "critical_code_review_comments": [
+    "api.js: when refresh fails on a transient error, the interceptor rejects the original 401 without logging out (correct). The UI may show toast errors for those calls until the next poll.",
+    "AuthContext check(): the worst case before setUser(false) on a long outage is about 4 x (5 refresh tries of about 10s, plus a backoff of up to 6s), roughly 1 minute of blank or loading screen. Acceptable but long.",
+    "Keep-alive effect deps [!!user] are fine. The interval and visibility listener are cleaned up on logout."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested", "frontend": "83% (5/6 checks; the hint is missing)"},
+  "seed_data_creation": "none; no user data changed",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use context.clear_cookies(name='access_token'|'refresh_token') to simulate expiry. /special with no projects does no polling, so trigger API calls by clicking the 'Терминал' nav text. page.route('**/api/auth/refresh') with fulfill(503) twice works for the transient test. Do not click Google login."
+}
