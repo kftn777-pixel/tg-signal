@@ -22,11 +22,12 @@ export default function ProjectStats({ s }) {
         <Kpi label="Разворот (вирт.)" value={`${s.mirror.winrate}% · ${s.mirror.profit >= 0 ? "+" : "-"}$${fmt(Math.abs(s.mirror.profit))}`} cls={s.mirror.profit >= 0 ? "text-sky-400" : "text-[#FF3B30]"} testId="special-kpi-mirror" />
         <Kpi label="Открыто / ошибки" value={`${s.open} / ${s.errors}`} testId="special-kpi-open" />
       </div>
-      {s.vol && (s.vol.red + s.vol.green + (s.vol_skipped || 0) + (s.payout_skipped || 0) + (s.vol_main_skipped || 0) + (s.exp_vol_skipped || 0) > 0) && (
+      {s.vol && (s.vol.red + s.vol.green + (s.vol_skipped || 0) + (s.payout_skipped || 0) + (s.vol_main_skipped || 0) + (s.exp_vol_skipped || 0) + (s.ai_skipped || 0) > 0) && (
         <div data-testid="special-vol-summary" className="flex flex-wrap gap-x-4 text-[11px] font-mono">
           <span className="text-[#FF3B30]">σ красная: {s.vol.red} сд · проигрышей {s.vol.red_loss_rate ?? "—"}%</span>
           <span className="text-[#00E676]">σ зелёная: {s.vol.green} сд · проигрышей {s.vol.green_loss_rate ?? "—"}%</span>
           {s.vol_main_skipped > 0 && <span data-testid="special-vol-main-skipped" className="text-[#FF9500]">пропущено по σ панели: {s.vol_main_skipped}</span>}
+          {s.ai_skipped > 0 && <span data-testid="special-ai-skipped" className="text-violet-400">пауз ИИ: {s.ai_skipped}</span>}
           {s.exp_vol_skipped > 0 && <span data-testid="special-exp-vol-skipped" className="text-[#FF9500]">пропущено по экспирации и σ: {s.exp_vol_skipped}</span>}
           {s.payout_skipped > 0 && <span data-testid="special-payout-skipped" className="text-[#FF9500]">пропущено по выплате: {s.payout_skipped}</span>}
           {s.vol_skipped > 0 && <span data-testid="special-vol-skipped" className="text-[#FF9500]">пропущено по σ: {s.vol_skipped}</span>}
@@ -49,7 +50,7 @@ export default function ProjectStats({ s }) {
                 <td className="px-2 py-1 font-mono">{r.latency_ms ? `${(r.latency_ms / 1000).toFixed(1)}s` : "—"}</td>
                 <td data-testid={`special-delay-${r.id}`} className="px-2 py-1 font-mono text-zinc-400" title="задержка от момента входа трейдера и итог, если бы вошли в его момент">{delayCell(r)}</td>
                 <td className="px-2 py-1">{r.skip_reason
-                  ? <span data-testid={`special-skip-${r.id}`} className="text-[10px] font-mono text-[#FF9500] border border-[#FF9500]/40 px-1">{{ vol: "пропуск σ проекта", vol_main: "пропуск σ панели", payout: "пропуск: выплата", series: "пауза серий", zone: "красная зона" }[r.skip_reason] || "пропуск"}</span>
+                  ? <span data-testid={`special-skip-${r.id}`} className="text-[10px] font-mono text-[#FF9500] border border-[#FF9500]/40 px-1">{{ vol: "пропуск σ проекта", vol_main: "пропуск σ панели", payout: "пропуск: выплата", series: "пауза серий", zone: "красная зона", ai: "пауза ИИ", exp_vol: "пропуск: эксп.×σ" }[r.skip_reason] || "пропуск"}</span>
                   : <ResultBadge result={r.result} status={r.status} />}</td>
                 <td className={`px-2 py-1 font-mono ${(r.profit || 0) >= 0 ? "text-[#00E676]" : "text-[#FF3B30]"}`}>{r.profit != null ? fmt(r.profit) : ""}</td>
                 <td className="px-2 py-1 font-mono text-zinc-400">{r.mirror ? <span className="inline-flex items-center gap-1"><DirBadge dir={r.mirror.direction} /><ResultBadge result={r.mirror.result} status="closed" />{fmt(r.mirror.profit)}</span> : ""}</td>

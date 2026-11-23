@@ -12,7 +12,8 @@ log = logging.getLogger("video")
 
 SYS = """You read a cropped screenshot of a trader's Pocket Option screen during a live stream.
 List every trade that is currently OPEN (active, with a running countdown) that you can see.
-Return ONLY JSON: {"balance": 1234.5, "trades": [{"asset": "EUR/USD", "otc": true, "direction": "call"|"put", "amount": 10, "seconds_left": 25, "open_price": 1.08345}]}
+Return ONLY JSON: {"balance": 1234.5, "chart": {"flips": 4, "swing": 0.35}, "trades": [{"asset": "EUR/USD", "otc": true, "direction": "call"|"put", "amount": 10, "seconds_left": 25, "open_price": 1.08345}]}
+chart: the trading robot's price chart window on screen — flips = how many times the price line changed direction over the last ~30 visible candles/segments (integer); swing = typical height of those swings as a fraction of the chart's height (0..1). null if no chart is visible.
 balance: the account balance shown on screen as a number, or null if not visible.
 direction: call = up / higher / buy / green arrow up; put = down / lower / sell / red arrow down.
 amount: stake as a number or null. seconds_left: remaining time in seconds or null. open_price: the trade's opening price if shown, else null. If nothing is open return {"trades": []}. Never guess unreadable assets."""
@@ -47,6 +48,11 @@ async def read_frame_full(b64: str):
                     "amount": t.get("amount"), "expiry": std_expiry(t.get("seconds_left")),
                     "left": t.get("seconds_left") if isinstance(t.get("seconds_left"), (int, float)) else None,
                     "open_price": t.get("open_price") if isinstance(t.get("open_price"), (int, float)) else None})
+    ch = data.get("chart") if isinstance(data.get("chart"), dict) else None
+    if ch:
+        ch = {k: ch[k] for k in ("flips", "swing") if isinstance(ch.get(k), (int, float))} or None
+        for t in out:
+            t["chart"] = ch
     bal = data.get("balance")
     return out, (float(bal) if isinstance(bal, (int, float)) and bal > 0 else None)
 

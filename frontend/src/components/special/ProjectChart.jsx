@@ -5,9 +5,9 @@ import VolBars from "@/components/VolBars";
 import PayoutBars from "@/components/special/PayoutBars";
 import { shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
 
-const BASE = { copy: ["Копия", "#00E676"], reverse: ["Разворот (вирт.)", "#38BDF8"], auto: ["Авто по задержке", "#FACC15"], trader: ["Трейдер (цены PO)", "#F472B6"], v2: ["Виртуал 2 (только зелёное)", "#A3E635"] };
+const BASE = { copy: ["Копия", "#00E676"], reverse: ["Разворот (вирт.)", "#38BDF8"], auto: ["Авто по задержке", "#FACC15"], ai: ["ИИ-торговля", "#C084FC"], trader: ["Трейдер (цены PO)", "#F472B6"], v2: ["Виртуал 2 (только зелёное)", "#A3E635"] };
 const BAL = { bal_demo: ["Баланс PO DEMO (изм.)", "#FFFFFF"], bal_real: ["Баланс PO REAL (изм.)", "#FB923C"] };
-const DASH = { auto: "5 3", trader: "2 2", v2: "6 2 1 2" };
+const DASH = { ai: "4 2", auto: "5 3", trader: "2 2", v2: "6 2 1 2" };
 const sgn = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v}`);
 
 function AccTabs({ acc, setAcc }) {
@@ -39,6 +39,7 @@ function Note({ d }) {
       «Авто по задержке» — как сыграл бы режим «авто»: разворот при задержке {d?.auto_threshold_ms != null ? `от ${(d.auto_threshold_ms / 1000).toFixed(0)} с` : "— порог ещё не найден (нужно больше сделок), линия = копия"}.
       {" "}«Баланс PO» — изменение реального баланса счёта (вкл. сделки вне проекта){bal ? `: ${bal}` : " — появится по новым сделкам"}.
       {" "}«Виртуал 2» — сделки только в зелёное время фона (красное — стоп, нейтральное — как было){d?.v2_n ? `, ${d.v2_n} сд.` : ""}.
+      {" "}«ИИ-торговля» — как сыграл бы ИИ: каждая сделка решена моделью, обученной только на предыдущих (вход / разворот / пауза).
       {" "}«Трейдер (цены PO)» — та же ставка, но вход в момент трейдера по ценам Pocket Option{d?.trader_n ? ` (${d.trader_n} сд. с данными)` : " — появится по новым сделкам"}.
     </div>
   );

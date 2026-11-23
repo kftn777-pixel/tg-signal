@@ -29,7 +29,7 @@ class ProjectIn(BaseModel):
     min_stake: float = Field(1, ge=1)
     max_stake: float = Field(50, ge=1)
     daily_stop: float = Field(0, ge=0)
-    reverse_mode: str = Field("off", pattern="^(off|on|auto|series)$")
+    reverse_mode: str = Field("off", pattern="^(off|on|auto|series|ai)$")
     vol_skip: bool = True
     vol_skip_main: bool = True
     min_payout: float = Field(80, ge=0, le=100)
@@ -314,7 +314,7 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
     rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "special", "project_id": p["id"], "account": p.get("account", "demo"),
            "asset": asset, "direction": direction, "trader_direction": t["direction"], "reversed": rev, "reverse_mode": mode, "amount": None, "expiry_seconds": exp, "stake_basis": None,
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
-           "opened_at": iso(), "closed_at": None, "error": None}
+           "opened_at": iso(), "closed_at": None, "error": None, **({"chart": t["chart"]} if t.get("chart") else {})}
     z_gate = None
     if p.get("zone_auto") and p.get("zone_real") and not s_gate:
         zn = await zone_now(uid, p["id"])
@@ -340,21 +340,20 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
 
         async def _pay():
             try:
-                return await asyncio.wait_for(po.payout(asset), 4) if mp else None
+                return await asyncio.wait_for(po.payout(asset), 4) if mp or mode == "ai" else None
             except Exception as e:
                 log.info("special payout: %s", e)
 
         async def _vol():
             try:
-                return await asyncio.wait_for(asyncio.shield(vol_task), 6) if p.get("vol_skip", True) or p.get("vol_skip_main", True) or p.get("exp_auto", True) or p.get("exp_min_vol", "any") != "any" else None
+                return await asyncio.wait_for(asyncio.shield(vol_task), 6) if p.get("vol_skip", True) or p.get("vol_skip_main", True) or p.get("exp_auto", True) or p.get("exp_min_vol", "any") != "any" or mode == "ai" else None
             except Exception as e:
                 log.info("special vol pre: %s", e)
 
         pay, vol_now = await asyncio.gather(_pay(), _vol())
-        if mp:
-            if pay is not None:
-                await db.trades.update_one({"id": rec["id"]}, {"$set": {"payout": pay}})
-                if float(pay) < mp:
+        if pay is not None:
+            await db.trades.update_one({"id": rec["id"]}, {"$set": {"payout": pay}})
+            if mp and float(pay) < mp:
                     await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "payout", "closed_at": iso(),
                                                                              "error": f"Пропуск: выплата {pay}% ниже порога {mp:g}%"}})
                     return
@@ -381,6 +380,20 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
                 await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "exp_vol", "closed_at": iso(), "error": why,
                                                                          **({"vol": vz} if vz else {})}})
                 return
+        if mode == "ai":
+            import aitrade
+            import series
+            vmix = {**(vz or {}), **(vol_now or {})} or None
+            dec, info, pg = await aitrade.gate(uid, p, t, captured, exp, vmix, pay)
+            await db.trades.update_one({"id": rec["id"]}, {"$set": {"ai": info, "ping": pg, **({"vol": vmix} if vmix else {})}})
+            if dec == "pause":
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": "skipped", "skip_reason": "ai", "closed_at": iso(),
+                                                                         "error": f"ИИ: пауза — шанс как у трейдера {info['p_copy']}%, разворота {info['p_rev']}%, нужно ≥{info['be'] + aitrade.MARGIN * 100:.1f}%"}})
+                asyncio.create_task(series.virtual(po, rec["id"], asset, t["direction"], exp, p.get("min_stake") or 1, float(pay or 80)))
+                return
+            if dec == "rev":
+                rev, direction = True, OPP[t["direction"]]
+                await db.trades.update_one({"id": rec["id"]}, {"$set": {"direction": direction, "reversed": True}})
         checks_ms = int((time.time() - t_chk) * 1000)
         my_bal = await po.balance()
         if not my_bal:
@@ -433,6 +446,8 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         await refresh_threshold(uid, p["id"])
         if mode == "series":
             await series.on_close(p, profit, amount)
+        if mode == "ai":
+            aitrade._cache.pop(p["id"], None)
     except Exception as e:
         st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
         from elog import event
@@ -461,6 +476,9 @@ async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
         raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
     if bal:
         _trader_bal[pid] = bal
+    if p.get("reverse_mode") == "ai":
+        import aitrade
+        aitrade.touch(pid, p.get("account", "demo"))
     fresh = video.new_trades(uid, f"proj:{pid}", trades)
     ai_ms = int((time.time() - t0) * 1000)
     for t in fresh:
@@ -489,10 +507,11 @@ async def stats(pid: str, u: dict = Depends(get_current_user)):
     ml = sum(m["result"] == "loss" for m in mir)
     return {"trades": len(closed), "wins": w, "losses": lo, "winrate": round(w / (w + lo) * 100, 1) if w + lo else 0,
             "profit": round(sum(r.get("profit") or 0 for r in closed), 2), "open": sum(r["status"] == "open" for r in rows),
-            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series", "zone", "exp_vol") for r in rows),
+            "errors": sum(r["status"] in ("error", "skipped") and r.get("skip_reason") not in ("vol", "payout", "vol_main", "series", "zone", "exp_vol", "ai") for r in rows),
             "vol_skipped": sum(r.get("skip_reason") == "vol" for r in rows),
             "vol_main_skipped": sum(r.get("skip_reason") == "vol_main" for r in rows),
             "exp_vol_skipped": sum(r.get("skip_reason") == "exp_vol" for r in rows),
+            "ai_skipped": sum(r.get("skip_reason") == "ai" for r in rows),
             "payout_skipped": sum(r.get("skip_reason") == "payout" for r in rows),
             "latency_avg": round(sum(lat) / len(lat)) if lat else None, "recent": rows[:50], "analysis": an, "vol": vol_sum,
             "mirror": {"trades": len(mir), "wins": mw, "losses": ml, "winrate": round(mw / (mw + ml) * 100, 1) if mw + ml else 0,
@@ -627,10 +646,12 @@ async def chart_data(uid: str, pid: str, account: str = None, slot: int = 15) ->
     tz = ZoneInfo(tzn)
     vb = vol_bars(rows)
     thr = analyse(rows)["threshold_ms"]
-    cur, rev, auto, trd, eq = 0.0, 0.0, 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0, "auto": 0.0, "trader": 0.0}]
+    cur, rev, auto, trd, eq = 0.0, 0.0, 0.0, 0.0, [{"n": 0, "copy": 0.0, "reverse": 0.0, "auto": 0.0, "ai": 0.0, "trader": 0.0}]
     n_trd, bal0, bal = 0, {}, {}
     tstats = chartx.time_stats([r for r in rows if r["status"] == "closed"], tzn)
     v2, v2_on, v2_n = 0.0, True, 0
+    import aitrade
+    ai_pl, ai = aitrade.walk(rows, tz)["pl"], 0.0
     for r in rows:
         g = chartx.tags(r, tz)
         col = zone_color(tstats, g["h"], g["wd"])
@@ -651,6 +672,7 @@ async def chart_data(uid: str, pid: str, account: str = None, slot: int = 15) ->
         as_trader, opposite = (mir, real) if r.get("reversed") else (real, mir)
         flip = thr is not None and r.get("latency_ms") is not None and r["latency_ms"] >= thr
         auto += (opposite if flip else as_trader) or 0
+        ai += ai_pl.get(r["id"], 0)
         hyp = (r.get("delay") or {}).get("hyp_result")
         if hyp and r.get("amount"):
             if r.get("reversed"):
@@ -658,7 +680,7 @@ async def chart_data(uid: str, pid: str, account: str = None, slot: int = 15) ->
             trd += r["amount"] * float(r.get("payout") or 80) / 100 if hyp == "win" else -r["amount"] if hyp == "loss" else 0
             n_trd += 1
         eq.append({"n": len(eq), "time": r.get("closed_at"), **chartx.tags(r, tz), "copy": round(cur, 2), "reverse": round(rev, 2),
-                   "auto": round(auto, 2), "trader": round(trd, 2), "v2": round(v2, 2), "zone": col, **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
+                   "auto": round(auto, 2), "ai": round(ai, 2), "trader": round(trd, 2), "v2": round(v2, 2), "zone": col, **{f"bal_{a}": round(v - bal0[a], 2) for a, v in bal.items()},
                    **vb["by_id"].get(r["id"], {})})
     return {"balances": {a: {"start": round(bal0[a], 2), "now": round(bal[a], 2)} for a in bal}, "equity": eq, "vol_link": vb["summary"], "time_stats": tstats, "auto_threshold_ms": thr, "v2_n": v2_n, "zone_now": await zone_now(uid, pid), "trader_n": n_trd,
             "payout": {**chartx.payout_bars(rows, slot, tz), "thr": float((await db.projects.find_one({"id": pid}, {"_id": 0, "min_payout": 1}) or {}).get("min_payout", 80))}}
@@ -675,3 +697,9 @@ async def expvol_table(pid: str, u: dict = Depends(get_current_user)):
 async def chart(pid: str, account: Optional[str] = None, slot: int = 15, u: dict = Depends(get_current_user)):
     await _mine(u["user_id"], pid)
     return await chart_data(u["user_id"], pid, account if account in ("demo", "real") else None, slot if slot in (5, 15) else 15)
+
+
+@router.get("/projects/{pid}/ai")
+async def ai_view(pid: str, u: dict = Depends(get_current_user)):
+    import aitrade
+    return await aitrade.view(u["user_id"], await _mine(u["user_id"], pid))
