@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { refreshSession, api } from "@/lib/api";
 import { getLang, setLang } from "@/lib/i18n";
 
 const AuthCtx = createContext(null);
@@ -20,24 +20,39 @@ export function AuthProvider({ children }) {
   };
 
   const check = useCallback(async () => {
-    try {
-      const { data } = await api.get("/auth/me");
-      setUser(data);
-    } catch {
+    for (let i = 0; i < 4; i++) {
       try {
-        await api.post("/auth/refresh");
         const { data } = await api.get("/auth/me");
-        setUser(data);
-      } catch {
-        setUser(false);
+        return setUser(data);
+      } catch (e) {
+        if (e.response?.status === 401) {
+          try {
+            await refreshSession();
+            const { data } = await api.get("/auth/me");
+            return setUser(data);
+          } catch (e2) {
+            if (e2.response?.status === 401) return setUser(false);
+          }
+        }
+        await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
       }
     }
+    setUser(false);
   }, [setUser]);
 
   useEffect(() => {
     if (window.location.hash?.includes("session_id=")) return;
     check();
   }, [check]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const keep = () => refreshSession().catch((e) => e.response?.status === 401 && setUser(false));
+    const t = setInterval(keep, 10 * 60 * 1000);
+    const vis = () => document.visibilityState === "visible" && keep();
+    document.addEventListener("visibilitychange", vis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); };
+  }, [!!user, setUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const h = () => setUser(false);

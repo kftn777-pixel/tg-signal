@@ -4,6 +4,19 @@ import { toast } from "sonner";
 export const api = axios.create({ baseURL: `${process.env.REACT_APP_BACKEND_URL}/api`, withCredentials: true });
 
 let refreshing = null;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Refresh the session; transient failures (network, 5xx, server switching) are retried and never log the user out.
+export async function refreshSession() {
+  for (let i = 0; ; i++) {
+    try {
+      return await api.post("/auth/refresh", null, { _noAuthRetry: true });
+    } catch (e) {
+      if (e.response?.status === 401 || i >= 4) throw e;
+      await pause(1000 * (i + 1));
+    }
+  }
+}
 api.interceptors.response.use(
   (r) => r,
   async (err) => {
@@ -16,11 +29,11 @@ api.interceptors.response.use(
     if (err.response?.status === 401 && !cfg._retry && !cfg.url.startsWith("/auth/")) {
       cfg._retry = true;
       try {
-        refreshing = refreshing || api.post("/auth/refresh").finally(() => (refreshing = null));
+        refreshing = refreshing || refreshSession().finally(() => (refreshing = null));
         await refreshing;
         return api(cfg);
       } catch (e) {
-        window.dispatchEvent(new Event("auth:expired"));
+        if (e.response?.status === 401) window.dispatchEvent(new Event("auth:expired"));
       }
     }
     return Promise.reject(err);
