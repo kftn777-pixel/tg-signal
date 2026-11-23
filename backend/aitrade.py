@@ -80,6 +80,8 @@ class NB:
         lo, parts = 0.0, []
         for k, v in f.items():
             w, l = self.c.get(k, {}).get(v, [0, 0])
+            if not w + l:
+                continue
             kk = len(self.c.get(k, {})) + 1
             d = math.log((w + 1) / (self.W + kk)) - math.log((l + 1) / (self.L + kk))
             lo += d

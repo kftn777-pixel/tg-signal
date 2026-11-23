@@ -1,0 +1,27 @@
+{
+  "summary": "Tested the special-project mode «ИИ-торговля» on the backend and frontend (preview, admin kftn777, project 'AI test' a33cf844…). Backend: 12/12 pytest passed. GET /ai returns ready=true, n=80, stats {ai_pl -2.6, copy_pl -13.4, taken 41, WR 75.6%, rev 20, pauses 9}, a table of 14 factors, and ping. The ping loop starts on the first /ai call; about 4 s later the ping has 5 samples, avg about 50 ms. /chart: all 81 equity points have 'ai', and the last value (-2.6) equals stats.ai_pl. /stats has ai_skipped as an int. PUT accepts 'ai' and rejects 'bogus' with 422. /ai returns 404 for another user's project and 401 without auth. Switching mode keeps exp_min_s and exp_min_vol. Unit tests of decide, NB (MIN_N=30), walk (learns the pattern and reverses losing puts) and outcome all passed. Frontend: there are 5 mode buttons and ИИ-торговля is violet when active. Clicking off and then ai shows the toasts 'Режим: Как у трейдера' and 'Режим: ИИ-торговля'. exp_min_s=45 and exp_min_vol=mid were kept in the DB and in the UI. ai-trade-box is shown only in ai mode: the status text says 'обучен на 80 сделках', ai-ping refreshes every 3 s with live values (~27–50 ms), ai-backtest shows ИИ -2,60 against копия -13,40, and ai-factors has 14 rows. The chart legend shows '— ИИ-торговля: -2.6'. The note mentions ИИ-торговля. The chart draws 6 lines. There were no page errors. Copy_trade end-to-end was not tested (it needs a live SSID and stream), as instructed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/special settings sidebar (desktop)", "issues": ["The mode grid has 5 columns in a narrow sidebar, so 'Авто по задержке' wraps to 2 lines and that button is taller than the others. Consider grid-cols-3 or a smaller label."]},
+      {"screen": "/special chart", "issues": ["On this dataset the ИИ-торговля line (-2.6) has the same final value as Разворот (-2.6). The dashed violet line is hard to tell apart where they overlap. This is a coincidence in the data, not a bug."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter39_ai_trade.py", "/app/test_reports/pytest/pytest_iter39.xml"],
+  "action_items": ["Optional: improve the layout of the 5-button mode grid in the narrow sidebar"],
+  "critical_code_review_comments": [
+    "aitrade.gate estimates latency as now-captured + 2×ping. Training uses latency_ms, which is captured→order-open and includes order time. The 'lat' feature at decision time is therefore biased low compared with training, and borderline trades may fall into a lower bucket.",
+    "chart_data with an account filter runs walk() only on that account's rows, so the AI line on DEMO/REAL tabs can differ from /ai stats, which use all accounts. This may be intended, but it is not explained in the UI.",
+    "aitrade._cache is cleared after a trade closes, but not when series.virtual finishes for a paused trade. Paused outcomes reach the model only after the 60 s TTL. This is acceptable.",
+    "ReverseModes.set builds the PUT body from the saved project p, not from the unsaved form state. Unsaved edits in the settings form stay in the form but are not sent. Saved values are kept, as verified.",
+    "The ping loop calls open_connection every second for each project and stops after 120 s without /ai polls or frames. This is fine, but a closed connection is never awaited (w.close() without wait_closed)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter39_ai_trade.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. The AI test project settings were changed during the test (exp_min_s 45/mid, mode off→ai) and restored to the original values (exp_min_s 0, any, reverse_mode ai).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "AI test project id a33cf844-7794-43a7-ae01-0d20edc2803c with 80 synthetic trades (ids 'aitest…'). Do not delete it. Run pytest with -n0 for the single file. The first /ai call can return ping=null while the ping loop warms up."
+}
