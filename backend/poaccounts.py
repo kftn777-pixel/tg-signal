@@ -103,7 +103,7 @@ def _taken(accs: list, aid: str, channels: list) -> list:
 @router.post("")
 async def create(body: AccIn, u: dict = Depends(get_current_user)):
     s = await get_settings(u["user_id"])
-    a = {"id": str(uuid.uuid4())[:8], **body.model_dump(), "ssid": (body.ssid or "").strip(), "created_at": iso()}
+    a = {"id": str(uuid.uuid4())[:8], **body.model_dump(), "ssid": _fix((body.ssid or "").strip()), "created_at": iso()}
     accs = _taken(s.get("po_accounts", []), a["id"], a["channels"]) + [a]
     await _save(u["user_id"], accs)
     if a["ssid"]:
@@ -121,7 +121,7 @@ async def update(aid: str, body: AccIn, u: dict = Depends(get_current_user)):
     old = (a.get("ssid"), a["account"])
     a.update({k: v for k, v in body.model_dump().items() if k != "ssid"})
     if body.ssid and body.ssid.strip():
-        a["ssid"] = body.ssid.strip()
+        a["ssid"] = _fix(body.ssid.strip())
     await _save(u["user_id"], _taken(accs, aid, a["channels"]))
     if (a.get("ssid"), a["account"]) != old:
         await mgr(u["user_id"], aid).disconnect()
@@ -205,3 +205,13 @@ async def chart(aid: str, u: dict = Depends(get_current_user)):
         pts.append({"n": i + 1, "time": r["closed_at"], "balance": bal[i], **{f"ch_{c}": v for c, v in cum.items()}})
     chs = [{"key": f"ch_{c}", "id": c, "title": titles.get(c) or c, "profit": v} for c, v in sorted(cum.items(), key=lambda x: -x[1])]
     return {"points": pts, "channels": chs, "start": start, "balance": anchor, "profit": round(sum(cum.values()), 2), "trades": len(rows)}
+
+
+def _fix(v: str) -> str:
+    from po_client import fix_ssid
+    if not v:
+        return v
+    try:
+        return fix_ssid(v)
+    except ValueError as e:
+        raise HTTPException(400, str(e))

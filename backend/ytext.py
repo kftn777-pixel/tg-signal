@@ -23,7 +23,7 @@ PO_URL = {"demo": "https://pocketoption.com/en/cabinet/demo-quick-high-low/", "r
 PO_HOOK = r"""(() => {
   const send = WebSocket.prototype.send;
   WebSocket.prototype.send = function (data) {
-    try { if (typeof data === "string" && data.startsWith('42["auth"')) window.postMessage({ __shSsid: data }, "*"); } catch (e) {}
+    try { if (typeof data === "string" && data.startsWith('42["auth"') && data.indexOf('"session"') > 0) window.postMessage({ __shSsid: data }, "*"); } catch (e) {}
     return send.apply(this, arguments);
   };
 })();
@@ -35,7 +35,7 @@ PO_RELAY = r"""window.addEventListener("message", (e) => {
 """
 
 MANIFEST = {
-    "manifest_version": 3, "name": "Signal Hub · помощник бота", "version": "2.0",
+    "manifest_version": 3, "name": "Signal Hub · помощник бота", "version": "2.1",
     "description": "Передаёт в торгового бота cookies YouTube и свежий SSID Pocket Option.",
     "permissions": ["cookies", "alarms"], "background": {"service_worker": "background.js"},
     "action": {"default_title": "Отправить cookies YouTube и проверить SSID Pocket Option"},
@@ -226,7 +226,11 @@ async def po_ssid(body: SsidIn, x_ext_token: str = Header(None)):
     import watch
     from hub import po_for
     uid = await _uid(x_ext_token)
-    ssid = body.ssid.strip()[:5000]
+    from po_client import fix_ssid
+    try:
+        ssid = fix_ssid(body.ssid[:5000])
+    except ValueError:
+        return {"ok": False, "ignored": "not a trading-socket auth frame"}
     info = parse_auth(ssid)
     kind = "demo" if info["demo"] else "real"
     s = await get_settings(uid)

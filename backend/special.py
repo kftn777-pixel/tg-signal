@@ -121,6 +121,12 @@ async def set_ssid(pid: str, body: SsidIn, u: dict = Depends(get_current_user)):
     """Own Pocket Option account for this project; empty ssid = back to the main panel's SSID."""
     await _mine(u["user_id"], pid)
     v = body.ssid.strip()
+    if v:
+        from po_client import fix_ssid
+        try:
+            v = fix_ssid(v)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     await db.projects.update_one({"id": pid}, {"$set": {f"ssid_{body.account}": v}} if v else {"$unset": {f"ssid_{body.account}": ""}})
     po = po_of(pid)
     if po.account == body.account:

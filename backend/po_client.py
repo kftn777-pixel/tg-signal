@@ -5,6 +5,42 @@ from BinaryOptionsToolsV2.pocketoption import PocketOptionAsync
 log = logging.getLogger("pocket")
 
 
+MIRRORS_DEMO = ["demo-api-eu.po.market"]
+MIRRORS_REAL = ["api-eu.po.market", "api-msk.po.market", "api-spb.po.market", "api-us-south.po.market", "api-asia.po.market"]
+
+
+def _ok(v: str) -> bool:
+    import json
+    try:
+        a = json.loads(v[2:])
+        return a[0] == "auth" and isinstance(a[1], dict) and a[1].get("session") and a[1].get("uid") is not None
+    except Exception:
+        return False
+
+
+def fix_ssid(raw: str) -> str:
+    """Repairs common copy damage of 42["auth",{...}]: spaces/quotes around, escaped quotes, single quotes, missing 42 prefix."""
+    v = (raw or "").strip().strip("'`").strip()
+    if v.startswith('"') and v.endswith('"'):
+        v = v[1:-1]
+    v = "".join(v.splitlines()).replace("{{", "{").replace("}}", "}")
+    if "sessionToken" in v and '"session"' not in v:
+        raise ValueError("Скопировано не то сообщение: 42[\"auth\",{\"sessionToken\"…,\"currentUrl\"…}] — это сокет графика, он для торговли не подходит. "
+                         "В F12 → Network → WS выберите соединение api-…po.market и скопируйте сообщение 42[\"auth\",{\"session\":…,\"isDemo\":…,\"uid\":…,\"platform\":2}]")
+    cands = [v, v.replace('\\\\"', '\\"'), v.replace('\\"', '"'), v.replace("'", '"')]
+    for c in list(cands):
+        if c.startswith('["auth"'):
+            cands.append("42" + c)
+        elif c.startswith("{"):
+            cands.append('42["auth",' + c + "]")
+    for c in cands:
+        if _ok(c):
+            return c
+    if '"session"' not in v and "'session'" not in v:
+        raise ValueError("В SSID нет поля session — скопируйте целиком сообщение 42[\"auth\",{\"session\":…,\"uid\":…}] из F12 → Network → WS (кнопкой «Copy message»), а не cookie")
+    raise ValueError("SSID повреждён при копировании (не разбирается как JSON) — скопируйте сообщение 42[\"auth\",…] заново целиком через «Copy message»")
+
+
 class PocketManager:
     def __init__(self):
         self.client = None
@@ -27,8 +63,24 @@ class PocketManager:
         self.connecting, self.error = True, None
         c = None
         try:
-            c = PocketOptionAsync(ssid)
-            await asyncio.wait_for(c.wait_for_assets(timeout=40), 45)
+            v = fix_ssid(ssid)
+            urls = [None] + [f"wss://{h}/socket.io/?EIO=4&transport=websocket" for h in (MIRRORS_DEMO if '"isDemo":1' in v.replace(" ", "") else MIRRORS_REAL)]
+            for i, u in enumerate(urls):
+                try:
+                    c = PocketOptionAsync(v, url=u) if u else PocketOptionAsync(v)
+                    await asyncio.wait_for(c.wait_for_assets(timeout=40 if i == 0 else 20), 45 if i == 0 else 25)
+                    break
+                except Exception as e:
+                    if not isinstance(e, (asyncio.TimeoutError, TimeoutError)) and "Timeout" not in str(e):
+                        raise
+                    try:
+                        await c.shutdown()
+                    except Exception:
+                        pass
+                    c = None
+                    if i == len(urls) - 1:
+                        raise RuntimeError("Pocket Option не отвечает ни на одном сервере (основной и зеркала) — SSID, скорее всего, устарел: обновите его")
+                    log.warning("PO %s: timeout on %s, trying mirror", account, u or "default")
             bal = await asyncio.wait_for(c.balance(), 15)
             if bal < 0:
                 raise RuntimeError("Сессия не авторизована (баланс недоступен). Проверьте SSID.")

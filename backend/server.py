@@ -203,6 +203,13 @@ async def write_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
     if "strategy" in fields:
         fields["real_mg_step"] = 0
     if "po_ssid_demo" in fields or "po_ssid_real" in fields:
+        from po_client import fix_ssid
+        for k in ("po_ssid_demo", "po_ssid_real"):
+            if fields.get(k):
+                try:
+                    fields[k] = fix_ssid(fields[k])
+                except ValueError as e:
+                    raise HTTPException(400, str(e))
         po_for(uid).error = None
         import watch
         fields.update(watch.on_ssid_saved(await get_settings(uid), fields))

@@ -179,3 +179,7 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - `backend/aitrade.py`: самообучающийся наивный Байес по истории проекта (задержка с учётом пинга, σ, экспирация, направление, выплата, час/день, смены направления и размах на окне робота из скриншота, пинг/разброс). Решение: как у трейдера / разворот / пауза (порог безубыточности по выплате + 3%). Пауза → виртуальный исход (series.virtual) для дообучения. Пинг TCP до PO каждую секунду пока идут кадры/открыт блок.
 - `reverse_mode="ai"`, `GET /api/special/projects/{pid}/ai`, линия «ИИ-торговля» на графике (walk-forward), `ai_skipped` в статистике. `video.py` теперь также читает `chart.flips/swing`.
 - UI: кнопка «ИИ-торговля» в «Направление сделок», `AiTradeBox.jsx`. Проверено testing agent (iteration_39, 100%).
+
+## 2026-06 — Баг: Pocket Option «missing required field session» / «key must be a string» (production)
+- RCA (deployer): в settings сохранены не те SSID — demo: кадр сокета графика `{"sessionToken","uid","lang","currentUrl","isChart"}`; real: двойные скобки `{{ }}`. Верные SSID лежат в projects.ssid_*.
+- Исправление: `po_client.fix_ssid()` (убирает кавычки/пробелы/экранирование/`{{}}`, добавляет 42, отклоняет sessionToken-кадр с понятной инструкцией) — при сохранении (settings, проекты, доп. счета) и при подключении; зеркала PO (api-eu/msk/spb/us-south/asia) при таймауте; расширение v2.1 ловит только кадр с "session", `/po-ssid` игнорирует чужие кадры. Обновлена инструкция «Как получить SSID?».
