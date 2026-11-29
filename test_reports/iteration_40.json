@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the Recon (Сверка) module on both backend and UI, plus regressions. Backend: 12/12 pytest pass (tests/test_iter40_recon.py). Covered 401 without auth, channels list, 422 for days 0/61/-1, 404 for an unknown channel on load/rebuild/candle-sync, rebuild then detail (newest first, valid match/candle values), load job reaching 'готово' with the Telegram-not-connected note, candle-sync toggle persisting and left ON, 400 for a sessionToken-shaped po_ssid_demo with a Russian message, and unit tests of candle_result, build_trades and summarize. UI on 1920x1080: nav-recon and signal-feed-recon-link both lead to /recon; po-ssid-warning shows on the dashboard; GOODTRADE is preselected; all 12 KPIs render; recon-src-warning shows (candles from DEMO); 15 rows render with '*' (borrowed pair) and '≠ свеча' on 4 rows; the switch toggles and restores; days-14 + load gives a finished job; rebuild works; no page errors. GOODTRADE data: 15 trades, all from 19-20.11, so 7 days back from today (29.11) gives 0 trades. trader_wr 46.7%, report_agree 0% (4/4 'плюс' reports disagree with the candles; all 4 use a pair borrowed from the session ~18h earlier), coverage 0%, all 15 rows 'missed' (no pocket trades for this channel in the DB).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/recon/{cid}", "issue": "An unknown channel returns 200 {summary:null,trades:[],job:null} instead of 404. Load, rebuild and candle-sync correctly return 404."},
+      {"endpoint": "recon.build_trades", "issue": "The borrowed pair ('last') has no 24h cap. The engine's handle_session limits it to 24h through session_log, but recon will reuse a pair of any age. On GOODTRADE the 4 rows from 20.11 use BHDCNY_otc from about 18h earlier, and all 4 disagree with the trader's 'плюс' reports (report_agree 0%). The borrowed pair is probably wrong, which skews trader_wr."},
+      {"endpoint": "POST /api/recon/{cid}/rebuild", "issue": "Runs synchronously. The first call took 26.6s even with 0 trades, apparently spent in candle_po trying to connect to REAL with the expired SSID. candles() can wait up to 20s per hour per symbol (x2 with the _otc fallback), so a 30-60 day rebuild over many pairs can hit the ingress timeout. Consider running it as a background job like /load."},
+      {"endpoint": "recon.candles", "issue": "For a non-OTC asset the fallback to asset+'_otc' saves the OTC candles in the cache under the non-OTC asset name, which mixes markets in po_candles."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ReconControls", "issue": "The days selector always starts at 7 and ignores summary.days (14 now). On GOODTRADE, whose signals are older than 7 days, a load with the default replaces the stored stats with 0 trades.", "selector": "[data-testid='recon-days-7']", "priority": "LOW"},
+      {"component": "ReconTable", "issue": "The minute column uses browser-local time (toLocaleString), while the hour chips and the trader's messages use signal_tz (MSK). A row shows 07:04 while its text says 'В 10:04 открыли' and the chip says 10:00. Format with s.signal_tz or return tz from the API.", "selector": "[data-testid^='recon-row-']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Mobile 390px (all pages)", "issues": ["The market-vol strip in the TopBar makes the page 658px wide, so it scrolls sideways. Not caused by recon; the recon table sits in its own overflow-x-auto box."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter40_recon.py", "/app/test_reports/pytest/iter40.xml"],
+  "action_items": [
+    "Show the ReconTable minute in signal_tz so it matches the trader's messages and the hour chips",
+    "Initialise the ReconControls days from summary.days (or warn when the window has no messages)",
+    "Cap the borrowed pair at 24h in recon.build_trades, the same as the engine",
+    "Return 404 from GET /api/recon/{cid} for unknown channels",
+    "Consider running rebuild in the background, or cap the candle fetch time, to avoid ingress timeouts"
+  ],
+  "critical_code_review_comments": [
+    "recon.candle_po: err_at is set only when an exception is raised; if connect fails without raising, every rebuild tries REAL again",
+    "build_trades: for a late 'открыли' (>90s) the minute is taken from the next plan time minus 1 min. Heuristic but reasonable; the 07:02 row ('В 10:00 открыли…ещё раз купим в 10:03') resolved to 10:02.",
+    "ReconPage polling interval is recreated on every d change; works but resets the timer each poll"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter40_recon.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% of requested flows; 2 minor UX issues"},
+  "seed_data_creation": "None. No trades or messages were simulated. The tests ran rebuild/load with 7 and 3 days; GOODTRADE was then rebuilt with 14 days, so its stored summary is back to 15 trades. candle_sync is left ON.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "GOODTRADE id -1003659359280 has 33 bot-saved signals from 19-20.11.2026 and ch_history is empty (Telegram is not authorised in preview), so use days>=14 to get trades. Candles come from DEMO (REAL SSID expired). Do not simulate GOODTRADE messages (live demo auto-trade is on)."
+}

@@ -3,10 +3,10 @@ import { Panel, DirBadge } from "@/components/kit";
 
 const RES = { win: ["плюс", "text-[#00E676]"], loss: ["минус", "text-[#FF3B30]"], draw: ["ничья", "text-zinc-400"] };
 const MATCH = { ok: ["точно", "text-[#00E676]"], late: ["поздно", "text-[#F5A623]"], against: ["против", "text-[#FF3B30]"], missed: ["пропуск", "text-[#FF9500]"], our_only: ["только мы (по плану)", "text-violet-400"] };
-const tm = (ts) => new Date(ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const tm = (ts, tz) => new Date(ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", ...(tz ? { timeZone: tz } : {}) });
 const Res = ({ r }) => { const [l, c] = RES[r] || ["—", "text-zinc-600"]; return <span className={c}>{l}</span>; };
 
-export function ReconTable({ rows }) {
+export function ReconTable({ rows, tz }) {
   return (
     <Panel testId="recon-table" title="Сверка сделок: трейдер ↔ свечи Pocket Option ↔ наши входы" icon={ListChecks}>
       <div className="-mx-3 -mb-3 overflow-x-auto scroll-thin max-h-[70vh] overflow-y-auto">
@@ -23,7 +23,7 @@ export function ReconTable({ rows }) {
               const bad = t.reported && t.candle && t.reported !== t.candle && t.candle !== "draw";
               return (
                 <tr key={`${t.ts}-${i}`} data-testid={`recon-row-${t.ts}`} className="border-b border-zinc-900 hover:bg-zinc-900/60" title={t.text}>
-                  <td className="px-2 py-1">{tm(t.ts)}</td>
+                  <td className="px-2 py-1">{tm(t.ts, tz)}</td>
                   <td className="px-2 py-1">{t.po_asset || <span className="text-[#FF9500]">нет пары</span>}{t.pair_src === "last" && <span className="text-[#FF9500]" title="пара не объявлена — взята прошлая"> *</span>}</td>
                   <td className="px-2 py-1">{t.trader === false ? <span className="text-zinc-600">—</span> : <span className="flex items-center gap-1"><DirBadge dir={t.direction} />{t.overlap && <span className="text-[#F5A623]">перекр.{t.stage > 1 ? ` ${t.stage}` : ""}</span>}</span>}</td>
                   <td className="px-2 py-1" title={t.open != null ? `${t.open} → ${t.close}` : "свеча не найдена"}><Res r={t.candle} /></td>

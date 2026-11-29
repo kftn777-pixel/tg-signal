@@ -7,8 +7,8 @@ import { Panel, btnGhost, btnPrimary } from "@/components/kit";
 
 const DAYS = [3, 7, 14, 30];
 
-export function ReconControls({ ch, job, onChange }) {
-  const [days, setDays] = useState(7);
+export function ReconControls({ ch, job, onChange, initDays }) {
+  const [days, setDays] = useState(initDays || 7);
   const run = async () => { if (await call(() => api.post(`/recon/${ch.id}/load`, { days }), "Загружаю историю канала…")) onChange(); };
   const rebuild = async () => { if (await call(() => api.post(`/recon/${ch.id}/rebuild`, { days }), "Сверка пересчитана")) onChange(); };
   const sync = async (on) => { if (await call(() => api.put(`/recon/${ch.id}/candle-sync`, { on }), on ? "Вход на закрытии свечи включён" : "Вход на закрытии свечи выключен")) onChange(); };

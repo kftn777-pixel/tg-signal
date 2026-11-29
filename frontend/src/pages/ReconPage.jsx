@@ -52,9 +52,9 @@ export default function ReconPage() {
       <main data-testid="recon-page" className="grid gap-4 lg:grid-cols-[280px_1fr]">
         <Channels rows={rows} sel={sel} setSel={setSel} />
         <div className="flex flex-col gap-4 min-w-0">
-          {ch && <ReconControls ch={ch} job={d?.job} onChange={() => { loadOne(); loadList(); }} />}
+          {ch && <ReconControls key={`${ch.id}-${d?.summary?.days || 7}`} ch={ch} initDays={d?.summary?.days} job={d?.job} onChange={() => { loadOne(); loadList(); }} />}
           <ReconSummary s={d?.summary} />
-          <ReconTable rows={d?.trades || []} />
+          <ReconTable rows={d?.trades || []} tz={d?.summary?.tz} />
         </div>
       </main>
     </div>

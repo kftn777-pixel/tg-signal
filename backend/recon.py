@@ -131,7 +131,10 @@ def build_trades(msgs: list, tz, session: bool) -> list:
             if any(x["ts"] == ts for x in trades[-3:]):
                 continue
             stage = stage + 1 if sp.get("overlap") else 0
-            src = "announced" if pair and pair_at and (dt - pair_at).total_seconds() < 6 * 3600 else "last" if pair else None
+            age = (dt - pair_at).total_seconds() if pair_at else 1e9
+            if age > 24 * 3600:
+                pair = None
+            src = "announced" if pair and age < 6 * 3600 else "last" if pair else None
             trades.append({"ts": ts, "asset": pair[0] if pair else None, "otc": pair[1] if pair else False, "pair_src": src,
                            "direction": sp["direction"], "expiry": sp.get("expiry") or 60, "overlap": bool(sp.get("overlap")), "stage": stage,
                            "msg_id": m["msg_id"], "msg_at": dt.isoformat(), "late_s": int(dt.timestamp() - ts), "text": text[:160]})
@@ -256,7 +259,7 @@ async def rebuild(uid: str, cid: int, days: int) -> dict:
     trades.sort(key=lambda x: x["ts"])
     summ = summarize([t for t in trades if t.get("trader", True)], tz)
     summ["our_only"] = sum(t.get("match") == "our_only" for t in trades)
-    summ.update(candles_src=src, built_at=iso(), days=days, session=session)
+    summ.update(candles_src=src, built_at=iso(), days=days, session=session, tz=s["signal_tz"])
     await db.recon.update_one({"user_id": uid, "channel_id": cid}, {"$set": {"user_id": uid, "channel_id": cid, "title": ch.get("title"),
                                                                             "summary": summ, "trades": trades[-1500:]}}, upsert=True)
     return summ
@@ -336,6 +339,8 @@ async def rebuild_ep(cid: int, body: LoadIn, u: dict = Depends(get_current_user)
 
 @router.get("/{cid}")
 async def detail(cid: int, u: dict = Depends(get_current_user)):
+    if not _chan(await get_settings(_uid(u)), cid):
+        raise HTTPException(404, "Канал не найден")
     d = await db.recon.find_one({"user_id": _uid(u), "channel_id": cid}, {"_id": 0}) or {}
     return {"summary": d.get("summary"), "trades": list(reversed(d.get("trades") or []))[:400], "job": _jobs.get((_uid(u), cid))}
 
