@@ -1,3 +1,4 @@
+import ReconPage from "@/pages/ReconPage";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
@@ -41,6 +42,7 @@ function AppRouter() {
       <Route path="/ratings" element={<Protected><RatingsPage /></Protected>} />
       <Route path="/stats" element={<Protected><StatsPage /></Protected>} />
       <Route path="/listen" element={<Protected><ListenPage /></Protected>} />
+      <Route path="/recon" element={<Protected><ReconPage /></Protected>} />
       <Route path="/special" element={<Protected><SpecialPage /></Protected>} />
       <Route path="/own" element={<Protected><OwnSignalsPage /></Protected>} />
       <Route path="/logs" element={<Protected><LogsPage /></Protected>} />

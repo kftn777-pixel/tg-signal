@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { VolNum } from "@/components/MarketVol";
 import { useState } from "react";
 import { Radio, Play } from "lucide-react";
@@ -54,7 +55,7 @@ export default function SignalFeed({ signals, refresh }) {
     refresh();
   };
   return (
-    <Panel testId="signal-feed" title="Лента сигналов" icon={Radio} className="flex flex-col">
+    <Panel testId="signal-feed" title="Лента сигналов" icon={Radio} className="flex flex-col" right={<Link to="/recon" data-testid="signal-feed-recon-link" className="text-[10px] font-mono text-violet-400 hover:text-violet-300">СВЕРКА И СТАТИСТИКА →</Link>}>
       <div className="flex gap-2 mb-3">
         <Textarea
           data-testid="test-signal-input"

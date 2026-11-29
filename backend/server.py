@@ -719,6 +719,8 @@ import tester  # noqa: E402
 app.include_router(tester.router)
 import ytext  # noqa: E402
 app.include_router(ytext.router)
+import recon  # noqa: E402
+app.include_router(recon.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),

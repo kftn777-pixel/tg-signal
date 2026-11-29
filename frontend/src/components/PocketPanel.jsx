@@ -112,8 +112,8 @@ export default function PocketPanel({ status, settings, refresh }) {
           <ol className="list-decimal pl-4 mt-1 space-y-0.5">
             <li>Откройте pocketoption.com и войдите (нужный счёт: демо или реальный).</li>
             <li>F12 → Network → фильтр WS → выберите соединение <code>api-…po.market</code> (для демо — <code>demo-api-eu.po.market</code>).</li>
-            <li>Во вкладке Messages найдите строку <code>42["auth",{"session":…,"isDemo":…,"uid":…,"platform":2}]</code>.</li>
-            <li data-testid="po-ssid-warning">Строка с <code>"sessionToken"</code> и <code>"currentUrl"</code> — это сокет графика, она не подходит.</li>
+            <li>Во вкладке Messages найдите строку <code>{'42["auth",{"session":…,"isDemo":…,"uid":…,"platform":2}]'}</code>.</li>
+            <li data-testid="po-ssid-warning">Строка с <code>{'"sessionToken"'}</code> и <code>{'"currentUrl"'}</code> — это сокет графика, она не подходит.</li>
             <li>Нажмите правой кнопкой → Copy message и вставьте сюда (лишние кавычки и двойные скобки бот уберёт сам).</li>
           </ol>
         </details>
