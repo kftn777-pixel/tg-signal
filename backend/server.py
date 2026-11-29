@@ -80,6 +80,7 @@ class SettingsIn(BaseModel):
     auto_disable_min: Optional[int] = Field(None, ge=5, le=500)
     daily_report: Optional[bool] = None
     report_hour: Optional[int] = Field(None, ge=0, le=23)
+    recon_report: Optional[bool] = None
     default_expiry: Optional[int] = Field(None, ge=5)
     priority: Optional[str] = Field(None, pattern="^(signal|manual)$")
     manual_stop_losses: Optional[int] = Field(None, ge=0, le=20)

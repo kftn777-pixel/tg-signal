@@ -6,6 +6,7 @@ import { Panel } from "@/components/kit";
 import { ReconSummary } from "@/components/recon/ReconSummary";
 import { ReconTable } from "@/components/recon/ReconTable";
 import { ReconControls } from "@/components/recon/ReconControls";
+import { ReconReport } from "@/components/recon/ReconReport";
 
 const wr = (v) => (v == null ? "—" : `${v}%`);
 
@@ -50,7 +51,7 @@ export default function ReconPage() {
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
       <main data-testid="recon-page" className="grid gap-4 lg:grid-cols-[280px_1fr]">
-        <Channels rows={rows} sel={sel} setSel={setSel} />
+        <div className="flex flex-col gap-4"><Channels rows={rows} sel={sel} setSel={setSel} /><ReconReport /></div>
         <div className="flex flex-col gap-4 min-w-0">
           {ch && <ReconControls key={`${ch.id}-${d?.summary?.days || 7}`} ch={ch} initDays={d?.summary?.days} job={d?.job} onChange={() => { loadOne(); loadList(); }} />}
           <ReconSummary s={d?.summary} />

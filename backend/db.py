@@ -46,6 +46,7 @@ DEFAULT_SETTINGS = {
     "charts_every_h": 3,
     "daily_report": True,
     "report_hour": 21,
+    "recon_report": True,
     "last_report_date": "",
     "default_expiry": 60,
     "priority": "signal",

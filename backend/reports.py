@@ -88,6 +88,10 @@ async def tick() -> None:
             mm = await build_mismatch_report(uid, start, s["signal_tz"])
             if mm:
                 await send_tg(uid, mm)
+            from recon import day_report
+            rc = await day_report(uid, s, start)
+            if rc:
+                await send_tg(uid, rc)
         except Exception as e:
             log.warning("report %s: %s", uid, e)
 

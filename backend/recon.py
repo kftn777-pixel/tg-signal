@@ -143,7 +143,8 @@ def build_trades(msgs: list, tz, session: bool) -> list:
         if not session and p.get("is_signal") and p.get("asset") and p.get("direction") in ("call", "put"):
             t = _at(dt, p["entry_time"], dt) if p.get("entry_time") else (dt.replace(second=0, microsecond=0) + timedelta(minutes=1))
             a = str(p["asset"]).upper()
-            trades.append({"ts": int(t.timestamp()), "asset": a, "otc": bool(p.get("otc")), "pair_src": "announced", "direction": p["direction"],
+            trades.append({"ts": int(t.timestamp()), "ref_ts": int(t.timestamp()) if p.get("entry_time") else int(dt.timestamp()),
+                           "asset": a, "otc": bool(p.get("otc")), "pair_src": "announced", "direction": p["direction"],
                            "expiry": int(p.get("expiry_seconds") or 60), "overlap": False, "stage": 0, "msg_id": m["msg_id"], "msg_at": dt.isoformat(),
                            "late_s": int(dt.timestamp() - t.timestamp()), "text": text[:160]})
     trades.sort(key=lambda x: x["ts"])
@@ -206,14 +207,27 @@ async def _load(uid: str, cid: int, days: int) -> None:
 
 async def rebuild(uid: str, cid: int, days: int) -> dict:
     s = await get_settings(uid)
+    ch = _chan(s, cid) or {}
+    trades, summ = await compute(uid, cid, (now() - timedelta(days=days)).isoformat(), s)
+    summ["days"] = days
+    await db.recon.update_one({"user_id": uid, "channel_id": cid}, {"$set": {"user_id": uid, "channel_id": cid, "title": ch.get("title"),
+                                                                            "summary": summ, "trades": trades[-1500:]}}, upsert=True)
+    return summ
+
+
+async def compute(uid: str, cid: int, since: str, s: dict) -> tuple:
     tz = ZoneInfo(s["signal_tz"])
     ch = _chan(s, cid) or {}
     session = ch.get("parse_mode") == "session" or candle_sync(ch)
-    since = (now() - timedelta(days=days)).isoformat()
     msgs = await db.ch_history.find({"user_id": uid, "channel_id": cid, "date": {"$gte": since}}, {"_id": 0}).sort("date", 1).to_list(20000)
+    notes = {}
+    last_sig = await db.signals.find_one({"user_id": uid, "channel_id": cid, "received_at": {"$gte": since}}, {"_id": 0, "received_at": 1}, sort=[("received_at", -1)])
+    if msgs and last_sig and msgs[-1]["date"] < (datetime.fromisoformat(last_sig["received_at"]) - timedelta(minutes=30)).isoformat():
+        msgs = []
     if not msgs:
-        live = await db.signals.find({"user_id": uid, "channel_id": cid, "received_at": {"$gte": since}}, {"_id": 0, "id": 1, "text": 1, "received_at": 1, "parsed": 1}).sort("received_at", 1).to_list(20000)
-        msgs = [{"msg_id": x["id"], "date": x["received_at"], "text": x["text"], "parsed": x.get("parsed") if isinstance(x.get("parsed"), dict) else None} for x in live]
+        live = await db.signals.find({"user_id": uid, "channel_id": cid, "received_at": {"$gte": since}}, {"_id": 0, "id": 1, "text": 1, "received_at": 1, "parsed": 1, "note": 1}).sort("received_at", 1).to_list(20000)
+        msgs = [{"msg_id": x["id"], "date": x["received_at"], "text": x["text"], "parsed": x.get("parsed") if isinstance(x.get("parsed"), dict) else None, "note": x.get("note")} for x in live]
+    notes = {m["msg_id"]: m.get("note") for m in msgs if m.get("note")}
     trades = build_trades(msgs, tz, session)
     src = None
     try:
@@ -238,16 +252,17 @@ async def rebuild(uid: str, cid: int, days: int) -> dict:
         x["_t"] = datetime.fromisoformat(x["received_at"]).timestamp()
     used = set()
     for t in trades:
-        near = [o for o in ours if o["id"] not in used and -3 <= o["_t"] - t["ts"] <= 45]
-        o = min(near, key=lambda o: abs(o["_t"] - t["ts"]), default=None)
+        ref = t.get("ref_ts", t["ts"])
+        near = [o for o in ours if o["id"] not in used and -3 <= o["_t"] - ref <= 45]
+        o = min(near, key=lambda o: abs(o["_t"] - ref), default=None)
         if o:
             used.add(o["id"])
-            off = round(o["_t"] - t["ts"], 1)
+            off = round(o["_t"] - ref, 1)
             t["our"] = {"at": o["opened_at"], "offset_s": off, "direction": o["direction"], "result": o.get("result"), "profit": o.get("profit"),
                         "status": o["status"], "account": o.get("account"), "error": (o.get("error") or "")[:80]}
             t["match"] = "against" if o["direction"] != t["direction"] else "ok" if abs(off) <= 3 else "late"
         else:
-            why = next((x["note"] for x in sorted(sigs, key=lambda x: abs(x["_t"] - t["ts"])) if -30 <= x["_t"] - t["ts"] <= 120 and x.get("note")), None)
+            why = notes.get(t.get("msg_id")) or next((x["note"] for x in sorted(sigs, key=lambda x: abs(x["_t"] - t["ts"])) if -30 <= x["_t"] - t["ts"] <= 120 and x.get("note")), None)
             t["match"], t["why"] = "missed", why or "нет сигнала в боте в эту минуту"
     for o in ours:
         if o["id"] not in used:
@@ -259,10 +274,38 @@ async def rebuild(uid: str, cid: int, days: int) -> dict:
     trades.sort(key=lambda x: x["ts"])
     summ = summarize([t for t in trades if t.get("trader", True)], tz)
     summ["our_only"] = sum(t.get("match") == "our_only" for t in trades)
-    summ.update(candles_src=src, built_at=iso(), days=days, session=session, tz=s["signal_tz"])
-    await db.recon.update_one({"user_id": uid, "channel_id": cid}, {"$set": {"user_id": uid, "channel_id": cid, "title": ch.get("title"),
-                                                                            "summary": summ, "trades": trades[-1500:]}}, upsert=True)
-    return summ
+    summ.update(candles_src=src, built_at=iso(), session=session, tz=s["signal_tz"])
+    return trades, summ
+
+
+async def day_report(uid: str, s: dict, start: str) -> str | None:
+    """Evening Telegram summary: trader WR by PO candles, our entries and misses per channel for today."""
+    if s.get("recon_report") is False:
+        return None
+    tz = ZoneInfo(s["signal_tz"])
+    cids = set(await db.signals.distinct("channel_id", {"user_id": uid, "source": "telegram", "received_at": {"$gte": start}}))
+    blocks = []
+    for ch in s["tg_channels"]:
+        if ch["id"] not in cids:
+            continue
+        trades, m = await compute(uid, ch["id"], start, s)
+        if not m["trades"]:
+            continue
+        wr = lambda v: "—" if v is None else f"{v}%"  # noqa: E731
+        lines = [f"📋 {ch.get('title')}: сделок трейдера {m['trades']}, WR по свечам {wr(m['trader_wr'])} (с 1-го раза {wr(m['first_wr'])}, серии {wr(m['series_wr'])})",
+                 f"  Отчёты трейдера = свечи: {wr(m['report_agree'])} из {m['reports']}" if m["reports"] else "  Отчётов трейдера не было",
+                 f"  Мы вошли {m['our_n']}/{m['trades']} ({wr(m['coverage'])}): точно {m['exact']}, поздно {m['late']}, против {m['against']}"
+                 + (f", по плану сверх трейдера {m['our_only']}" if m.get("our_only") else ""),
+                 f"  Наш WR {wr(m['our_wr'])}, P/L {'+' if m['our_pl'] >= 0 else ''}{m['our_pl']}" + (f", сдвиг входа {m['offset_avg']} с" if m["offset_avg"] is not None else ""),
+                 f"  Пропущено {m['missed']}:" if m["missed"] else "  Пропусков нет ✅"]
+        for t in [t for t in trades if t.get("match") == "missed"][:5]:
+            hm = datetime.fromtimestamp(t["ts"], tz).strftime("%H:%M")
+            res = {"win": "плюс", "loss": "минус", "draw": "ничья"}.get(t.get("candle"), "свеча ?")
+            lines.append(f"   ✗ {hm} {t.get('po_asset') or 'пара ?'} {'вверх' if t['direction'] == 'call' else 'вниз'} ({res}) — {(t.get('why') or '')[:70]}")
+        if m["candles_src"] != "real":
+            lines.append(f"  ⚠️ свечи не с REAL-счёта ({str(m['candles_src'])[:40]})")
+        blocks.append("\n".join(lines))
+    return ("🧾 Сверка дня с Pocket Option\n\n" + "\n\n".join(blocks)) if blocks else None
 
 
 def _wr(xs):
@@ -315,6 +358,33 @@ async def channels(u: dict = Depends(get_current_user)):
     docs = {d["channel_id"]: d for d in await db.recon.find({"user_id": _uid(u)}, {"_id": 0, "channel_id": 1, "summary": 1}).to_list(200)}
     return [{"id": c["id"], "title": c.get("title"), "parse_mode": c.get("parse_mode", "auto"), "candle_sync": candle_sync(c),
              "summary": (docs.get(c["id"]) or {}).get("summary"), "job": _jobs.get((_uid(u), c["id"]))} for c in s["tg_channels"]]
+
+
+def _day_start(s: dict) -> str:
+    local = datetime.now(ZoneInfo(s["signal_tz"]))
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+
+
+@router.get("/day-report")
+async def day_report_preview(u: dict = Depends(get_current_user)):
+    s = await get_settings(_uid(u))
+    txt = await day_report(_uid(u), {**s, "recon_report": True}, _day_start(s))
+    return {"text": txt, "enabled": s.get("recon_report") is not False, "hour": s["report_hour"], "daily_report": s.get("daily_report") is not False}
+
+
+@router.post("/day-report/send")
+async def day_report_send(u: dict = Depends(get_current_user)):
+    from hub import tg_for
+    from reports import send_tg
+    uid = _uid(u)
+    if not tg_for(uid).authorized:
+        raise HTTPException(400, "Telegram не подключен — отправить отчёт некуда")
+    s = await get_settings(uid)
+    txt = await day_report(uid, {**s, "recon_report": True}, _day_start(s))
+    if not txt:
+        raise HTTPException(400, "Сегодня сделок трейдеров для сверки нет")
+    await send_tg(uid, txt)
+    return {"sent": True}
 
 
 @router.post("/{cid}/load")
