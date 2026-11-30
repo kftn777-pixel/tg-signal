@@ -100,6 +100,7 @@ def expiry_for(c: list, rules: dict) -> int:
     base = max(1, int(rules.get("expiry_candles", 1)))
     if rules.get("expiry_mode") == "stoch_halfwave":
         hw = halfwave(c, *[int(x) for x in (rules.get("stoch") or [14, 3, 3])])
+        hw = round(hw * float(rules.get("expiry_mult", 1))) if hw else None
         return max(1, min(12, hw)) if hw else base
     return base
 
@@ -184,7 +185,7 @@ def cond_ok(c: list, k: dict) -> bool:
 
 
 def match(c: list, rules: dict) -> bool:
-    conds = rules.get("conditions") or []
+    conds = [k for k in rules.get("conditions") or [] if not k.get("off")]
     return bool(conds) and len(c) >= 30 and all(cond_ok(c, k) for k in conds)
 
 

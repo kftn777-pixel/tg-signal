@@ -723,6 +723,8 @@ import ytext  # noqa: E402
 app.include_router(ytext.router)
 import recon  # noqa: E402
 app.include_router(recon.router)
+import owncorr  # noqa: E402
+app.include_router(owncorr.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
@@ -803,6 +805,11 @@ async def shutdown():
     for t in app.state.tasks + app.state.leader_tasks:
         t.cancel()
     await stop_managers()
+    import ownsig
+    if ownsig._POOL:
+        for p in list(getattr(ownsig._POOL, "_processes", {}).values()):
+            p.kill()
+        ownsig._POOL.shutdown(wait=False, cancel_futures=True)
     if cluster.state["leader"]:
         with suppress(Exception):
             await db.cluster.delete_one({"_id": "leader", "holder": cluster.INSTANCE})

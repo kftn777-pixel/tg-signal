@@ -339,6 +339,7 @@ async def run_history(uid: str, sid: str) -> None:
                     log.info("own hist %s %s: %s", a, tf, e)
                     continue
                 candles_n += len(c)
+                await db.own_candles.update_one({"user_id": uid, "asset": a, "tf": tf}, {"$set": {"candles": c, "at": iso()}}, upsert=True)
                 b = await asyncio.get_running_loop().run_in_executor(_pool(), cr.backtest, c, d["rules"])
                 combos[f"{a}|{tf}"] = {**b, "candles": len(c)}
         w, n = sum(x["wins"] for x in combos.values()), sum(x["n"] for x in combos.values())
@@ -350,6 +351,9 @@ async def run_history(uid: str, sid: str) -> None:
         _hist_busy.discard((uid, sid))
     log.info("own history %s: %s", sid, {k: v for k, v in res.items() if k != "combos"})
     await db.own_signals.update_one({"id": sid}, {"$set": {"history": res}})
+    if (d.get("corr") or {}).get("on") and not res.get("error"):
+        import owncorr
+        asyncio.create_task(owncorr.run_correction(uid, sid))
 
 
 @router.post("/signals/{sid}/history")
@@ -462,7 +466,8 @@ async def scan_user(uid: str, sigs: list) -> None:
             for a, c in data.items():
                 key = (d["id"], a, tf)
                 st = stats[d["id"]].get(f"{a}|{tf}", {}).get("status", "explore")
-                if st in ("loser", "loser_hist") or _last.get(key, 0) > time.time() or not cr.match(c, d["rules"]):
+                if st in ("loser", "loser_hist") or _last.get(key, 0) > time.time() or time.gmtime().tm_hour in (d["rules"].get("skip_hours_utc") or []) \
+                        or not cr.match(c, d["rules"]):
                     continue
                 _last[key] = time.time() + tf * (cr.expiry_for(c, d["rules"]) + 1)
                 await fire(uid, d, a, tf, c, st)
