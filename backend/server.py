@@ -47,6 +47,7 @@ INDEXES = {
     "dialects": [IndexModel([("channel_id", ASCENDING), ("user_id", ASCENDING), ("phrase", ASCENDING)], name="channel_user_phrase")],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
                IndexModel([("status", ASCENDING), ("method", ASCENDING)], name="status_method")],
+    "po_candles": [IndexModel([("asset", ASCENDING), ("ts", ASCENDING)], name="asset_ts")],
 }
 
 SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real", "yt_cookies", "yt_ext_token_hash"]
