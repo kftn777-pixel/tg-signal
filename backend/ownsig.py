@@ -276,6 +276,17 @@ async def _candles(po, assets: list, tf: int, count: int) -> dict:
 
 
 HIST_PAGES = 3
+_POOL = None
+
+
+def _pool():
+    """Separate process for backtests: no GIL contention with the event loop (Telegram/PO stay responsive)."""
+    global _POOL
+    if _POOL is None:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        _POOL = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+    return _POOL
 _hist_busy: set = set()
 
 
@@ -328,7 +339,7 @@ async def run_history(uid: str, sid: str) -> None:
                     log.info("own hist %s %s: %s", a, tf, e)
                     continue
                 candles_n += len(c)
-                b = await asyncio.to_thread(cr.backtest, c, d["rules"])
+                b = await asyncio.get_running_loop().run_in_executor(_pool(), cr.backtest, c, d["rules"])
                 combos[f"{a}|{tf}"] = {**b, "candles": len(c)}
         w, n = sum(x["wins"] for x in combos.values()), sum(x["n"] for x in combos.values())
         res = {"running": False, "at": iso(), "combos": combos, "n": n, "wr": round(w / n * 100, 1) if n else None,
