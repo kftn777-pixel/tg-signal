@@ -47,10 +47,11 @@ def _changes(old: dict, new: dict) -> list:
     return out
 
 
-async def run_correction(uid: str, sid: str) -> None:
-    if (uid, sid) in _busy:
-        return
-    _busy.add((uid, sid))
+async def run_correction(uid: str, sid: str, claimed: bool = False) -> None:
+    if not claimed:
+        if (uid, sid) in _busy:
+            return
+        _busy.add((uid, sid))
     try:
         d = await db.own_signals.find_one({"user_id": uid, "id": sid}, {"_id": 0})
         raw = await _raw(uid, d)
@@ -113,9 +114,12 @@ async def corr_set(sid: str, body: CorrIn, u: dict = Depends(get_current_user)):
             raise HTTPException(400, "Сначала обучите сигнал")
         if not await db.own_candles.count_documents({"user_id": uid}):
             raise HTTPException(400, "Нет свечей истории — сначала запустите «Проверить на истории»")
-    await db.own_signals.update_one({"id": sid}, {"$set": {"corr.on": body.on}})
-    if body.on:
-        asyncio.create_task(run_correction(uid, sid))
+    await db.own_signals.update_one({"id": sid}, {"$set": {"corr.on": body.on, **({"corr.running": True, "corr.iter": 0, "corr.total": ITERS, "corr.log": [], "corr.after": None,
+                                                                                 "corr.best": None, "corr.reason": None, "corr.changes": [], "corr.error": None,
+                                                                                 "corr.finished": None} if body.on and (uid, sid) not in _busy else {})}})
+    if body.on and (uid, sid) not in _busy:
+        _busy.add((uid, sid))
+        asyncio.create_task(run_correction(uid, sid, claimed=True))
     return {"on": body.on, "running": body.on}
 
 

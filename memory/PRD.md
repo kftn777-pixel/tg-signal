@@ -196,3 +196,8 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## 2026-11-30 — Баг: сервер перезапускается при бэктесте своих сигналов (production)
 - Причина (вероятная): candle_rules.backtest (O(n²), 1–2.5 с на пару × 60) выполнялся синхронно в event loop → сервер переставал отвечать.
 - Исправление: окно 200 свечей на точку (результаты те же, ×2 быстрее) + выполнение в отдельном процессе (ProcessPoolExecutor spawn, 1 воркер) — ownsig._pool(). Preview: полный прогон 60 пар/702 с, /health всё время ~1 мс.
+
+## 2026-11-30 — Свои сигналы: самоанализ проигрышей + коррекция (100 итераций)
+- `backend/corr_engine.py`: быстрый оценщик правил на кеше свечей (own_candles, сохраняется проверкой на истории), анализ проигрышей по факторам (часы, ТФ, пара, %K, провал между горбами, тело свечи, тренд, экспирация), hill-climbing 100 итераций (пороги, вкл/выкл условий, новые фильтры body/rsi/trend/bb, экспирация, skip_hours_utc), цель — прибыль на 70% истории; применяется только если не хуже на последних 30%.
+- `backend/owncorr.py`: GET /api/own/signals/{sid}/losses, GET/POST /correction, POST /correction/rollback; работает в отдельном процессе (ownsig._pool), после ночной проверки повторяется при включённой коррекции. candle_rules: off-условия, expiry_mult; скан учитывает skip_hours_utc. Shutdown убивает воркеры пула (раньше зависал hot-reload).
+- UI `OwnCorrection.jsx`. Testing agent iteration_41 (backend 7/7; баг с живым прогрессом исправлен и проверен скриншотом).

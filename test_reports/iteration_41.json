@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the own-signal loss self-analysis and the 100-iteration rules correction for signal 9ae4650b 'Вторая волна'. Backend: 7/7 pytest pass. Covered 401/404/422, losses analysis (0.5 s), the full correction run (100 iterations in about 16 s, progress 0→100 in steps of 10), /api/health max 0.28 s during the run, the train/test apply gate, rollback, and a second rollback returning 400. Frontend: the panel, the losses analysis (score, 8 factor rows, 'Лучше всего', expandable 'Последние проигрыши'), rollback (rules text restored, switch off, button hidden) and the start toast all work. One CRITICAL UI bug, reproduced 2/2 times: after switching correction ON, the UI never shows own-corr-progress or live updates and keeps showing the previous run's stale result. The backend run does happen and gets applied, but you only see it after a page reload. End state: rules are restored to the pre-correction rules (checked in the DB against a snapshot taken before testing), corr.on=false, not running, no rollback pending.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/own/signals/{sid}/correction", "issue": "Race: the endpoint returns {running:true}, but corr.running is set only after run_correction computes the baseline in the process pool (~0.5 s). A GET straight after the POST returns running=false plus the previous run's finished/after/reason. This is the cause of the critical UI bug. Fix: set corr.running=True, iter=0, started and clear after/changes/reason synchronously in corr_set before create_task (or return the full corr view from the POST)."},
+      {"endpoint": "POST /correction/rollback and POST /correction {on:false} while running", "issue": "Neither is blocked while a run is in progress, and switching off does not stop the run. If you roll back mid-run and the run then applies, the rules are overwritten again and rules_before is set to the rules the run started from (stale). Seen in a test: a rollback happened during a run (that run did not apply, so no damage this time). Return 409 while (uid,sid) is in _busy, or make the run check corr.on / rules unchanged before applying."},
+      {"endpoint": "run_correction", "issue": "rules_before keeps only one level. A second applied correction overwrites it, so you can no longer roll back to the original rules. Consider keeping the original (or a history)."},
+      {"endpoint": "POST /correction", "issue": "The candles check counts own_candles for the user over all timeframes, while _raw filters by the signal's timeframes. A signal can pass the check and then run on empty data."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "OwnCorrection toggle", "issue": "After the switch is turned ON, no 'Итерация N/100' progress, no live chart and no final result appear (watched for 25 s). The old reason 'откат к правилам до коррекции' and the old before/after stay on screen, and the rollback button does not appear until the page is reloaded. Cause: toggle() calls loadC() right after the POST and gets running=false (backend race above), so the polling useEffect never starts, and the finished-reload effect never fires.", "selector": "[data-testid='own-corr-switch'], [data-testid='own-corr-progress']", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Own signals > correction panel", "issues": ["When the switch is ON, the stale 'откат к правилам до коррекции' reason and the old changes list stay visible, which is confusing", "The switch stays 'on' after a run that was not applied. That is by design (nightly re-run) but is not obvious"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter41_own_correction.py", "/app/test_reports/pytest/iter41.xml"],
+  "action_items": [
+    "CRITICAL: fix the UI never showing correction progress after the switch is turned on. In corr_set, set corr.running=True/iter=0/started=iso() and clear after/changes/reason/applied before asyncio.create_task. Also/or in the frontend, poll for a few seconds after toggle(on) no matter what running says, or start polling once the started field changes.",
+    "Return 409 from rollback and toggle-off while a correction is running, or have run_correction re-read the rules and the on flag before applying",
+    "Consider keeping the original rules_before across repeated applied corrections",
+    "Make the candles check in corr_set use the same timeframes filter as _raw"
+  ],
+  "critical_code_review_comments": [
+    "owncorr.corr_set: the {running:true} response does not match the DB state (race) and is the root cause of the UI bug",
+    "owncorr.run_correction: applies without checking whether the rules or the on flag changed during the run",
+    "OwnCorrection.jsx: polling depends only on c.running from a single fetch, so a race leaves it idle for good",
+    "corr_engine.optimize_chunk: hill climbing optimizes only train fit and the test gate is applied only at the end. Results vary a lot between runs (seen +5.4, +11.2, +11.4, all applied) because of the random seed. That is OK, but consider keeping the best candidate that passes the test check."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter41_own_correction.py"],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "80% (correction live-progress flow broken; losses/rollback OK)"},
+  "seed_data_creation": "None. Testing ran the correction 4 times on the existing signal 9ae4650b, which changed its corr.* fields (log, before/after, reason). Rules were restored to the original pre-correction rules (checked against the snapshot in /tmp/snap_rules.json), corr.on=false, rules_before cleared.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Signal 9ae4650b has 60 cached candle series. A correction run takes about 16 s. To test the UI, select [data-testid=own-item-9ae4650b] on /own, click own-corr-switch, then within 3 s expect own-corr-progress. At the end, POST /correction/rollback to restore the rules. Do not run 'Проверить на истории'.",
+  "rca of the issue": "The frontend's toggle() → POST → immediate GET returns running=false, because run_correction sets corr.running only after the baseline computation in the process pool. The polling effect keys off c.running, so it never starts and the UI shows stale data. Reproduced 2/2 times in Playwright; the backend log shows each run did complete and apply."
+}
