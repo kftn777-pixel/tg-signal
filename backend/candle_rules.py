@@ -188,14 +188,18 @@ def match(c: list, rules: dict) -> bool:
     return bool(conds) and len(c) >= 30 and all(cond_ok(c, k) for k in conds)
 
 
+WINDOW = 200
+
+
 def backtest(c: list, rules: dict) -> dict:
     """Hypothetical results of the rules on a candle history: entry at close of the matching candle."""
     call = rules.get("direction") == "call"
     w = l_ = 0
     i = 30
     while i < len(c) - 1:
-        exp = expiry_for(c[:i + 1], rules)
-        if i + exp < len(c) and match(c[:i + 1], rules):
+        win = c[max(0, i - WINDOW + 1):i + 1]
+        exp = expiry_for(win, rules)
+        if i + exp < len(c) and match(win, rules):
             d = c[i + exp]["close"] - c[i]["close"]
             if d != 0:
                 w, l_ = (w + 1, l_) if (d > 0) == call else (w, l_ + 1)

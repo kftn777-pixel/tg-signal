@@ -328,7 +328,7 @@ async def run_history(uid: str, sid: str) -> None:
                     log.info("own hist %s %s: %s", a, tf, e)
                     continue
                 candles_n += len(c)
-                b = cr.backtest(c, d["rules"])
+                b = await asyncio.to_thread(cr.backtest, c, d["rules"])
                 combos[f"{a}|{tf}"] = {**b, "candles": len(c)}
         w, n = sum(x["wins"] for x in combos.values()), sum(x["n"] for x in combos.values())
         res = {"running": False, "at": iso(), "combos": combos, "n": n, "wr": round(w / n * 100, 1) if n else None,
