@@ -157,6 +157,19 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
             return {**sig, "status": "ignored", "note": note}
     if sp:
         return await handle_session(uid, sig, sp, s, ch)
+    import recon
+    if recon.candle_sync(ch) and sig["source"] == "telegram":
+        import ahead
+        try:
+            asp = await ahead.read(uid, chat_id, text)
+        except Exception as e:
+            log.warning("ahead read: %s", e)
+            asp = None
+        if asp:
+            if asp.get("asset"):
+                await ensure_pair(uid, sig, ch, alias_asset(asp["asset"]), asp["otc"])
+            await set_signal(sig["id"], ahead=True)
+            return await handle_session(uid, sig, asp, s, ch)
     if mode == "session":
         await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
         return {**sig, "status": "ignored"}
@@ -283,7 +296,8 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             import recon
             late = _late_s(s, sp.get("time"))
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
-            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late)
+            fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
+            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire)
     else:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
     if sp.get("plan_win") or sp.get("plan_loss"):
@@ -296,11 +310,26 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     return result
 
 
+async def ensure_pair(uid: str, sig: dict, ch, asset: str, otc: bool) -> None:
+    """«Чтение заранее»: pair understood from the message/context becomes the channel session pair."""
+    key = {"user_id": uid, "channel_key": str((ch or {}).get("merge_with") or sig["channel_id"])}
+    cur = await db.channel_sessions.find_one(key, {"_id": 0, "asset": 1, "otc": 1, "log_id": 1})
+    if cur and cur.get("asset") == asset and bool(cur.get("otc")) == bool(otc):
+        return
+    if cur and cur.get("log_id"):
+        await close_session_log(cur["log_id"], "новая пара")
+    log_id = str(uuid.uuid4())
+    await db.session_log.insert_one({"id": log_id, "user_id": uid, "channel_key": key["channel_key"], "channel_id": sig["channel_id"],
+                                     "title": sig["channel"], "asset": asset, "otc": otc, "started_at": iso(), "ended_at": None, "end_reason": None})
+    await db.channel_sessions.update_one(key, {"$set": {**key, "asset": asset, "otc": otc, "step": 0, "log_id": log_id, "last_signal_id": None,
+                                                        "executed": {}, "gen": 0, "updated_at": iso()}}, upsert=True)
+
+
 async def close_session_log(log_id: str, reason: str) -> None:
     await db.session_log.update_one({"id": log_id, "ended_at": None}, {"$set": {"ended_at": iso(), "end_reason": reason}})
 
 
-async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None, trade=True, late=0) -> dict:
+async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None, trade=True, late=0, fire_at=None) -> dict:
     expiry = s["default_expiry"] if manual(s, ch) else expiry or 60
     if not trade:
         day = msk_now(s).strftime("%Y%m%d")
@@ -312,7 +341,8 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
                                                               "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "expiry_seconds": expiry, "session": True}, note=note)
         return {**sig, "status": "skipped", "note": note}
     p = {"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction, "expiry_seconds": expiry,
-         "entry_time": None, "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "session": True}
+         "entry_time": None, "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "session": True,
+         **({"fire_at": fire_at, "candle_entry": True} if fire_at else {})}
     step = 0
     if overlap and sess.get("last_signal_id"):
         step = sess.get("step", 0) + 1
@@ -435,7 +465,7 @@ async def run_plan_candle(uid, key, gen, sp, s, ch, origin) -> None:
     hh, mm = map(int, plan_t.split(":"))
     target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
     wait = (target - local).total_seconds()
-    if wait < 1.5 or wait > 180:
+    if wait < 1.5 or wait > 1800:
         return
     await asyncio.sleep(max(0, wait - 10))
     sess = await db.channel_sessions.find_one(key, {"_id": 0})

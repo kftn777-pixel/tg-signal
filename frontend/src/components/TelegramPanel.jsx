@@ -256,6 +256,11 @@ function ChannelManager({ selected, refresh }) {
             <PrioritySelect testId={`tg-channel-priority-${c.id}`} value={c.priority} onChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, priority: v } : x)), "Приоритет сохранён")} />
             <ScheduleButton c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Расписание сохранено")} />
             <ChannelAI c={c} />
+            <label title="Чтение заранее: ИИ понимает сигнал по смыслу вместе с предыдущими сообщениями и ставит ровно ко времени, объявленному трейдером; ветку «зайдёт / не зайдёт» выбирает по цвету свечи трейдера на Pocket Option" className="flex items-center gap-1 text-[10px] text-zinc-400">
+              <Switch data-testid={`tg-channel-ahead-${c.id}`} checked={c.candle_sync ?? c.parse_mode === "session"} className="scale-75 data-[state=checked]:bg-violet-500"
+                onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, candle_sync: v } : x)), v ? "Чтение заранее включено" : "Чтение заранее выключено")} />
+              заранее
+            </label>
             <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />

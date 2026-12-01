@@ -31,8 +31,8 @@ export function ReconControls({ ch, job, onChange, initDays }) {
       )}
       <label className="mt-2 flex items-center justify-between gap-3 text-xs border-t border-zinc-800 pt-2">
         <span>
-          Вход по плану трейдера ровно на закрытии свечи
-          <span className="block text-[10px] text-zinc-500">Канал заранее пишет «если зайдёт — …, если не зайдёт — перекрытие …». Бот в последнюю секунду минуты смотрит свечу трейдера на Pocket Option и открывает нужную ветку за 0,5 с до новой свечи. На «открыли», пришедшее с опозданием, бот не входит.</span>
+          Чтение заранее: вход ровно ко времени трейдера и на закрытии свечи
+          <span className="block text-[10px] text-zinc-500">ИИ (или разбор сессий) понимает сигнал по смыслу вместе с предыдущими сообщениями: объявленную на будущее сделку ставит ровно к её минуте, а план «если зайдёт — …, если не зайдёт — …» решает по цвету свечи трейдера на Pocket Option (для покупки зелёная = плюс, для продажи красная = плюс) и входит за 0,5 с до новой свечи. На «открыли» с опозданием больше 5 с бот не входит.</span>
         </span>
         <Switch data-testid="recon-candle-sync" checked={!!ch.candle_sync} onCheckedChange={sync} />
       </label>

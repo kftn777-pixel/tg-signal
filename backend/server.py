@@ -116,6 +116,7 @@ class ChannelItem(BaseModel):
     priority: str = Field("", pattern="^(|signal|manual)$")
     schedule: str = Field("always", pattern="^(always|auto|custom)$")
     hours: List[Annotated[int, Field(ge=0, le=23)]] = []
+    candle_sync: Optional[bool] = None
 
 
 class ChannelsIn(BaseModel):

@@ -32,7 +32,8 @@ def _chan(s: dict, cid: int):
 
 def candle_sync(ch) -> bool:
     """Вход по плану ровно на закрытии свечи — по умолчанию для каналов в сессионном режиме."""
-    return bool((ch or {}).get("candle_sync", (ch or {}).get("parse_mode") == "session"))
+    v = (ch or {}).get("candle_sync")
+    return bool(v) if v is not None else (ch or {}).get("parse_mode") == "session"
 
 
 async def candle_po(uid: str):
