@@ -12,6 +12,7 @@ import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } fr
 import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { ChannelAI } from "@/components/ChannelAI";
+import { ExpiryOverride } from "@/components/ExpiryOverride";
 
 function KeysForm({ settings, f, setF }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -261,6 +262,7 @@ function ChannelManager({ selected, refresh }) {
                 onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, candle_sync: v } : x)), v ? "Чтение заранее включено" : "Чтение заранее выключено")} />
               заранее
             </label>
+            <ExpiryOverride c={c} onSave={(patch, msg) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), msg)} />
             <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
               onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, real: v } : x)))} />

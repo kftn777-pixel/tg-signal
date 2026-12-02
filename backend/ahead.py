@@ -3,7 +3,8 @@
 import os
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
@@ -17,14 +18,15 @@ Return ONLY JSON:
 {"kind": "open"|"plan"|"none",
  "asset": "EURUSD" or null (pair if stated in this or previous messages), "otc": true|false,
  "direction": "call"|"put"|null (the trade opened/announced in THIS message), "time": "HH:MM"|null (minute of that trade as written by the trader),
- "overlap": true|false (this trade is an overlap/перекрытие of a losing one), "expiry_seconds": 60,
+ "overlap": true|false (this trade is an overlap/перекрытие of a losing one), "expiry_seconds": trade duration as stated ("на 5 минут" = 300, "M1" = 60), 60 if not stated,
  "plan_win": {"time": "HH:MM", "direction": "call"|"put", "overlap": false} or {"stop": true} or null  (what the trader will do at the next time IF the current trade wins),
  "plan_loss": {"time": "HH:MM", "direction": "call"|"put", "overlap": true} or {"stop": true} or null  (IF it loses)}
 kind = "open" when the message opens/announces a concrete trade (now or at a future time), "plan" when it only describes conditional next steps, "none" otherwise
-(reports, chat, ads, results). Buy/вверх/покупка/выше = call, sell/вниз/продажа/ниже = put. Times are in the channel's local time exactly as written."""
+(reports, chat, ads, results). Buy/вверх/покупка/выше = call, sell/вниз/продажа/ниже = put. Times: always 24-hour HH:MM (01:30 PM → 13:30). "tz": UTC offset in hours of the time zone the message states for its times
+(Дубай/Dubai +4, Москва/МСК +3, Киев +2, UTC/GMT 0, …), null if no time zone is stated. Add "tz" as a top-level key."""
 
 
-async def read(uid: str, chat_id, text: str) -> dict | None:
+async def read(uid: str, chat_id, text: str, tz_name: str | None = None) -> dict | None:
     if not HINT.search(text or ""):
         return None
     prev = await db.signals.find({"user_id": uid, "channel_id": chat_id, "received_at": {"$gte": iso(now() - timedelta(minutes=30))}},
@@ -40,13 +42,19 @@ async def read(uid: str, chat_id, text: str) -> dict | None:
     sp = {"type": "open" if d["kind"] == "open" and d.get("direction") in ("call", "put") else "plan", "direction": d.get("direction"),
           "overlap": bool(d.get("overlap")), "time": d.get("time") if re.fullmatch(r"\d{1,2}:\d{2}", str(d.get("time") or "")) else None,
           "expiry": int(d.get("expiry_seconds") or 60), "plan_win": norm(d.get("plan_win")), "plan_loss": norm(d.get("plan_loss")), "ai": True}
+    shift = 0
+    if isinstance(d.get("tz"), (int, float)) and tz_name:
+        shift = round((datetime.now(ZoneInfo(tz_name)).utcoffset().total_seconds() / 3600 - float(d["tz"])) * 60)
+
+    def fix(t):
+        h, m = map(int, t.split(":"))
+        x = (h * 60 + m + shift) % 1440
+        return f"{x // 60:02d}:{x % 60:02d}"
     if sp["time"]:
-        h, m = sp["time"].split(":")
-        sp["time"] = f"{int(h):02d}:{m}"
+        sp["time"] = fix(sp["time"])
     for k in ("plan_win", "plan_loss"):
         if sp[k] and sp[k].get("time"):
-            h, m = sp[k]["time"].split(":")
-            sp[k]["time"] = f"{int(h):02d}:{m}"
+            sp[k]["time"] = fix(sp[k]["time"])
     if sp["type"] == "plan" and not (sp["plan_win"] or sp["plan_loss"]):
         return None
     if d.get("asset"):

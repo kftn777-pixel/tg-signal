@@ -161,9 +161,11 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if recon.candle_sync(ch) and sig["source"] == "telegram":
         import ahead
         try:
-            asp = await ahead.read(uid, chat_id, text)
+            asp = await ahead.read(uid, chat_id, text, s["signal_tz"])
         except Exception as e:
             log.warning("ahead read: %s", e)
+            asp = None
+        if asp and asp["type"] == "open" and not (asp.get("time") and -1800 < _late_s(s, asp["time"]) < 120):
             asp = None
         if asp:
             if asp.get("asset"):
@@ -598,7 +600,16 @@ async def yt_prepare(uid, sig, ch, asset, po_asset, direction, expiry, p_extra=N
     return {**sig, "status": "prepared", "note": note}
 
 
+def expiry_override(ch):
+    """Per-channel fixed expiry: when switched on it beats every other expiry source."""
+    v = (ch or {}).get("exp_override_s")
+    return int(v) if (ch or {}).get("exp_override") and v else None
+
+
 async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
+    ov = expiry_override(ch)
+    if ov:
+        p["expiry_seconds"], p["expiry_override"] = ov, True
     s = effective(await get_settings(uid), ch)
     sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1, "own_virtual_only": 1}) or {}
     confirmed = None
