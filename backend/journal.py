@@ -225,8 +225,17 @@ async def stats_channel(channel_id: str, days: int = Query(30, ge=1, le=365), u:
     z = ZoneInfo(s["signal_tz"])
     since = iso(now() - timedelta(days=days))
     rows = await db.trades.find({"user_id": uid, "channel_id": cid, "kind": "virtual", "strategy": "fixed", "status": "closed", "opened_at": {"$gte": since}},
-                                {"_id": 0, "result": 1, "profit": 1, "opened_at": 1, "asset": 1, "overlap": 1}).sort("opened_at", 1).to_list(50000)
+                                {"_id": 0, "result": 1, "profit": 1, "opened_at": 1, "asset": 1, "overlap": 1, "direction": 1, "candle_check": 1}).sort("opened_at", 1).to_list(50000)
     base = [r for r in rows if not r.get("overlap")]
+    hist, run = [], 0.0
+    for r in rows[-600:]:
+        run += r.get("profit") or 0
+        c = r.get("candle_check") or {}
+        hist.append({"t": r["opened_at"], "cum": round(run, 2), "asset": r["asset"], "dir": r.get("direction"), "result": r["result"],
+                     "mark": "none" if not c else "nodata" if c.get("res") is None else "ok" if c.get("agree") else "bad", "candle": c.get("res"), "exact": c.get("exact")})
+    chk = [r["candle_check"] for r in rows if (r.get("candle_check") or {}).get("res")]
+    checks = {"checked": len(chk), "agree": sum(bool(c.get("agree")) for c in chk), "total": len(rows),
+              "candle_wr": round(sum(c["res"] == "win" for c in chk) / len(chk) * 100, 1) if chk else None}
     days_map, cum = {}, 0.0
     for r in rows:
         days_map.setdefault(_local(r["opened_at"], z).date().isoformat(), []).append(r)
@@ -234,7 +243,8 @@ async def stats_channel(channel_id: str, days: int = Query(30, ge=1, le=365), u:
     for d, rs in sorted(days_map.items()):
         a = _agg(rs)
         cum += a["profit"]
-        daily.append({"date": d, **a, "cum": round(cum, 2)})
+        cc = [r["candle_check"] for r in rs if (r.get("candle_check") or {}).get("res")]
+        daily.append({"date": d, **a, "cum": round(cum, 2), "ok": sum(bool(c.get("agree")) for c in cc), "bad": sum(not c.get("agree") for c in cc)})
     hours = [{"hour": h, **_agg([r for r in base if _local(r["opened_at"], z).hour == h])} for h in range(24)]
     pairs = {}
     for r in base:
@@ -242,4 +252,4 @@ async def stats_channel(channel_id: str, days: int = Query(30, ge=1, le=365), u:
     pairs = sorted(({"asset": k, **_agg(v)} for k, v in pairs.items()), key=lambda x: -x["trades"])[:12]
     acc = await compare_data(uid, since, cid)
     return {"channel_id": cid, "tz": s["signal_tz"], "summary": _agg(base), "with_overlaps": _agg(rows), "daily": daily, "hours": hours,
-            "pairs": pairs, "series": _series(rows), "accuracy": (acc["channels"] or [None])[0], "mismatches": acc["mismatches"][:10]}
+            "pairs": pairs, "series": _series(rows), "history": hist, "checks": checks, "accuracy": (acc["channels"] or [None])[0], "mismatches": acc["mismatches"][:10]}

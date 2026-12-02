@@ -23,21 +23,46 @@ async function cropToElement(track, el) {
   try { await track.cropTo(await window.CropTarget.fromElement(el)); return true; } catch { return false; }
 }
 
-function useCapture(target) {
+function useAudioChunks(onChunk) {
+  const live = useRef(false);
+  const run = (stream) => {
+    const tracks = stream.getAudioTracks();
+    if (!tracks.length || typeof MediaRecorder === "undefined") return false;
+    live.current = true;
+    const audio = new MediaStream(tracks);
+    const loop = () => {
+      if (!live.current) return;
+      const rec = new MediaRecorder(audio, { mimeType: "audio/webm;codecs=opus" });
+      const parts = [];
+      rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+      rec.onstop = () => { if (parts.length) onChunk.current(new Blob(parts, { type: "audio/webm" })); loop(); };
+      rec.start();
+      setTimeout(() => rec.state === "recording" && rec.stop(), 6000);
+    };
+    loop();
+    return true;
+  };
+  return { run, stop: () => { live.current = false; } };
+}
+
+function useCapture(target, withAudio, onChunk) {
+  const aud = useAudioChunks(onChunk);
+  const [hasAudio, setHasAudio] = useState(false);
   const [stream, setStream] = useState(null);
   const [cropped, setCropped] = useState(false);
   const [err, setErr] = useState(null);
   const start = async () => {
     try {
-      const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false, preferCurrentTab: true });
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: withAudio, preferCurrentTab: true, ...(withAudio ? { systemAudio: "include" } : {}) });
       const track = st.getVideoTracks()[0];
+      setHasAudio(withAudio ? aud.run(st) : false);
       track.onended = () => setStream(null);
       setCropped(await cropToElement(track, target.current));
       setErr(null); setStream(st);
     } catch (e) { setErr(e.name === "NotAllowedError" ? "Доступ к экрану не дан" : `Захват экрана: ${e.message}`); }
   };
-  const stop = () => { stream?.getTracks().forEach((t) => t.stop()); setStream(null); };
-  return { stream, cropped, err, start, stop };
+  const stop = () => { aud.stop(); stream?.getTracks().forEach((t) => t.stop()); setStream(null); };
+  return { stream, cropped, err, start, stop, hasAudio };
 }
 
 function NewProject({ onDone }) {
@@ -55,8 +80,17 @@ function NewProject({ onDone }) {
 
 function Copier({ p }) {
   const frameEl = useRef(null);
-  const cap = useCapture(frameEl);
   const [log, setLog] = useState([]);
+  const onChunk = useRef(() => {});
+  onChunk.current = async (blob) => {
+    const fd = new FormData(); fd.append("file", blob, "chunk.webm");
+    try {
+      const { data } = await api.post(`/special/projects/${p.id}/audio`, fd);
+      if (data.plan) setLog((l) => [`${new Date().toLocaleTimeString()} ЗАРАНЕЕ: ${data.plan.asset} ${data.plan.direction === "call" ? "▲" : "▼"} в ${data.plan.time} на ${data.plan.expiry} с → вход по плану`, ...l].slice(0, 30));
+      else if (data.text) setLog((l) => [`${new Date().toLocaleTimeString()} голос: ${data.text}`, ...l].slice(0, 30));
+    } catch { /* ignore */ }
+  };
+  const cap = useCapture(frameEl, !!p.ahead, onChunk);
   const vid = ytId(p.url);
   const post = useCallback((image, at) => api.post(`/special/projects/${p.id}/frame`, { image, captured_at: at }), [p.id]);
   const onTrade = (t) => setLog((l) => [`${new Date().toLocaleTimeString()} ${t.asset}${t.otc ? " OTC" : ""} ${t.direction === "call" ? "▲" : "▼"} ${t.amount ? `$${t.amount}` : ""} → копирую`, ...l].slice(0, 30));
@@ -70,6 +104,9 @@ function Copier({ p }) {
           : <Button data-testid="special-capture-start" onClick={cap.start} className={btnPrimary} disabled={!p.enabled}>Начать копирование</Button>}
         <span className="text-zinc-400 flex-1">Выберите эту вкладку (или вкладку с эфиром) — бот смотрит на экран несколько раз в секунду и шлёт кадр ИИ, как только в рамке что-то изменилось.</span>
       </div>
+      {cap.stream && p.ahead && <div data-testid="special-ahead-audio" className={`text-[11px] ${cap.hasAudio ? "text-violet-300" : "text-[#FF9500]"}`}>{cap.hasAudio
+        ? "Сигнал заранее: слушаю голос трейдера и читаю экран — вход ровно в объявленную минуту."
+        : "Сигнал заранее: звук не передан — читаю только экран. Чтобы слушать голос, перезапустите копирование и включите «Поделиться звуком вкладки»."}</div>}
       {cap.err && <div data-testid="special-capture-error" className="text-[#FF9500] text-xs">{cap.err}</div>}
       {cap.stream && <div data-testid="special-capture-mode" className="text-[11px] text-zinc-400">{cap.cropped
         ? "Захват привязан к окну эфира — рамка двигается вместе с ним при прокрутке страницы."

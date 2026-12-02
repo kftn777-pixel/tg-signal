@@ -2,7 +2,7 @@ import { DelaySummary } from "@/components/DelayInfo";
 import { useState } from "react";
 import { ListOrdered } from "lucide-react";
 import { fmt, fmtTime, STRATEGY_LABELS } from "@/lib/api";
-import { Panel, DirBadge, ResultBadge } from "@/components/kit";
+import { Panel, DirBadge, ResultBadge, CandleMark } from "@/components/kit";
 
 const TABS = [["", "Все"], ["pocket", "Pocket Option"], ["virtual", "Виртуальные"]];
 
@@ -21,7 +21,7 @@ function Row({ t }) {
       <td className="px-3 py-2"><DirBadge dir={t.direction} /></td>
       <td className="px-3 py-2 text-right">${fmt(t.amount)}</td>
       <td className="px-3 py-2 text-right text-zinc-400">{t.open_price ?? "—"}{t.close_price ? ` → ${t.close_price}` : ""}</td>
-      <td className="px-3 py-2"><ResultBadge result={t.result} status={t.status} /></td>
+      <td className="px-3 py-2"><span className="inline-flex items-center gap-1"><ResultBadge result={t.result} status={t.status} /><CandleMark c={t.candle_check} testId={`trade-candle-${t.id}`} /></span></td>
       <td className={`px-3 py-2 text-right ${t.profit == null ? "text-zinc-500" : pos ? "text-[#00E676]" : "text-[#FF3B30]"}`}>
         {t.profit == null ? "—" : `${pos ? "+" : ""}${fmt(t.profit)}`}
       </td>

@@ -1,12 +1,13 @@
 """Спецпроекты: dedicated high-speed copiers (screen → Pocket Option) with their own PO connection and own ledger."""
 import asyncio
 import logging
+import os
 import time
 import uuid
 from datetime import timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 
 import prices
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/api/special")
 _po: dict = {}
 _trader_bal: dict = {}
 _thr_cache: dict = {}
+_last_asset: dict = {}
 
 
 class ProjectIn(BaseModel):
@@ -39,6 +41,7 @@ class ProjectIn(BaseModel):
     exp_auto: bool = True
     exp_min_s: int = Field(0, ge=0, le=3600)
     exp_min_vol: str = Field("any", pattern="^(any|low|mid|high)$")
+    ahead: bool = False
 
     @model_validator(mode="after")
     def _range(self):
@@ -320,7 +323,8 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
     rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "special", "project_id": p["id"], "account": p.get("account", "demo"),
            "asset": asset, "direction": direction, "trader_direction": t["direction"], "reversed": rev, "reverse_mode": mode, "amount": None, "expiry_seconds": exp, "stake_basis": None,
            "trader_amount": t.get("amount"), "trader_balance": tr_bal, "status": "open", "result": None, "profit": None,
-           "opened_at": iso(), "closed_at": None, "error": None, **({"chart": t["chart"]} if t.get("chart") else {})}
+           "opened_at": iso(), "closed_at": None, "error": None, **({"chart": t["chart"]} if t.get("chart") else {}),
+           **({"ahead": True} if t.get("ahead") else {})}
     z_gate = None
     if p.get("zone_auto") and p.get("zone_real") and not s_gate:
         zn = await zone_now(uid, p["id"])
@@ -476,21 +480,59 @@ async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Проект выключен")
     captured = (body.captured_at or time.time() * 1000) / 1000
     t0 = time.time()
+    ann = []
     try:
-        trades, bal = await video.read_frame_full(body.image.split(",", 1)[-1])
+        b64 = body.image.split(",", 1)[-1]
+        trades, bal, ann = await video.read_frame_ahead(b64) if p.get("ahead") else (*(await video.read_frame_full(b64)), [])
     except Exception as e:
         raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
+    if trades:
+        _last_asset[pid] = (trades[-1]["asset"], trades[-1]["otc"])
+    import ahead_live
+    for a in ann:
+        if ahead_live.fresh_text(f"proj:{pid}", a):
+            asyncio.create_task(ahead_live.special_text(uid, p, a, "screen", _last_asset.get(pid)))
     if bal:
         _trader_bal[pid] = bal
     if p.get("reverse_mode") == "ai":
         import aitrade
         aitrade.touch(pid, p.get("account", "demo"))
     fresh = video.new_trades(uid, f"proj:{pid}", trades)
+    if p.get("ahead"):
+        fresh = [t for t in fresh if not ahead_live.planned_match(f"proj:{pid}", t["asset"], t["direction"])]
     ai_ms = int((time.time() - t0) * 1000)
     for t in fresh:
         asyncio.create_task(copy_trade(uid, p, {**t, "ai_ms": ai_ms, "upload_ms": max(0, int((t0 - captured) * 1000))}, captured, _trader_bal.get(pid)))
     return {"trades": trades, "new": fresh, "trader_balance": _trader_bal.get(pid), "ms": int((time.time() - t0) * 1000),
             **video.state(uid, f"proj:{pid}")}
+
+
+@router.post("/projects/{pid}/audio")
+async def audio(pid: str, file: UploadFile = File(...), lang: str = Form("ru"), u: dict = Depends(get_current_user)):
+    """Звук эфира спецпроекта → Whisper → «сигнал заранее» (время + направление + экспирация)."""
+    import io
+    import ahead_live
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+    from extras import WHISPER_PROMPT, clean_transcript
+    uid = u["user_id"]
+    p = await _mine(uid, pid)
+    if not p.get("ahead") or not p.get("enabled"):
+        raise HTTPException(400, "Для проекта выключен «сигнал заранее»")
+    data = await file.read()
+    if len(data) > 3_000_000:
+        raise HTTPException(413, "Слишком большой кусок аудио")
+    if len(data) < 2000:
+        return {"text": ""}
+    buf = io.BytesIO(data)
+    buf.name = "chunk.webm"
+    try:
+        r = await OpenAISpeechToText(api_key=os.environ["EMERGENT_LLM_KEY"]).transcribe(
+            file=buf, model="whisper-1", response_format="verbose_json", language=lang.split("-")[0][:2], prompt=WHISPER_PROMPT, timestamp_granularities=["segment"])
+    except Exception as e:
+        raise HTTPException(422, f"Распознавание не удалось: {str(e)[:120]}")
+    text = clean_transcript(r)
+    plan = await ahead_live.special_text(uid, p, text, "voice", _last_asset.get(pid)) if text else None
+    return {"text": text, "plan": plan}
 
 
 @router.get("/projects/{pid}/stats")

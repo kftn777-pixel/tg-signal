@@ -10,6 +10,10 @@ import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { CH_COLORS, endLabel, shadeAreas, TimeStrip, yDomain } from "@/components/chart/TimeShade";
 
+const chkDot = ({ cx, cy, payload, index }) => (payload.chk
+  ? <circle key={index} cx={cx} cy={cy} r={2.6} fill={payload.chk === "ok" ? "#00E676" : "#FF3B30"} stroke="#09090b" strokeWidth={0.6} />
+  : <g key={index} />);
+
 function StratCard({ k, d, start }) {
   const pnl = (d?.balance ?? start) - start;
   const pos = pnl >= 0;
@@ -76,7 +80,7 @@ export default function VirtualDemo({ stats, refresh }) {
               labelFormatter={(l) => `Сделка #${l}`}
             />
             {Object.keys(STRATEGY_LABELS).map((k) => (
-              <Line key={k} type="stepAfter" dataKey={k} stroke={STRATEGY_COLORS[k]} dot={false} strokeWidth={1.5} isAnimationActive={false} />
+              <Line key={k} type="stepAfter" dataKey={k} stroke={STRATEGY_COLORS[k]} dot={k === "fixed" ? chkDot : false} strokeWidth={1.5} isAnimationActive={false} />
             ))}
             {chs.map(([k, n], i) => (
               <Line key={k} type="stepAfter" dataKey={k} stroke={CH_COLORS[i % CH_COLORS.length]} dot={false} strokeWidth={1.2} strokeDasharray="4 2" isAnimationActive={false}

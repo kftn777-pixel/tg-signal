@@ -58,3 +58,13 @@ export const inputCls = "bg-zinc-950 border-zinc-800 rounded-sm h-8 text-sm font
 export const btnPrimary = "h-8 rounded-sm bg-white text-black hover:bg-zinc-200 text-xs font-semibold";
 export const btnGhost = "h-8 rounded-sm border border-zinc-800 bg-transparent text-zinc-200 hover:bg-zinc-800 text-xs";
 export const btnDanger = "h-8 rounded-sm border border-red-500/50 bg-transparent text-[#FF3B30] hover:bg-red-500/10 text-xs";
+
+const CANDLE_RU = { win: "плюс", loss: "минус", draw: "ничья" };
+
+export function CandleMark({ c, testId }) {
+  if (!c) return null;
+  if (!c.res) return <span data-testid={testId} title={c.why || "свечи нет"} className="text-[10px] font-mono text-zinc-600">·?</span>;
+  const ok = c.agree;
+  const t = `Свеча Pocket Option: ${CANDLE_RU[c.res]}${c.open != null ? ` (${c.open} → ${c.close})` : ""} — ${ok ? "подтверждает итог" : "расходится с итогом"}${c.exact === false ? "; вход внутри минуты — сверка приблизительная" : ""}`;
+  return <span data-testid={testId} title={t} className={`text-[11px] font-mono font-bold ${ok ? "text-[#00E676]" : "text-[#FF3B30]"}`}>{c.exact === false ? "≈" : ""}{ok ? "✓" : "✗"}</span>;
+}

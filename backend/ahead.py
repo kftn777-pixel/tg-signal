@@ -12,6 +12,7 @@ from db import db, iso, now
 from signal_parser import _extract_json
 
 HINT = re.compile(r"\d{1,2}[:.]\d{2}|зайд|перекр|если|вверх|вниз|выше|ниже|покуп|продаж|call|put|buy|sell|⬆|⬇|🔼|🔽", re.I)
+TZ_WORD = re.compile(r"дуба|dubai|мск|моск|msk|киев|kyiv|utc|gmt|времени|time zone|timezone|по\s+[а-я]+\s+времени|[+-]\d{1,2}\s*(ч|h|utc|gmt)", re.I)
 SYS = """You read a binary-options trading Telegram channel (Pocket Option, 1-minute candles). Understand the LATEST message by meaning,
 using the previous messages as context (pair announced earlier, the trader's ongoing series, overlaps/martingale).
 Return ONLY JSON:
@@ -32,6 +33,13 @@ async def read(uid: str, chat_id, text: str, tz_name: str | None = None) -> dict
     prev = await db.signals.find({"user_id": uid, "channel_id": chat_id, "received_at": {"$gte": iso(now() - timedelta(minutes=30))}},
                                  {"_id": 0, "text": 1, "received_at": 1}).sort("received_at", -1).to_list(9)
     ctx = "\n".join(f"[{p['received_at'][11:19]} UTC] {p['text'][:300]}" for p in reversed(prev[1:]))
+    return await parse(text, ctx, tz_name)
+
+
+async def parse(text: str, ctx: str, tz_name: str | None = None) -> dict | None:
+    """Same AI reading for any text source (Telegram, YouTube voice, special-project voice/screen)."""
+    if not HINT.search(text or ""):
+        return None
     chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"ahead-{uuid.uuid4()}", system_message=SYS).with_model("openai", "gpt-5.4-mini")
     raw = await chat.send_message(UserMessage(text=f"PREVIOUS MESSAGES:\n{ctx or '(none)'}\n\nLATEST MESSAGE [{now().strftime('%H:%M:%S')} UTC]:\n{text[:1500]}"))
     d = _extract_json(raw) or {}
@@ -43,7 +51,7 @@ async def read(uid: str, chat_id, text: str, tz_name: str | None = None) -> dict
           "overlap": bool(d.get("overlap")), "time": d.get("time") if re.fullmatch(r"\d{1,2}:\d{2}", str(d.get("time") or "")) else None,
           "expiry": int(d.get("expiry_seconds") or 60), "plan_win": norm(d.get("plan_win")), "plan_loss": norm(d.get("plan_loss")), "ai": True}
     shift = 0
-    if isinstance(d.get("tz"), (int, float)) and tz_name:
+    if isinstance(d.get("tz"), (int, float)) and tz_name and TZ_WORD.search(text):
         shift = round((datetime.now(ZoneInfo(tz_name)).utcoffset().total_seconds() / 3600 - float(d["tz"])) * 60)
 
     def fix(t):

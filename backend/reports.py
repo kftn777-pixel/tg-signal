@@ -102,6 +102,7 @@ async def report_loop() -> None:
             await tick()
             from sessrep import tick as session_tick
             await session_tick()
+            __import__("ahead_live").gc()
         except Exception as e:
             log.warning("report loop: %s", e)
         await asyncio.sleep(60)

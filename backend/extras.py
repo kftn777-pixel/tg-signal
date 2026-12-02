@@ -47,6 +47,7 @@ class YtItem(BaseModel):
     parse_mode: str = Field("auto", pattern="^(auto|session|ai)$")
     schedule: str = Field("always", pattern="^(always|auto|custom)$")
     hours: List[Annotated[int, Field(ge=0, le=23)]] = []
+    candle_sync: Optional[bool] = None
 
 
 class YtListIn(BaseModel):
@@ -147,6 +148,9 @@ async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
     if not ch.get("voice"):
         raise HTTPException(400, "Для канала выключен «голос»")
     st = await voice.ingest(u["user_id"], body.channel_id, body.text, ch.get("learn", True), body.interim)
+    if ch.get("candle_sync") and not body.interim:
+        import ahead_live
+        asyncio.create_task(ahead_live.yt_text(u["user_id"], ch, body.text, "voice"))
     return {"detections": st["detections"], "learned": st["learned"]}
 
 
@@ -197,6 +201,9 @@ async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), fi
         return {"text": "", "detections": 0}
     before = voice.browser_state(u["user_id"], channel_id).get("detections", 0)
     st = await voice.ingest(u["user_id"], channel_id, text, ch.get("learn", True))
+    if ch.get("candle_sync"):
+        import ahead_live
+        asyncio.create_task(ahead_live.yt_text(u["user_id"], ch, text, "voice"))
     if ch.get("video"):
         import prep
         asyncio.create_task(prep.observe(u["user_id"], channel_id, text))
@@ -218,7 +225,15 @@ async def video_frame(body: FrameIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Для канала выключено «видео»")
     ts = time.time()
     try:
-        trades = await video.read_frame(body.image.split(",", 1)[-1])
+        b64 = body.image.split(",", 1)[-1]
+        if ch.get("candle_sync"):
+            import ahead_live
+            trades, _, ann = await video.read_frame_ahead(b64)
+            for a in ann:
+                if ahead_live.fresh_text(f"yt:{ch['id']}", a):
+                    asyncio.create_task(ahead_live.yt_text(u["user_id"], ch, a, "screen"))
+        else:
+            trades = await video.read_frame(b64)
     except Exception as e:
         raise HTTPException(422, f"Кадр не прочитан: {str(e)[:120]}")
     fresh = video.new_trades(u["user_id"], body.channel_id, trades)

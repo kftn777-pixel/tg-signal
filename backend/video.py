@@ -32,12 +32,32 @@ async def read_frame(b64: str) -> list:
     return (await read_frame_full(b64))[0]
 
 
-async def read_frame_full(b64: str):
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"video-{uuid.uuid4()}", system_message=SYS) \
+AHEAD_SYS = SYS + """
+ALSO add "announced": text visible anywhere on screen (stream chat, captions, overlays, the trader's notes) that announces a FUTURE trade with a time,
+e.g. «в 14:05 вверх на 1 минуту», "EUR/USD 14:05 CALL 1M". List them as {"text": "<the exact visible announcement text>"}; [] if none."""
+
+
+async def _ask(b64: str, sys: str) -> dict:
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"video-{uuid.uuid4()}", system_message=sys) \
         .with_model("gemini", "gemini-2.5-flash")
     raw = await chat.send_message(UserMessage(text="Open trades on this screen?", file_contents=[ImageContent(image_base64=b64)]))
     m = re.search(r"\{.*\}", raw or "", re.S)
-    data = json.loads(m.group(0)) if m else {}
+    return json.loads(m.group(0)) if m else {}
+
+
+async def read_frame_ahead(b64: str):
+    """Like read_frame_full plus on-screen announcements of future trades (texts)."""
+    data = await _ask(b64, AHEAD_SYS)
+    out, bal = _trades(data)
+    ann = [str(a.get("text"))[:200] for a in (data.get("announced") or []) if isinstance(a, dict) and a.get("text")]
+    return out, bal, ann
+
+
+async def read_frame_full(b64: str):
+    return _trades(await _ask(b64, SYS))
+
+
+def _trades(data: dict):
     trades = data.get("trades") or []
     out = []
     for t in trades:

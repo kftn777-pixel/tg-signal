@@ -538,6 +538,9 @@ async def stats(u: dict = Depends(get_current_user)):
                     equity[-1].update(m["pre"])
                 carry = m["vals"]
             pt = {"n": len(equity), "time": r["closed_at"], **chartx.tags(r, tz), **cur, **carry, **vbar["by_id"].get(r["id"], {})}
+            cc = r.get("candle_check") or {}
+            if r["strategy"] == "fixed" and cc.get("res"):
+                pt["chk"] = "ok" if cc.get("agree") else "bad"
             if m and m["end"]:
                 carry = {}
             equity.append(pt)
@@ -730,6 +733,10 @@ app.include_router(ytext.router)
 import recon  # noqa: E402
 app.include_router(recon.router)
 import sessrep  # noqa: E402
+import resmon  # noqa: E402
+import candlecheck  # noqa: E402
+app.include_router(candlecheck.router)
+app.include_router(resmon.router)
 app.include_router(sessrep.router)
 import owncorr  # noqa: E402
 app.include_router(owncorr.router)
@@ -799,14 +806,14 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
 
     async def follow():
         for t in app.state.leader_tasks:
             t.cancel()
         await stop_managers()
 
-    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(elog.writer()),
+    app.state.tasks = [asyncio.create_task(ensure_indexes()), asyncio.create_task(elog.writer()), asyncio.create_task(resmon.loop()),
                        asyncio.create_task(cluster.lease_loop(lead, follow))]
 
 

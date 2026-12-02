@@ -5,7 +5,7 @@ import { Radio, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, call, fmtTime } from "@/lib/api";
-import { Panel, DirBadge, btnPrimary } from "@/components/kit";
+import { Panel, DirBadge, btnPrimary, CandleMark } from "@/components/kit";
 
 const STATUS = {
   parsing: ["Распознаю", "text-zinc-300"],
@@ -36,7 +36,8 @@ function SignalRow({ s }) {
             {p.entry_time && <span className="font-mono text-[11px] text-zinc-400">вход {p.entry_time}</span>}
           </>
         )}
-        <span data-testid={`signal-status-${s.id}`} className={`ml-auto text-[10px] uppercase tracking-wider font-semibold ${cls}`}>{label}</span>
+        {s.candle && <span className="ml-auto flex items-center gap-1 text-[10px] text-zinc-500">свеча <CandleMark c={s.candle} testId={`signal-candle-${s.id}`} /></span>}
+        <span data-testid={`signal-status-${s.id}`} className={`${s.candle ? "" : "ml-auto"} text-[10px] uppercase tracking-wider font-semibold ${cls}`}>{label}</span>
       </div>
       <p data-no-i18n className="text-[11px] text-zinc-400 mt-1 whitespace-pre-line line-clamp-2">{s.text}</p>
       {s.note && <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{s.note}</p>}

@@ -7,6 +7,12 @@ import { getLang, setLang } from "@/lib/i18n";
 
 setLang(getLang());
 
+// Every form field gets a name (from data-testid) so browsers can autofill and DevTools stops warning.
+const nameFields = (root) => root.querySelectorAll?.("input:not([id]):not([name]),select:not([id]):not([name]),textarea:not([id]):not([name])")
+  .forEach((el, i) => el.setAttribute("name", el.dataset.testid || `${el.tagName.toLowerCase()}-${i}`));
+let nameTick = 0;
+new MutationObserver(() => { if (!nameTick) nameTick = requestAnimationFrame(() => { nameTick = 0; nameFields(document); }); }).observe(document.documentElement, { childList: true, subtree: true });
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

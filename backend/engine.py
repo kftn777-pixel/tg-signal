@@ -158,7 +158,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if sp:
         return await handle_session(uid, sig, sp, s, ch)
     import recon
-    if recon.candle_sync(ch) and sig["source"] == "telegram":
+    if recon.candle_sync(ch) and (sig["source"] == "telegram" or (sig["source"] == "youtube" and sig.get("origin") not in ("voice", "video"))):
         import ahead
         try:
             asp = await ahead.read(uid, chat_id, text, s["signal_tz"])

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { BarChart3 } from "lucide-react";
-import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine } from "recharts";
-import { api, fmt, fmtTime } from "@/lib/api";
+import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, ReferenceLine, LineChart, Line } from "recharts";
+import { api, call, fmt, fmtTime } from "@/lib/api";
+import { CandleMark } from "@/components/kit";
 import TopBar from "@/components/TopBar";
 import { Panel } from "@/components/kit";
 
@@ -126,13 +127,48 @@ function Accuracy({ d }) {
   );
 }
 
+const MARK = { ok: G, bad: R, nodata: "#52525b" };
+const markDot = ({ cx, cy, payload, index }) => (MARK[payload.mark]
+  ? <circle key={index} cx={cx} cy={cy} r={3} fill={MARK[payload.mark]} stroke="#09090b" strokeWidth={0.6} />
+  : <circle key={index} cx={cx} cy={cy} r={1.5} fill="#3f3f46" />);
+
+function CandleHistory({ d, onRun }) {
+  const c = d.checks;
+  const pts = d.history.map((h, i) => ({ ...h, n: i + 1 }));
+  const bad = d.history.filter((h) => h.mark === "bad").slice(-8).reverse();
+  const run = async () => { if (await call(() => api.post("/candle-check/run"), "Сверка по свечам Pocket Option запущена")) onRun(); };
+  return (
+    <Panel testId="stats-candle" title="Сверка с историей реальных свечей Pocket Option">
+      <Explain>Каждую закрытую сделку бот сверяет со свечой Pocket Option той же минуты: ✓ — свеча подтверждает итог, ✗ — расходится (вход по другой цене/времени), ≈ — вход внутри минуты, сверка приблизительная. На графике каждая сверенная сделка — точка: зелёная ✓, красная ✗, серая — ещё не сверена.</Explain>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
+        <Kpi label="Сверено" value={`${c.checked}/${c.total}`} testId="stats-candle-checked" />
+        <Kpi label="Подтверждено ✓" value={c.agree} cls="text-[#00E676]" testId="stats-candle-agree" />
+        <Kpi label="Расхождений ✗" value={c.checked - c.agree} cls={c.checked - c.agree ? "text-[#FF3B30]" : ""} testId="stats-candle-bad" />
+        <Kpi label="WR по свечам" value={c.candle_wr == null ? "—" : `${fmt(c.candle_wr, 1)}%`} testId="stats-candle-wr" />
+      </div>
+      <div className="h-48"><ResponsiveContainer><LineChart data={pts}>
+        <CartesianGrid stroke="#18181b" /><XAxis dataKey="n" tick={{ fontSize: 10, fill: "#71717a" }} /><YAxis tick={{ fontSize: 10, fill: "#71717a" }} />
+        <Tooltip {...tip} labelFormatter={(l) => `Сделка #${l}`} formatter={(v, n, p) => [`${fmt(v)} · ${p.payload.asset} ${p.payload.dir === "call" ? "▲" : "▼"} ${p.payload.result} · ${p.payload.mark === "ok" ? "✓ свеча подтверждает" : p.payload.mark === "bad" ? `✗ свеча: ${p.payload.candle}` : "не сверена"}`, "Итого"]} />
+        <ReferenceLine y={0} stroke="#3f3f46" />
+        <Line type="stepAfter" dataKey="cum" stroke="#a1a1aa" strokeWidth={1.2} dot={markDot} isAnimationActive={false} />
+      </LineChart></ResponsiveContainer></div>
+      <div className="flex items-center gap-2 mt-2">
+        <button data-testid="stats-candle-run" onClick={run} className="text-[11px] px-2 py-1 border border-zinc-700 hover:bg-zinc-800 transition-colors">Сверить сейчас</button>
+        <span className="text-[10px] text-zinc-500">Автоматически — раз в 1,5 минуты для новых сделок.</span>
+      </div>
+      {bad.map((h) => <div key={h.t} data-testid={`stats-candle-bad-${h.t}`} className="text-[11px] text-zinc-400 mt-1 flex gap-1 items-center"><CandleMark c={{ res: h.candle, agree: false, exact: h.exact }} /> {fmtTime(h.t)} {h.asset} {h.dir === "call" ? "▲" : "▼"}: бот — {h.result}, свеча — {h.candle}</div>)}
+    </Panel>
+  );
+}
+
 export default function StatsPage() {
   const [rows, setRows] = useState([]);
   const [sel, setSel] = useState(null);
   const [days, setDays] = useState(30);
   const [d, setD] = useState(null);
   useEffect(() => { api.get(`/stats/overview?days=${days}`).then((r) => { setRows(r.data); setSel((s) => s ?? r.data[0]?.id ?? null); }).catch(() => {}); }, [days]);
-  useEffect(() => { if (sel != null) api.get(`/stats/detail?channel_id=${encodeURIComponent(sel)}&days=${days}`).then((r) => setD(r.data)).catch(() => {}); }, [sel, days]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { if (sel != null) api.get(`/stats/detail?channel_id=${encodeURIComponent(sel)}&days=${days}`).then((r) => setD(r.data)).catch(() => {}); }, [sel, days, tick]);
   const m = d?.summary;
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
@@ -156,6 +192,7 @@ export default function StatsPage() {
           {d && (
             <>
               <Daily d={d} />
+              {d.checks && <CandleHistory d={d} onRun={() => setTimeout(() => setTick((x) => x + 1), 1500)} />}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><Hours d={d} /><Pairs d={d} /></div>
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4"><Series d={d} /><Accuracy d={d} /></div>
             </>

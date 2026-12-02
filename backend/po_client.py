@@ -67,7 +67,7 @@ class PocketManager:
             urls = [None] + [f"wss://{h}/socket.io/?EIO=4&transport=websocket" for h in (MIRRORS_DEMO if '"isDemo":1' in v.replace(" ", "") else MIRRORS_REAL)]
             for i, u in enumerate(urls):
                 try:
-                    c = PocketOptionAsync(v, url=u) if u else PocketOptionAsync(v)
+                    c = await asyncio.to_thread(PocketOptionAsync, v, url=u) if u else await asyncio.to_thread(PocketOptionAsync, v)
                     await asyncio.wait_for(c.wait_for_assets(timeout=40 if i == 0 else 20), 45 if i == 0 else 25)
                     break
                 except Exception as e:
