@@ -1,0 +1,20 @@
+{
+  "summary": "Tested the chart-snapshot guard for Telegram channels (/api/snap plus SnapButton dialog) and the own-signals rows in the Telegram panel (OwnChannelsList), backend and UI. Backend: 13/13 pytest pass. Covered: 401 without auth, 404 for an unknown channel or image, 422 for thresholds 29/96/0/100, 30 and 95 accepted, PUT persists to GET /api/snap and to settings.tg_channels, partial PUT keeps the other field, the image endpoint returns real PNG bytes, the learn job ends with a clear error in preview, the own real toggle persists, and PUT /telegram/channels without snap fields keeps them. UI: 6 camera buttons. The VIP ВЗЛОМЩИК dialog has the correct title, threshold 70% by default, a lessons block (8 minus / 8 plus) and 16 snapshot cells, all 16 images loaded through the authenticated blob, with плюс/минус labels. The guard switch shows a toast and persists. The slider changes the label and persists on commit through the keyboard. The camera icon turns text-sky-400 right after closing the dialog and after a reload. Learn shows 'ошибка — Pocket Option не подключён — снимки графика взять неоткуда' in red in snap-job, with no crash. Toggling the 'заранее' and real switches after a guard change does not overwrite snap_guard. The own-channel-real-9ae4650b toggle shows a toast, persists, and matches the own-real switch on /own. The expiry override controls are present. Everything was restored: guard OFF, threshold 70, channel real=true, candle_sync=true, own real=true. No trading signals were sent.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter42_snap_guard.py", "/app/test_reports/pytest/iter42.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "The gate lets trades through when it cannot check: snap.gate returns None if Pocket Option is disconnected or no candles come back, and snap_check returns None on a timeout or exception. In all these cases run_real opens the real trade without any check, and nothing is logged or saved on the signal. Consider saving snap={'skipped': reason} so the user can see the filter did not run.",
+    "snap_check sleeps until fire_at-9 s inside run_real, so the gate (LLM call of about 2–6 s) must fit in the remaining time. It is capped at fire_at-1, and on a timeout the trade proceeds unchecked. This is acceptable but worth keeping in mind for short lead times.",
+    "Learn job state (_jobs) is kept in memory, so a backend restart loses the job status. This is minor.",
+    "PNG files for snapshots and gate checks are never cleaned up from storage, so storage keeps growing. This is minor.",
+    "SnapButton uses the lesson text as the React key in the lessons list. Two identical lessons from the LLM would cause a duplicate-key warning. This is cosmetic."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter42_snap_guard.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. Only existing settings were toggled, and all were restored to their original values (snap guard OFF, threshold 70, own 9ae4650b real=true).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run with: pytest tests/test_iter42_snap_guard.py -n 0 (pytest.ini adds xdist). In preview, Pocket Option for the admin is disconnected, so learn always ends with stage 'ошибка' and a clear message. The gate (real trade skipped when p_loss > threshold) was not exercised end-to-end, because that needs a live PO connection and real signals. The Radix switch for 'заранее' needs force=True right after a dialog closes."
+}
