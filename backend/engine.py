@@ -453,6 +453,18 @@ async def _vol_until(ctx: dict, p: dict):
         return None
 
 
+async def snap_check(uid: str, ch: dict, p: dict):
+    import snap
+    if p.get("fire_at"):
+        await asyncio.sleep(max(0.0, p["fire_at"] - 9 - time.time()))
+    lim = (p["fire_at"] - time.time() - 1) if p.get("fire_at") else 12
+    try:
+        return await asyncio.wait_for(snap.gate(uid, ch, p), max(1.0, lim))
+    except Exception as e:
+        log.info("snap gate: %s", type(e).__name__)
+        return None
+
+
 async def fire_wait(p: dict) -> None:
     if p.get("fire_at"):
         await asyncio.sleep(max(0.0, p["fire_at"] - time.time()))
@@ -856,6 +868,14 @@ async def run_real(ctx: dict, p: dict, s: dict):
     balance = await po.balance()
     if not await gate_branch(p):
         return "Pocket Option: ветка плана не сработала"
+    ch = ctx.get("ch")
+    if ch and ch.get("snap_guard") and not p.get("gate_id"):
+        g = await snap_check(uid, ch, p)
+        if g:
+            await set_signal(ctx["sig_id"], snap=g)
+            thr = int(ch.get("snap_threshold") or 70)
+            if g["p_loss"] > thr:
+                return f"Снимок графика: вероятность проигрыша {g['p_loss']}% > {thr}% — реальная сделка не открыта ({g['why']})"
     step = acc.get("mg_step", 0) if acc else s.get("real_mg_step", 0)
     if p.get("overlap"):
         amount = await overlap_amount(uid, p, "pocket", None, balance)

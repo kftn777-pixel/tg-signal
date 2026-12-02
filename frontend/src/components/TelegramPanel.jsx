@@ -13,6 +13,8 @@ import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { ChannelAI } from "@/components/ChannelAI";
 import { ExpiryOverride } from "@/components/ExpiryOverride";
+import { SnapButton } from "@/components/SnapButton";
+import { OwnChannelsList } from "@/components/OwnChannelsList";
 
 function KeysForm({ settings, f, setF }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -262,6 +264,7 @@ function ChannelManager({ selected, refresh }) {
                 onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, candle_sync: v } : x)), v ? "Чтение заранее включено" : "Чтение заранее выключено")} />
               заранее
             </label>
+            <SnapButton c={c} />
             <ExpiryOverride c={c} onSave={(patch, msg) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), msg)} />
             <AnalyzeButton c={c} onApply={(mode) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: mode } : x)), "Режим применён")} />
             <Switch data-testid={`tg-channel-real-${c.id}`} checked={c.real !== false} className="scale-75 data-[state=checked]:bg-[#00E676]"
@@ -276,6 +279,7 @@ function ChannelManager({ selected, refresh }) {
         <Input data-testid="tg-channel-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@channel или t.me/..." />
         <Button data-testid="tg-channel-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>
       </div>
+      <OwnChannelsList />
       {dialogs === null ? (
         <Button data-testid="tg-load-dialogs-btn" onClick={async () => { const r = await call(() => api.get("/telegram/dialogs")); if (r) setDialogs(r); }} className={btnGhost}>
           <RefreshCw size={13} className="mr-1" /> Выбрать из моих каналов

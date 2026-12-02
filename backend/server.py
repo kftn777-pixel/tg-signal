@@ -119,6 +119,8 @@ class ChannelItem(BaseModel):
     candle_sync: Optional[bool] = None
     exp_override: Optional[bool] = None
     exp_override_s: Optional[int] = Field(None, ge=5, le=14400)
+    snap_guard: Optional[bool] = None
+    snap_threshold: Optional[int] = Field(None, ge=30, le=95)
 
 
 class ChannelsIn(BaseModel):
@@ -728,6 +730,8 @@ import recon  # noqa: E402
 app.include_router(recon.router)
 import owncorr  # noqa: E402
 app.include_router(owncorr.router)
+import snap  # noqa: E402
+app.include_router(snap.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
                    allow_origins=os.environ["CORS_ORIGINS"].split(","),
