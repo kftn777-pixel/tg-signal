@@ -211,6 +211,37 @@ async def del_image(sid: str, iid: str, u: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+class OwnChIn(BaseModel):
+    mult: Optional[float] = Field(None, gt=0, le=20)
+    priority: Optional[str] = Field(None, pattern="^(|signal|manual)$")
+    schedule: Optional[str] = Field(None, pattern="^(always|auto|custom)$")
+    hours: Optional[List[int]] = None
+    exp_override: Optional[bool] = None
+    exp_override_s: Optional[int] = Field(None, ge=5, le=14400)
+
+
+@router.get("/channels")
+async def own_channels(u: dict = Depends(get_current_user)):
+    return (await get_settings(_uid(u))).get("own_channels", [])
+
+
+@router.put("/channels/{sid}")
+async def own_channel_set(sid: str, body: OwnChIn, u: dict = Depends(get_current_user)):
+    """Same trading settings as Telegram channels (multiplier, priority, schedule, own expiry)."""
+    uid = _uid(u)
+    d = await _mine(uid, sid)
+    s = await get_settings(uid)
+    if not any(c["id"] == _cid(sid) for c in s.get("own_channels", [])):
+        await _sync_channel(uid, d)
+        s = await get_settings(uid)
+    chs = s.get("own_channels", [])
+    for c in chs:
+        if c["id"] == _cid(sid):
+            c.update(body.model_dump(exclude_unset=True))
+    await update_settings(uid, {"own_channels": chs})
+    return next(c for c in chs if c["id"] == _cid(sid))
+
+
 @router.get("/signals/{sid}/images/{iid}")
 async def image(sid: str, iid: str, u: dict = Depends(get_current_user)):
     d = await _mine(_uid(u), sid)

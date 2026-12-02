@@ -155,7 +155,7 @@ async def _snap_trade(uid: str, po, t: dict) -> dict | None:
     return doc
 
 
-async def learn(uid: str, cid: int) -> None:
+async def learn(uid: str, cid) -> None:
     from hub import po_for
     job = _jobs[(uid, cid)]
     try:
@@ -227,16 +227,20 @@ class CfgIn(BaseModel):
     threshold: int | None = Field(None, ge=30, le=95)
 
 
+def _key(cid: str):
+    return int(cid) if cid.lstrip("-").isdigit() else cid
+
+
 def _ch(s, cid):
-    c = next((c for c in s["tg_channels"] if c["id"] == cid), None)
+    c = next((c for c in s["tg_channels"] + s.get("own_channels", []) if c["id"] == cid), None)
     if not c:
         raise HTTPException(404, "Канал не найден")
     return c
 
 
 @router.get("/{cid}")
-async def view(cid: int, u: dict = Depends(get_current_user)):
-    uid = u["user_id"]
+async def view(cid: str, u: dict = Depends(get_current_user)):
+    uid, cid = u["user_id"], _key(cid)
     ch = _ch(await get_settings(uid), cid)
     mem = await db.ch_snap.find_one({"user_id": uid, "channel_id": cid}, {"_id": 0}) or {}
     snaps = await db.snaps.find({"user_id": uid, "channel_id": cid}, {"_id": 0, "path": 0}).sort("opened_at", -1).to_list(16)
@@ -250,20 +254,20 @@ async def view(cid: int, u: dict = Depends(get_current_user)):
 
 
 @router.put("/{cid}")
-async def set_cfg(cid: int, body: CfgIn, u: dict = Depends(get_current_user)):
-    s = await get_settings(u["user_id"])
+async def set_cfg(cid: str, body: CfgIn, u: dict = Depends(get_current_user)):
+    s, cid = await get_settings(u["user_id"]), _key(cid)
     ch = _ch(s, cid)
     if body.on is not None:
         ch["snap_guard"] = body.on
     if body.threshold is not None:
         ch["snap_threshold"] = body.threshold
-    await update_settings(u["user_id"], {"tg_channels": s["tg_channels"]})
+    await update_settings(u["user_id"], {"tg_channels": s["tg_channels"], "own_channels": s.get("own_channels", [])})
     return _cfg(ch)
 
 
 @router.post("/{cid}/learn")
-async def learn_ep(cid: int, u: dict = Depends(get_current_user)):
-    uid = u["user_id"]
+async def learn_ep(cid: str, u: dict = Depends(get_current_user)):
+    uid, cid = u["user_id"], _key(cid)
     _ch(await get_settings(uid), cid)
     j = _jobs.get((uid, cid))
     if j and not j.get("done"):
@@ -274,7 +278,8 @@ async def learn_ep(cid: int, u: dict = Depends(get_current_user)):
 
 
 @router.get("/{cid}/image/{sid}")
-async def image(cid: int, sid: str, u: dict = Depends(get_current_user)):
+async def image(cid: str, sid: str, u: dict = Depends(get_current_user)):
+    cid = _key(cid)
     d = await db.snaps.find_one({"user_id": u["user_id"], "channel_id": cid, "id": sid}, {"_id": 0, "path": 1})
     if not d:
         g = await db.signals.find_one({"user_id": u["user_id"], "channel_id": cid, "id": sid}, {"_id": 0, "snap": 1})

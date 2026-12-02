@@ -213,3 +213,6 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## 2026-12-02 — Снимки графика для каналов + свои сигналы в списке каналов
 - `backend/snap.py` (/api/snap): снимок PO одной картинкой (matplotlib: свечи+BB20/2, Stoch 14/3/3, RSI14, линия входа, стрелка), хранение в Object Storage (db.snaps). «Изучить проигрышные сделки»: до 8 минусов + 8 плюсов канала → gpt-5.4 vision → уроки (db.ch_snap). Фильтр `snap_guard` + `snap_threshold` (30–95, по умолчанию 70): в run_real перед ставкой снимок → gpt-5.4-mini оценивает p_loss; если выше порога — реальная сделка не открывается (виртуальная идёт), решение в signal.snap. Для веток плана на закрытии свечи фильтр не применяется (нет времени).
 - UI: камера `SnapButton.jsx` в строке канала; `OwnChannelsList.jsx` — свои сигналы в панели Telegram с переключателем PO (real). Testing agent iteration_42: 100%.
+
+## 2026-12-02 — Свои сигналы: те же настройки торговли, что у каналов
+- `PUT /api/own/channels/{sid}` (mult, priority, schedule/hours, exp_override/exp_override_s), `GET /api/own/channels`; /api/snap/{cid} принимает и id «own:…». UI `OwnChannelsList.jsx` в панели Telegram: множитель, приоритет, расписание, фильтр по снимкам, своя экспирация, PO. MultInput вынесен в `MultInput.jsx`.
