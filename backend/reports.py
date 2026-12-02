@@ -100,6 +100,8 @@ async def report_loop() -> None:
     while True:
         try:
             await tick()
+            from sessrep import tick as session_tick
+            await session_tick()
         except Exception as e:
             log.warning("report loop: %s", e)
         await asyncio.sleep(60)

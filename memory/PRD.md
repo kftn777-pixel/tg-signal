@@ -216,3 +216,6 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 
 ## 2026-12-02 — Свои сигналы: те же настройки торговли, что у каналов
 - `PUT /api/own/channels/{sid}` (mult, priority, schedule/hours, exp_override/exp_override_s), `GET /api/own/channels`; /api/snap/{cid} принимает и id «own:…». UI `OwnChannelsList.jsx` в панели Telegram: множитель, приоритет, расписание, фильтр по снимкам, своя экспирация, PO. MultInput вынесен в `MultInput.jsx`.
+
+## 2026-12-02 — Разбор сессии Goodtrade в Telegram
+- `backend/sessrep.py`: сессия = сообщения канала с паузами ≤40 мин; конец — «закончим/на сегодня всё» (+3 мин) или 40 мин тишины. Автоотправка (из report_loop, раз в минуту, дедуп `db.session_reports`): разбор каждой сделки (свеча PO open→close, отчёт трейдера, наш вход/сдвиг/счёт/P&L или причина пропуска) + итог сессии. Настройка `session_report`. API: GET /api/recon/session/{cid}, POST /api/recon/session/{cid}/send. UI: `recon/SessionReport.jsx` на странице «Сверка». Только каналы с «Goodtrade» в названии.

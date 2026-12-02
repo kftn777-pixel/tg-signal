@@ -82,6 +82,7 @@ class SettingsIn(BaseModel):
     daily_report: Optional[bool] = None
     report_hour: Optional[int] = Field(None, ge=0, le=23)
     recon_report: Optional[bool] = None
+    session_report: Optional[bool] = None
     default_expiry: Optional[int] = Field(None, ge=5)
     priority: Optional[str] = Field(None, pattern="^(signal|manual)$")
     manual_stop_losses: Optional[int] = Field(None, ge=0, le=20)
@@ -728,6 +729,8 @@ import ytext  # noqa: E402
 app.include_router(ytext.router)
 import recon  # noqa: E402
 app.include_router(recon.router)
+import sessrep  # noqa: E402
+app.include_router(sessrep.router)
 import owncorr  # noqa: E402
 app.include_router(owncorr.router)
 import snap  # noqa: E402
