@@ -1,4 +1,5 @@
 import asyncio
+import time
 import logging
 from BinaryOptionsToolsV2.pocketoption import PocketOptionAsync
 
@@ -41,6 +42,10 @@ def fix_ssid(raw: str) -> str:
     raise ValueError("SSID повреждён при копировании (не разбирается как JSON) — скопируйте сообщение 42[\"auth\",…] заново целиком через «Copy message»")
 
 
+_FAIL: dict = {}
+FAIL_BACKOFF = 15 * 60
+
+
 class PocketManager:
     def __init__(self):
         self.client = None
@@ -59,6 +64,10 @@ class PocketManager:
         return self.client is not None
 
     async def connect(self, ssid: str, account: str) -> None:
+        key = hash(ssid)
+        f = _FAIL.get(key)
+        if f and time.time() - f[0] < FAIL_BACKOFF:
+            raise RuntimeError(f"{f[1]} (повтор с этим SSID через {int((FAIL_BACKOFF - time.time() + f[0]) // 60) + 1} мин — подключение Pocket Option подвешивает сервер на ~10 с)")
         await self.disconnect()
         self.connecting, self.error = True, None
         c = None
@@ -85,9 +94,11 @@ class PocketManager:
             if bal < 0:
                 raise RuntimeError("Сессия не авторизована (баланс недоступен). Проверьте SSID.")
             self.client, self.account, self.is_demo = c, account, c.is_demo()
+            _FAIL.pop(key, None)
             await self._ev("info", f"Pocket Option подключён ({account}, баланс {bal})")
         except Exception as e:
             self.error = str(e) or type(e).__name__
+            _FAIL[key] = (time.time(), self.error[:160])
             await self._ev("error", f"Pocket Option: не удалось подключиться ({account})", self.error)
             if c:
                 try:

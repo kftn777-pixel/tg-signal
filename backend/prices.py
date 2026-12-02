@@ -1,4 +1,7 @@
+import asyncio
 import logging
+import time
+
 import httpx
 
 log = logging.getLogger("prices")
@@ -81,3 +84,72 @@ async def get_payout(po, po_asset: str, default: int) -> int:
         except Exception:
             pass
     return default
+
+
+STALE_PAYOUT = 70
+PAY_TTL = 600
+_PAY: dict = {}
+
+
+def po_all(uid: str) -> list:
+    """Every Pocket Option connection of the user that is up right now: main, REAL candle feed, bound accounts."""
+    from hub import po_for
+    import poaccounts
+    import recon
+    out = [po_for(uid), recon._real.get(uid)] + [m for (u, _), m in poaccounts._mgr.items() if u == uid]
+    seen, res = set(), []
+    for m in out:
+        if m and m.connected and id(m) not in seen:
+            seen.add(id(m))
+            res.append(m)
+    return sorted(res, key=lambda m: m.account != "real")
+
+
+def _src(m) -> str:
+    return "pocket-real" if m.account == "real" else "pocket-demo"
+
+
+async def live_price(uid: str, po_asset: str):
+    for m in po_all(uid):
+        try:
+            p = await m.last_price(po_asset)
+            if p:
+                return p, _src(m)
+        except Exception as e:
+            log.info("PO price %s: %s", po_asset, e)
+    return None, None
+
+
+async def payout_now(uid: str, po_asset: str):
+    """Live payout from any connected PO account; last known if ≤10 min old; otherwise stale → 70%."""
+    for m in po_all(uid):
+        try:
+            p = await asyncio.wait_for(m.payout(po_asset), 6)
+            if p:
+                _PAY[po_asset] = (int(p), time.time(), _src(m))
+                return int(p), _src(m)
+        except Exception:
+            pass
+    c = _PAY.get(po_asset)
+    if c and time.time() - c[1] <= PAY_TTL:
+        return c[0], f"{c[2]} ({int((time.time() - c[1]) // 60)} мин назад)"
+    return STALE_PAYOUT, "выплата устарела → 70%"
+
+
+async def history_close(uid: str, po_asset: str, start: int, expiry: int):
+    """Open/close of the trade window from PO candle history (live PO if any, else saved candles)."""
+    import recon
+    from db import db
+    t1 = start + max(60, expiry) - 60
+    pos = po_all(uid)
+    if pos:
+        try:
+            cs = await recon.candles(pos[0], po_asset, start, t1)
+            res = recon.candle_result(cs, "call", start, expiry)
+            if res[1] is not None:
+                return res[1], res[2], f"свечи {_src(pos[0])}"
+        except Exception as e:
+            log.info("history close %s: %s", po_asset, e)
+    cs = {c["ts"]: (c["o"], c["c"]) async for c in db.po_candles.find({"asset": po_asset, "ts": {"$gte": start, "$lte": t1}}, {"_id": 0})}
+    res = recon.candle_result(cs, "call", start, expiry)
+    return (res[1], res[2], "сохранённые свечи PO") if res[1] is not None else (None, None, None)

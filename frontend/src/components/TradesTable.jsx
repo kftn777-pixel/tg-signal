@@ -25,7 +25,7 @@ function Row({ t }) {
       <td className={`px-3 py-2 text-right ${t.profit == null ? "text-zinc-500" : pos ? "text-[#00E676]" : "text-[#FF3B30]"}`}>
         {t.profit == null ? "—" : `${pos ? "+" : ""}${fmt(t.profit)}`}
       </td>
-      <td className="px-3 py-2 text-[10px] text-zinc-500 max-w-[220px] truncate" title={t.error || t.price_source || ""}>{t.error || (t.price_source ? `цена: ${t.price_source}` : "")}</td>
+      <td className="px-3 py-2 text-[10px] text-zinc-500 max-w-[220px] truncate" title={t.error || [t.price_source && `цена: ${t.price_source}`, t.payout_source && `выплата ${t.payout}%: ${t.payout_source}`].filter(Boolean).join(" · ")}>{t.error || [t.price_source && `цена: ${t.price_source}`, t.payout_source && `выплата ${t.payout}%`].filter(Boolean).join(" · ")}</td>
     </tr>
   );
 }

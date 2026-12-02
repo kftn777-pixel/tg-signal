@@ -726,19 +726,47 @@ async def wait_source_trades(uid: str, p: dict, kind: str) -> None:
         await asyncio.sleep(1)
 
 
+async def virtual_close(uid: str, p: dict, t_open: float, open_p, src):
+    """Close by whatever is available now: live PO (demo/real) price if the trade opened on PO price,
+    else the PO candle history of the trade window (live feed or saved candles), else the market price."""
+    if src and src.startswith("pocket"):
+        close_p, _ = await prices.live_price(uid, p["po_asset"])
+        if close_p is not None:
+            return open_p, close_p, src
+    sec = t_open % 60
+    start = int(t_open - sec) if sec <= 30 else int(t_open - sec + 60)
+    end = start + max(60, p["expiry_seconds"])
+    for wait in (max(0.0, end - time.time() + 3), 60, 240):
+        await asyncio.sleep(wait)
+        ho, hc, hsrc = await prices.history_close(uid, p["po_asset"], start, p["expiry_seconds"])
+        if ho is not None:
+            return ho, hc, hsrc
+        if src and src != "история свечей PO" and not src.startswith("pocket"):
+            try:
+                close_p, _ = await prices.market_price(p["asset"])
+                if close_p is not None and open_p is not None:
+                    return open_p, close_p, src
+            except Exception:
+                pass
+    return open_p, None, src
+
+
 async def run_virtual(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
-    po = po_for(uid)
     ctx["vol"] = await _vol_until(ctx, p)
     if not await gate_branch(p):
         return None
     if p.get("overlap"):
         await wait_source_trades(uid, p, "virtual")
     await fire_wait(p)
-    open_p, src = await prices.get_price(po, p["po_asset"], p["asset"])
+    t_open = time.time()
+    open_p, src = await prices.live_price(uid, p["po_asset"])
     if open_p is None:
-        return f"Виртуально: нет цены для {p['asset']}"
-    payout = await prices.get_payout(po, p["po_asset"], s["virtual_payout"])
+        try:
+            open_p, src = await prices.market_price(p["asset"])
+        except Exception:
+            open_p, src = None, "история свечей PO"
+    payout, pay_src = await prices.payout_now(uid, p["po_asset"])
     trades = []
     for st in STRATEGIES:
         acc = await db.virtual_accounts.find_one({"user_id": uid, "strategy": st}, {"_id": 0})
@@ -750,16 +778,16 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
             continue
         th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], st)
         t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st == "martingale" else None),
-             "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
+             "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "payout_source": pay_src, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
         await db.trades.insert_one(dict(t))
         trades.append(t)
     if not trades:
         return "Виртуально: нет исходных ставок для перекрытия" if p.get("overlap") else None
     await asyncio.sleep(p["expiry_seconds"])
-    close_p, _ = await prices.get_price(po, p["po_asset"], p["asset"])
+    open_p, close_p, src = await virtual_close(uid, p, t_open, open_p, src)
     for t in trades:
         if close_p is None:
-            await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "closed_at": iso()}})
+            await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "closed_at": iso(), "error": "нет цены закрытия: Pocket Option не подключён и свечей в истории нет"}})
             continue
         res = outcome(t["direction"], open_p, close_p)
         profit = round(t["amount"] * payout / 100, 2) if res == "win" else (-t["amount"] if res == "loss" else 0.0)
@@ -772,7 +800,7 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
         acc = await db.virtual_accounts.find_one_and_update(
             {"user_id": uid, "strategy": t["strategy"]}, upd, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
         await db.trades.update_one({"id": t["id"]}, {"$set": {
-            "close_price": close_p, "status": "closed", "result": res, "profit": profit,
+            "open_price": open_p, "close_price": close_p, "price_source": src, "status": "closed", "result": res, "profit": profit,
             "balance_after": round(acc["balance"], 2), "closed_at": iso()}})
     return None
 

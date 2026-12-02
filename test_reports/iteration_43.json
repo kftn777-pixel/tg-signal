@@ -1,0 +1,55 @@
+{
+  "summary": "Iter43 tested: (A) Goodtrade session report on /recon, (B) /resources monitor + VPS recommendation, the 'Сигнал заранее' (signal in advance) switch on the special project and on YouTube channels, (D) candle check API + stats panel, and the DevTools unnamed form-field fix. Backend pytest: 21/21 pass. In the first run 2 tests failed because of my test payloads: special PUT is a full replace, and YT PUT needs url. I fixed the test file and re-ran them. Every UI flow requested works. The biggest finding is not in the new features: the resource monitor itself shows the server event loop freezing for about 11 s at a time, often. RCA below.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "background (po_client.PocketManager.connect → PocketOptionAsync.__init__ in asyncio.to_thread)", "issue": "The asyncio loop freezes for about 11 s, many times an hour. /api/resources/stalls shows 11071 ms and 11124 ms at 16:10:45 and 16:10:57. The 1h lag chart has about 10 spikes of 11-12 s. recommend: lag_p95 = 11236 ms. The watchdog stack shows the native PocketOptionAsync constructor holding the GIL in a worker thread. Callers include recon.candle_po from the new candlecheck.loop (every 90 s) and the other reconnect paths. Yahoo/YT requests time out during the freezes. For a trading bot this delays entries by up to 11 s.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "/api/resources/recommend notes", "issue": "The VPS note says the 11 s loop lag needs 'a ≥3.5 GHz core / dedicated vCPU'. The real cause is GIL contention from the PO client constructor, not CPU: CPU p95 is 0.61 of 2 cores. A faster VPS will not fix it. Consider excluding stalls caused by known blocking calls, or naming the cause."},
+      {"endpoint": "PUT /api/youtube/channels", "issue": "Takes about 3 s (yt_monitor.sync), and the UI only updates the switch after PUT plus a GET reload. All yt-* switches, including the new yt-ahead, lag 3-6 s with no optimistic update, so a user may click twice."},
+      {"endpoint": "backend.err.log 16:01:47", "issue": "There was an earlier 'TypeError: int object is not subscriptable' at candlecheck.py:60 on /api/candle-check/run. It happened before my run. The current code returns 200, so it looks already fixed (hot reload)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Dashboard CandleMark", "issue": "Could not check live: 0 trade-candle-*/signal-candle-* marks. The latest 100 trades from /api/trades have no candle_check. Only 15 older virtual trades are checked, and nothing new gets checked because PO is not connected, which is expected in preview. CandleMark rendering was only code-reviewed.", "affected_selectors": ["[data-testid^=trade-candle-]", "[data-testid^=signal-candle-]"]}
+    ],
+    "design_issues": [
+      {"screen": "Stats → stats-candle", "issues": ["For a moment right after switching channel, the KPIs mix the previous and the new channel (read 'Сверено 0/535' with 'Подтверждено 5'). They settle to 5/15 within about 1 s. Cosmetic."]}
+    ]
+  },
+  "passed_tests": [
+    "GET /api/recon/session/-1003659359280 → 3 parts, '#1 ' lines + '🧾 Итог сессии' in the last part; channels = Goodtrade only; unknown cid → 404 (GET and POST /send; send was NOT done for a real channel)",
+    "PUT /api/settings session_report false → GET false, preview enabled=false; restored to true",
+    "/api/resources/now|history(1/6/24/168)|recommend|stalls → 200 for admin, 403 for a new TEST_ non-admin user",
+    "Special: own TEST_ project: audio with ahead off → 400; PUT ahead=true → GET ahead true; audio tiny file → {text:''}; project deleted",
+    "YT candle_sync persists via PUT/GET and was restored",
+    "POST /api/candle-check/run → {checked:0, src:'cache', note}; summary → virtual {15,15,100%}; stats/detail GT 7d: history 15 with valid marks, checks {5,5,15,40.0}",
+    "UI /recon: session-report panel, channel select = ['GOODTRADE СИГНАЛЫ'], switch toggles (PUT 200, state changes, toast) and was restored, preview shows #1..+Итог, button changes to 'Скрыть'",
+    "UI /resources via nav-resources: 8 res-now cards with values, 4 charts with svg, range buttons fire history?hours=1/6/24/168, res-stalls has 2 items, res-vps with 5 vps-* cards + notes",
+    "UI /stats: stats-ch--1003659359280 → stats-candle KPIs 5/15, 5, 0, 40,0%, chart with dots, stats-candle-run → 200 + toast",
+    "UI /special: special-ahead toggle + special-save → PUT response ahead=true, GET ahead true; toggled back and saved (ahead=false)",
+    "Dashboard: 0 input/select/textarea without id and name; equity charts render; no page errors"
+  ],
+  "test_report_links": ["/app/backend/tests/test_iter43_session_resmon_candle.py", "/app/test_reports/pytest/iter43.xml"],
+  "action_items": [
+    "HIGH: Stop the 11 s event-loop freezes caused by PocketOptionAsync construction. Options: create the client in a separate process; back off much longer (e.g. 30-60 min) after a failed connect with an invalid SSID; do not let candlecheck.loop/recon.candle_po start reconnects; serialize connect attempts across callers.",
+    "Make the VPS note about loop lag honest: when stalls point to the asynchronous.py __init__ of the PO lib, say so instead of recommending a faster CPU.",
+    "Optional: update YT switches optimistically (setList locally before PUT) so yt-ahead and the others react at once."
+  ],
+  "critical_code_review_comments": [
+    "sessrep.tick inserts into session_reports before build/send. If build or send throws, the report is marked as sent and never retried.",
+    "sessrep.last_session(force=True) on GET preview runs recon.compute, about 1-8 s. That is fine, but the preview button has no loading state.",
+    "candlecheck: when PO is not connected, trades with no cached candle are skipped forever (continue). They never get a '·?' mark, so on preview/offline the dashboard shows no marks.",
+    "special.py PUT /projects/{pid} is a full replace with model defaults. A partial body like {ahead:true} gives 422, which at least prevents silent resets. Note this for API clients.",
+    "resmon.history loads up to 200k docs into memory for 168h (about 40k samples per host). Fine now, but consider a $group aggregation."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter43_session_resmon_candle.py"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "100% of reachable flows; dashboard CandleMark not verifiable (no checked trades in the latest 100)"},
+  "seed_data_creation": "Created and deleted a TEST_iter43_ahead special project. Registered a test_iter43_*@example.com non-admin user for the 403 checks. Toggled and restored session_report, Rolan YT candle_sync and the Rolan special project ahead. Originals were None (unset), now explicit true/false/false; the effective values are unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PO is not connected in preview, so candle check uses src='cache'. Never POST /api/recon/session/{real cid}/send (real Telegram). Special PUT needs a full ProjectIn body, so use your own TEST_ project. YT PUT needs the full channel objects (url is required). Editing files in /app/backend/tests triggers a uvicorn reload and clears the in-memory STALLS list.",
+  "rca of the issue": "11 s loop freezes. The resmon watchdog reports 'поток-сосед занял процессор: asynchronous.py:459 __init__', and the log trace is po_client.py:70 connect <- recon.py:53 candle_po <- candlecheck.py:43 check_user. PocketOptionAsync(ssid) is a native (Rust/pyo3) constructor that holds the GIL for about 11 s while it fails to connect with an invalid SSID. asyncio.to_thread does not help, because the GIL starves the main loop. It recurs because several paths keep retrying the connect (candle check every 90 s via recon.candle_po with a 10-min err_at backoff per user, server.py:789 auto-reconnect, poaccounts, watch). Reproduce: open /resources and look at res-stalls and the lag chart, or tail backend.err.log for 'server loop blocked'. Fix: run the PO client constructor outside the main process, or use a long global backoff after an SSID failure."
+}

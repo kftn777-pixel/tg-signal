@@ -236,7 +236,10 @@ def recommend_from(rows: list) -> dict:
     mbps = max(100, math.ceil(_pct(net, 0.99) or 0) * 3)
     po = [r.get("po_ms") for r in rows if r.get("po_ms")]
     notes = []
-    if l95 > 50:
+    po_st = sum(any("po_client" in x or "asynchronous.py" in x for x in st["stack"] + [st["where"]]) for st in STALLS)
+    if po_st:
+        notes.append(f"{po_st} из {len(STALLS)} замираний сервера — подключение к Pocket Option с устаревшим SSID (библиотека PO держит процессор ~10 с). Это не лечится мощнее VPS: обновите SSID; повторные попытки теперь не чаще раза в 15 мин")
+    if l95 > 50 and po_st < len(STALLS):
         notes.append(f"Задержка цикла сервера p95 {round(l95)} мс (пик {round(lmax)} мс) — нужна высокая частота ядра (≥3.5 ГГц), выделенные vCPU, не «shared»")
     if c95 > 0.8 * (rows[-1]["cpu_limit"] or 1):
         notes.append("CPU сейчас почти упирается в лимит — именно это даёт лаги при бэктестах и разборе кадров")
