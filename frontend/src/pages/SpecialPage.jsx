@@ -15,6 +15,7 @@ import ReverseAnalysis from "@/components/special/ReverseAnalysis";
 import { Shuffle } from "lucide-react";
 import { Panel, btnGhost, btnPrimary, inputCls } from "@/components/kit";
 import { api, call } from "@/lib/api";
+import { FocusButton } from "@/components/FocusButton";
 
 const ytId = (url) => (url || "").match(/(?:v=|youtu\.be\/|\/live\/|embed\/)([\w-]{11})/)?.[1];
 
@@ -152,6 +153,7 @@ export default function SpecialPage() {
                     <div className="font-semibold truncate">{x.name}</div>
                     <div className="font-mono text-[10px] text-zinc-500">{x.account === "real" ? "REAL" : "DEMO"} · {x.enabled ? "вкл" : "выкл"}</div>
                   </button>
+                  <span className="self-center px-1"><FocusButton id={`proj:${x.id}`} title={`Спецпроект: ${x.name}`} /></span>
                   <button data-testid={`special-item-delete-${x.id}`} title="Удалить проект" onClick={() => del(x)}
                     className="px-2 text-zinc-500 hover:text-[#FF3B30] hover:bg-red-500/10 transition-colors"><Trash2 size={13} /></button>
                 </div>

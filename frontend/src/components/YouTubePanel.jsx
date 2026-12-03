@@ -11,6 +11,7 @@ import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { DialectDialog } from "@/components/DialectDialog";
 import { PhrasesDialog } from "@/components/YtPhrases";
+import { FocusButton } from "@/components/FocusButton";
 
 export const LANGS = [["auto", "язык: авто"], ["ru-RU", "Русский"], ["en-US", "English"], ["uk-UA", "Українська"], ["es-ES", "Español"], ["pt-BR", "Português"], ["hi-IN", "हिन्दी"]];
 export const autoLang = (c) => (c?.lang && c.lang !== "auto" ? c.lang : c?.lang_auto || "ru-RU");
@@ -69,6 +70,7 @@ function Row({ c, save, list, tgChannels, settings }) {
         <label className="flex items-center gap-1">голос <Switch data-testid={`yt-voice-${c.id}`} checked={!!c.voice} onCheckedChange={(v) => upd({ voice: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
         <label className="flex items-center gap-1" title="Бот смотрит на экран трейдера через вкладку «Слушать эфир» и открывает сделку только когда трейдер её открыл. Голос/чат при этом заранее готовят пару">видео <Switch data-testid={`yt-video-${c.id}`} checked={!!c.video} onCheckedChange={(v) => upd({ video: v })} className="scale-75 data-[state=checked]:bg-sky-500" /></label>
         <label className="flex items-center gap-1" title="Трейдер заранее называет время, направление и экспирацию (голосом, в чате или на экране) — бот готовит пару ровно к этой минуте; сделка всё равно открывается только когда трейдер открыл её на экране">заранее <Switch data-testid={`yt-ahead-${c.id}`} checked={!!c.candle_sync} onCheckedChange={(v) => upd({ candle_sync: v })} className="scale-75 data-[state=checked]:bg-violet-500" /></label>
+        <FocusButton id={c.id} title={c.title || c.id} />
         <PrioritySelect testId={`yt-priority-${c.id}`} value={c.priority} onChange={(v) => upd({ priority: v })} />
         <label className="flex items-center gap-0.5">×<input data-testid={`yt-mult-${c.id}`} defaultValue={c.mult ?? 1}
           onBlur={(e) => { const n = Number(e.target.value.replace(",", ".")); if (n > 0 && n <= 20 && n !== c.mult) upd({ mult: n }); }}

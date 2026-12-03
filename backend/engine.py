@@ -131,6 +131,8 @@ async def attach_report(uid: str, sig: dict, rep: dict, s: dict):
 
 
 async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, extra: dict = None) -> dict:
+    if await __import__("focus").blocks(uid, chat_id):
+        return {"status": "ignored", "channel_id": chat_id, "note": "Фокус на другом канале — сигнал не принимается"}
     s = await get_settings(uid)
     ch = channel_meta(s, chat_id)
     s = effective(s, ch)
@@ -552,6 +554,8 @@ CROSS_DEDUPE = 8
 
 
 async def process_voice(uid: str, cid: str, det: dict, ts: float, transcript: str, force: bool = False, origin: str = "voice", more: dict = None) -> list:
+    if await __import__("focus").blocks(uid, cid):
+        return []
     s = await get_settings(uid)
     ch = channel_meta(s, cid)
     if not ch or not (ch.get(origin) or force):

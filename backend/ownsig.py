@@ -513,8 +513,13 @@ async def scan_loop() -> None:
                 trained.setdefault(d["user_id"], []).append(d)
                 if d.get("active"):
                     by.setdefault(d["user_id"], []).append(d)
-            await nightly(trained)
+            foc = await __import__("focus").focused_uids()
+            await nightly({u: v for u, v in trained.items() if u not in foc})
             for uid, sigs in by.items():
+                if uid in foc:
+                    sigs = [d for d in sigs if _cid(d["id"]) == foc[uid]["id"]]
+                    if not sigs:
+                        continue
                 try:
                     await scan_user(uid, sigs)
                 except Exception as e:

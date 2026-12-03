@@ -735,6 +735,8 @@ app.include_router(recon.router)
 import sessrep  # noqa: E402
 import resmon  # noqa: E402
 import candlecheck  # noqa: E402
+import focus  # noqa: E402
+app.include_router(focus.router)
 app.include_router(candlecheck.router)
 app.include_router(resmon.router)
 app.include_router(sessrep.router)

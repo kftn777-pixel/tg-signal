@@ -132,7 +132,7 @@ async def send(uid: str, cid: int, parts: list) -> None:
 
 async def tick() -> None:
     from hub import tg_for
-    async for s in db.settings.find({"session_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}}, {"_id": 1}):
+    async for s in db.settings.find({"session_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}, "focus": {"$exists": False}}, {"_id": 1}):
         uid = s["_id"]
         if not tg_for(uid).authorized:
             continue

@@ -70,7 +70,7 @@ async def build_mismatch_report(uid: str, day_start_iso: str, tz: str = "Europe/
 
 
 async def tick() -> None:
-    async for s in db.settings.find({"daily_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}}):
+    async for s in db.settings.find({"daily_report": {"$ne": False}, "tg_session": {"$nin": ["", None]}, "focus": {"$exists": False}}):
         uid = s["_id"]
         s = {**DEFAULT_SETTINGS, **s}
         local = datetime.now(ZoneInfo(s["signal_tz"]))

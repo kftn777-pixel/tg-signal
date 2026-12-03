@@ -87,7 +87,8 @@ async def loop() -> None:
         await asyncio.sleep(90)
         try:
             for uid in await db.trades.distinct("user_id", {"opened_at": {"$gte": iso(now() - timedelta(days=1))}}):
-                await check_user(uid)
+                if not await __import__("focus").paused(uid):
+                    await check_user(uid)
         except Exception as e:
             log.warning("candle check: %s", e)
 

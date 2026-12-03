@@ -238,7 +238,7 @@ async def send_charts(uid: str) -> int:
 # ---------- loop ----------
 
 async def tick() -> None:
-    async for raw in db.settings.find({}, {"_id": 1}):
+    async for raw in db.settings.find({"focus": {"$exists": False}}, {"_id": 1}):
         uid = raw["_id"]
         s = await get_settings(uid)
         t = now()

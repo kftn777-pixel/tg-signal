@@ -5,6 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { fmtDate } from "@/lib/api";
 import LangSwitch from "@/components/LangSwitch";
 import MarketVol from "@/components/MarketVol";
+import { FocusBanner } from "@/components/FocusButton";
 
 function AccessBadge({ u }) {
   if (!u) return null;
@@ -68,6 +69,7 @@ export default function TopBar({ status }) {
           <LogOut size={12} /> Выйти
         </button>
       </div>
+      <div className="basis-full"><FocusBanner /></div>
     </header>
   );
 }

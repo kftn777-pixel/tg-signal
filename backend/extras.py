@@ -144,6 +144,8 @@ class IngestIn(BaseModel):
 
 @router.post("/youtube/voice/ingest")
 async def voice_ingest(body: IngestIn, u: dict = Depends(get_current_user)):
+    if await __import__("focus").blocks(u["user_id"], body.channel_id):
+        return {"paused": True, "note": "Фокус на другом канале"}
     ch = await _my_yt(u["user_id"], body.channel_id)
     if not ch.get("voice"):
         raise HTTPException(400, "Для канала выключен «голос»")
@@ -178,6 +180,8 @@ def clean_transcript(r) -> str:
 
 @router.post("/youtube/voice/audio")
 async def voice_audio(channel_id: str = Form(...), lang: str = Form("ru-RU"), file: UploadFile = File(...), u: dict = Depends(get_current_user)):
+    if await __import__("focus").blocks(u["user_id"], channel_id):
+        return {"paused": True, "note": "Фокус на другом канале"}
     from emergentintegrations.llm.openai import OpenAISpeechToText
     ch = await _my_yt(u["user_id"], channel_id)
     if not ch.get("voice"):
@@ -217,6 +221,8 @@ class FrameIn(BaseModel):
 
 @router.post("/youtube/video/frame")
 async def video_frame(body: FrameIn, u: dict = Depends(get_current_user)):
+    if await __import__("focus").blocks(u["user_id"], body.channel_id):
+        return {"paused": True, "note": "Фокус на другом канале"}
     import time
     import video
     from engine import process_voice

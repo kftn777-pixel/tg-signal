@@ -1,0 +1,80 @@
+"""«Фокус на канал»: пока включён, работает только приём сигналов и торговля одного канала — всё остальное на паузе (разгрузка системы)."""
+import time
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import get_current_user
+from db import db, iso
+
+router = APIRouter(prefix="/api/focus")
+_cache: dict = {}
+TTL = 3
+
+
+async def get(uid: str) -> dict | None:
+    c = _cache.get(uid)
+    if c and time.time() - c[1] < TTL:
+        return c[0]
+    d = await db.settings.find_one({"_id": uid}, {"_id": 0, "focus": 1})
+    f = (d or {}).get("focus") or None
+    _cache[uid] = (f, time.time())
+    return f
+
+
+async def blocks(uid: str, cid) -> bool:
+    """True when another channel is in focus — this channel's signals/processing are skipped."""
+    f = await get(uid)
+    return bool(f) and cid is not None and str(cid) != f["id"]
+
+
+async def paused(uid: str) -> bool:
+    """Background work (reports, reconciliation, AI analysis, snapshots, diagnostics) pauses while any focus is on."""
+    return bool(await get(uid))
+
+
+async def focused_uids() -> dict:
+    return {d["_id"]: d["focus"] async for d in db.settings.find({"focus.id": {"$exists": True}}, {"focus": 1})}
+
+
+class FocusIn(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    title: str = Field("", max_length=200)
+
+
+async def _known(s: dict, cid: str) -> bool:
+    if cid.startswith("proj:"):
+        return bool(await db.projects.find_one({"id": cid[5:], "user_id": s["_id"]}, {"_id": 1}))
+    chans = (s.get("tg_channels") or []) + (s.get("yt_channels") or []) + (s.get("own_channels") or [])
+    return any(str(c["id"]) == cid for c in chans)
+
+
+async def _apply_yt() -> None:
+    import yt_monitor
+    await yt_monitor.sync(yt_monitor.fan_out)
+
+
+@router.get("")
+async def current(u: dict = Depends(get_current_user)):
+    return {"focus": await get(u["user_id"])}
+
+
+@router.put("")
+async def set_focus(body: FocusIn, u: dict = Depends(get_current_user)):
+    uid = u["user_id"]
+    s = await db.settings.find_one({"_id": uid}) or {"_id": uid}
+    if not await _known(s, body.id):
+        raise HTTPException(404, "Канал не найден")
+    f = {"id": body.id, "title": body.title or body.id, "since": iso()}
+    await db.settings.update_one({"_id": uid}, {"$set": {"focus": f}}, upsert=True)
+    _cache.pop(uid, None)
+    await _apply_yt()
+    return {"focus": f}
+
+
+@router.delete("")
+async def clear_focus(u: dict = Depends(get_current_user)):
+    await db.settings.update_one({"_id": u["user_id"]}, {"$unset": {"focus": ""}})
+    _cache.pop(u["user_id"], None)
+    await _apply_yt()
+    return {"focus": None}

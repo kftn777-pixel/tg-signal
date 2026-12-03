@@ -8,6 +8,7 @@ import { ScheduleButton } from "@/components/ScheduleButton";
 import { ExpiryOverride } from "@/components/ExpiryOverride";
 import { SnapButton } from "@/components/SnapButton";
 import { MultInput } from "@/components/MultInput";
+import { FocusButton } from "@/components/FocusButton";
 
 function Row({ d, ch, reload }) {
   const c = { ...(ch || {}), id: `own:${d.id}`, title: `Свой: ${d.name}` };
@@ -25,6 +26,7 @@ function Row({ d, ch, reload }) {
       <PrioritySelect testId={`own-channel-priority-${d.id}`} value={c.priority} onChange={(v) => patch({ priority: v }, "Приоритет сохранён")} />
       <ScheduleButton c={c} onSave={(p) => patch(p, "Расписание сохранено")} />
       <SnapButton c={c} />
+      <FocusButton id={c.id} title={c.title} />
       <ExpiryOverride c={c} onSave={(p, msg) => patch(p, msg)} />
       <label className="flex items-center gap-1 text-[10px] text-zinc-400">PO
         <Switch data-testid={`own-channel-real-${d.id}`} checked={!!d.real} onCheckedChange={setReal} className="scale-75 data-[state=checked]:bg-[#00E676]" />

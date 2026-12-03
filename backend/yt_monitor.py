@@ -159,8 +159,10 @@ monitors: dict = {}
 
 async def sync(on_message) -> None:
     wanted = {}
-    async for s in db.settings.find({"yt_channels.0": {"$exists": True}}, {"yt_channels": 1}):
+    async for s in db.settings.find({"yt_channels.0": {"$exists": True}}, {"yt_channels": 1, "focus": 1}):
         for ch in s["yt_channels"]:
+            if s.get("focus") and s["focus"]["id"] != ch["id"]:
+                continue
             w = wanted.setdefault(ch["id"], {"url": ch["url"], "chat_all": False})
             w["chat_all"] = w["chat_all"] or ch.get("chat_all", False)
     for cid in list(monitors):

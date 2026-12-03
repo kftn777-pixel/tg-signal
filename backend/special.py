@@ -475,6 +475,8 @@ class FrameIn(BaseModel):
 @router.post("/projects/{pid}/frame")
 async def frame(pid: str, body: FrameIn, u: dict = Depends(get_current_user)):
     uid = u["user_id"]
+    if await __import__("focus").blocks(uid, f"proj:{pid}"):
+        return {"paused": True, "trades": [], "copied": [], "note": "Фокус на другом канале — копирование на паузе"}
     p = await _mine(uid, pid)
     if not p.get("enabled"):
         raise HTTPException(400, "Проект выключен")
@@ -515,6 +517,8 @@ async def audio(pid: str, file: UploadFile = File(...), lang: str = Form("ru"), 
     from emergentintegrations.llm.openai import OpenAISpeechToText
     from extras import WHISPER_PROMPT, clean_transcript
     uid = u["user_id"]
+    if await __import__("focus").blocks(uid, f"proj:{pid}"):
+        return {"text": "", "paused": True}
     p = await _mine(uid, pid)
     if not p.get("ahead") or not p.get("enabled"):
         raise HTTPException(400, "Для проекта выключен «сигнал заранее»")

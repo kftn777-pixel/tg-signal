@@ -231,3 +231,7 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 ## 2026-12-03 — Забыли пароль + вход по ссылке (Emergent managed email)
 - `backend/mailer.py` (Emergent managed email, from_name=EMAIL_FROM_NAME, guardrail gate). auth.py: /forgot (код 6 цифр + ссылка /reset?t=, копия кода в Telegram), /reset (код или токен), /login-link, /link-login; токены sha256, 15 мин, одноразовые, лимит 1 письмо/мин.
 - UI: LoginPage «Забыли пароль?» / «Войти по ссылке на почту»; страницы /reset и /auth/link (EmailAuthPages.jsx).
+
+## 2026-12-03 — «Фокус на канал»
+- `backend/focus.py`: settings.focus {id,title,since}; GET/PUT/DELETE /api/focus. Пока включён: process_signal/process_voice/YT voice+video/спецпроект frame+audio других каналов отклоняются; YouTube-мониторы других каналов остановлены; на паузе отчёты (reports/sessrep), watch (ИИ-совет, фото графиков, SSID-прогноз), автонастройка optimizer, candlecheck, ночное обучение и сканы других «Своих сигналов». Работают: торговля и приём сигналов канала в фокусе, переподключение TG/PO (doctor), зоны волатильности, монитор ресурсов, оплата.
+- UI: `FocusButton.jsx` (кнопка в строках TG, своих сигналов, YouTube, спецпроектов) + баннер в TopBar «Снять фокус».

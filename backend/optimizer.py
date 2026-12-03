@@ -291,7 +291,7 @@ async def autotune_loop() -> None:
     while True:
         try:
             cutoff = iso(now() - timedelta(hours=1))
-            async for d in db.settings.find({"$or": [{"auto_disable_tuned_at": {"$lt": cutoff}}, {"auto_disable_tuned_at": {"$exists": False}}]}, {"_id": 1}):
+            async for d in db.settings.find({"$or": [{"auto_disable_tuned_at": {"$lt": cutoff}}, {"auto_disable_tuned_at": {"$exists": False}}], "focus": {"$exists": False}}, {"_id": 1}):
                 await autotune(d["_id"])
         except Exception as e:
             logging.getLogger(__name__).warning("autotune loop: %s", e)
