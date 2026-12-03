@@ -203,6 +203,136 @@ async def change_password(body: ChangeIn, u: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=200)
+
+
+class ResetIn(BaseModel):
+    email: str = ""
+    code: str = ""
+    token: str = ""
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class LinkIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+RESET_MSG = "Если такой аккаунт есть, письмо с кодом и ссылкой уже отправлено на почту (проверьте «Спам»)"
+LINK_MSG = "Если такой аккаунт есть, ссылка для входа уже отправлена на почту (проверьте «Спам»)"
+
+
+def _sha(v: str) -> str:
+    import hashlib
+    return hashlib.sha256(v.encode()).hexdigest()
+
+
+def _base(request: Request) -> str:
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    return f"https://{host}"
+
+
+async def _new_link(uid: str, purpose: str) -> str:
+    import secrets
+    tok = secrets.token_urlsafe(32)
+    await db.email_tokens.delete_many({"user_id": uid, "purpose": purpose})
+    await db.email_tokens.insert_one({"hash": _sha(tok), "user_id": uid, "purpose": purpose, "created_at": iso(),
+                                      "expires_at": iso(now() + timedelta(minutes=15))})
+    return tok
+
+
+async def _throttle(uid: str, purpose: str) -> None:
+    old = await db.email_tokens.find_one({"user_id": uid, "purpose": purpose})
+    if old and _parse_dt(old["created_at"]) > now() - timedelta(seconds=60):
+        raise HTTPException(429, "Письмо уже отправлено — подождите минуту")
+
+
+async def _take_link(tok: str, purpose: str):
+    t = await db.email_tokens.find_one_and_delete({"hash": _sha(tok), "purpose": purpose})
+    if not t or _parse_dt(t["expires_at"]) < now():
+        raise HTTPException(400, "Ссылка недействительна или устарела — запросите новую")
+    return t["user_id"]
+
+
+@router.post("/forgot")
+async def forgot(body: ForgotIn, request: Request):
+    """E-mail with a 6-digit code + one-time link to set a new password (code also to Telegram «Saved Messages» if connected)."""
+    import secrets
+    import mailer
+    email = body.email.strip().lower()
+    u = await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1, "email": 1})
+    if not u:
+        return {"ok": True, "message": RESET_MSG}
+    await _throttle(u["user_id"], "reset")
+    code = f"{secrets.randbelow(10**6):06d}"
+    tok = await _new_link(u["user_id"], "reset")
+    await db.password_reset_tokens.replace_one({"user_id": u["user_id"]}, {
+        "user_id": u["user_id"], "code_hash": hash_password(code), "created_at": iso(), "attempts": 0,
+        "expires_at": iso(now() + timedelta(minutes=15)), "code": code, "sent": False}, upsert=True)
+    await mailer.send_reset(u["email"], code, f"{_base(request)}/reset?t={tok}")
+    await send_reset_codes(u["user_id"])
+    return {"ok": True, "message": RESET_MSG}
+
+
+@router.post("/login-link")
+async def login_link(body: ForgotIn, request: Request):
+    import mailer
+    email = body.email.strip().lower()
+    u = await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1, "email": 1})
+    if not u:
+        return {"ok": True, "message": LINK_MSG}
+    await _throttle(u["user_id"], "login")
+    tok = await _new_link(u["user_id"], "login")
+    await mailer.send_login_link(u["email"], f"{_base(request)}/auth/link?t={tok}")
+    return {"ok": True, "message": LINK_MSG}
+
+
+@router.post("/link-login")
+async def link_login(body: LinkIn, response: Response):
+    uid = await _take_link(body.token, "login")
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not u:
+        raise HTTPException(400, "Аккаунт не найден")
+    await db.login_attempts.delete_one({"identifier": f"login:{u['email']}"})
+    set_auth_cookies(response, uid)
+    return public_user(u)
+
+
+async def send_reset_codes(uid: str | None = None) -> None:
+    """Telegram copy of the reset code, sent by the process that holds the Telegram connection."""
+    from engine import send_tg
+    from hub import tg_for
+    q = {"sent": False, "expires_at": {"$gt": iso()}, **({"user_id": uid} if uid else {})}
+    async for t in db.password_reset_tokens.find(q, {"_id": 0}):
+        if not tg_for(t["user_id"]).authorized:
+            continue
+        await send_tg(t["user_id"], f"🔑 Код сброса пароля SIGNAL//TRADER: {t['code']}\nДействует 15 минут. Если вы не запрашивали сброс — ничего не делайте.", translate=False)
+        await db.password_reset_tokens.update_one({"user_id": t["user_id"]}, {"$set": {"sent": True}, "$unset": {"code": ""}})
+
+
+@router.post("/reset")
+async def reset(body: ResetIn, response: Response):
+    if body.token:
+        uid = await _take_link(body.token, "reset")
+    else:
+        email = body.email.strip().lower()
+        u = await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1})
+        t = u and await db.password_reset_tokens.find_one({"user_id": u["user_id"]}, {"_id": 0})
+        if not t or _parse_dt(t["expires_at"]) < now() or t.get("attempts", 0) >= 5:
+            raise HTTPException(400, "Код недействителен или истёк — запросите новый")
+        if not verify_password(body.code.strip(), t["code_hash"]):
+            await db.password_reset_tokens.update_one({"user_id": u["user_id"]}, {"$inc": {"attempts": 1}})
+            raise HTTPException(400, "Неверный код")
+        uid = u["user_id"]
+    await db.users.update_one({"user_id": uid}, {"$set": {"password_hash": hash_password(body.new_password)}})
+    await db.password_reset_tokens.delete_one({"user_id": uid})
+    await db.email_tokens.delete_many({"user_id": uid, "purpose": "reset"})
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    await db.login_attempts.delete_one({"identifier": f"login:{u['email']}"})
+    set_auth_cookies(response, uid)
+    return public_user(u)
+
+
 async def ensure_ref_codes() -> None:
     async for x in db.users.find({"ref_code": {"$exists": False}}, {"user_id": 1}):
         await db.users.update_one({"user_id": x["user_id"]}, {"$set": {"ref_code": uuid.uuid4().hex[:8]}})

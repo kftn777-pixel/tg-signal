@@ -17,6 +17,7 @@ import ListenPage from "@/pages/ListenPage";
 import HelpPage from "@/pages/HelpPage";
 import OwnSignalsPage from "@/pages/OwnSignalsPage";
 import ResourcesPage from "@/pages/ResourcesPage";
+import { LinkLoginPage, ResetPage } from "@/pages/EmailAuthPages";
 import HelpWidget from "@/components/help/HelpWidget";
 import HoverHint from "@/components/help/HoverHint";
 
@@ -38,6 +39,8 @@ function AppRouter() {
     {user && <HoverHint />}
     <Routes key={lang}>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/reset" element={<ResetPage />} />
+      <Route path="/auth/link" element={<LinkLoginPage />} />
       <Route path="/" element={<Protected><Dashboard /></Protected>} />
       <Route path="/billing" element={<Protected><BillingPage /></Protected>} />
       <Route path="/ratings" element={<Protected><RatingsPage /></Protected>} />

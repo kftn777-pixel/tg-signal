@@ -227,3 +227,7 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - `candlecheck.py`: каждая закрытая сделка сверяется со свечой PO (candle_check ✓/✗/≈), знаки в ленте сигналов, таблице сделок, точки на графике демо-счёта и в Статистике (панель stats-candle).
 - Виртуальные сделки: цена — живой PO (демо или реал), иначе история свечей PO окна сделки, иначе рыночная цена; выплата — живая с любого подключённого счёта, кэш ≤10 мин, иначе 70%.
 - Тест iteration_43: 21/21 backend, UI всё прошло.
+
+## 2026-12-03 — Забыли пароль + вход по ссылке (Emergent managed email)
+- `backend/mailer.py` (Emergent managed email, from_name=EMAIL_FROM_NAME, guardrail gate). auth.py: /forgot (код 6 цифр + ссылка /reset?t=, копия кода в Telegram), /reset (код или токен), /login-link, /link-login; токены sha256, 15 мин, одноразовые, лимит 1 письмо/мин.
+- UI: LoginPage «Забыли пароль?» / «Войти по ссылке на почту»; страницы /reset и /auth/link (EmailAuthPages.jsx).
