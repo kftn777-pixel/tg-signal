@@ -791,6 +791,8 @@ async def autostart():
 
 @app.on_event("startup")
 async def startup():
+    from runtime_setup import initialize_session_configuration
+    await initialize_session_configuration()
     with suppress(Exception):
         await db.virtual_accounts.drop_index("strategy")
     await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
