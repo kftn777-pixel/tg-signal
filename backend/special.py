@@ -512,7 +512,7 @@ async def audio(pid: str, file: UploadFile = File(...), lang: str = Form("ru"), 
     """Звук эфира спецпроекта → Whisper → «сигнал заранее» (время + направление + экспирация)."""
     import io
     import ahead_live
-    from emergentintegrations.llm.openai import OpenAISpeechToText
+    from speech_client import OpenAISpeechToText
     from extras import WHISPER_PROMPT, clean_transcript
     uid = u["user_id"]
     p = await _mine(uid, pid)
@@ -526,7 +526,7 @@ async def audio(pid: str, file: UploadFile = File(...), lang: str = Form("ru"), 
     buf = io.BytesIO(data)
     buf.name = "chunk.webm"
     try:
-        r = await OpenAISpeechToText(api_key=os.environ["EMERGENT_LLM_KEY"]).transcribe(
+        r = await OpenAISpeechToText(api_key=os.environ.get("OPENAI_API_KEY", "")).transcribe(
             file=buf, model="whisper-1", response_format="verbose_json", language=lang.split("-")[0][:2], prompt=WHISPER_PROMPT, timestamp_granularities=["segment"])
     except Exception as e:
         raise HTTPException(422, f"Распознавание не удалось: {str(e)[:120]}")

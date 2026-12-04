@@ -794,8 +794,11 @@ async def startup():
     with suppress(Exception):
         await db.virtual_accounts.drop_index("strategy")
     await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
-    admin_uid = await seed_admin()
-    await migrate_legacy(admin_uid)
+    if os.environ.get("ADMIN_EMAIL") and os.environ.get("ADMIN_PASSWORD"):
+        admin_uid = await seed_admin()
+        await migrate_legacy(admin_uid)
+    else:
+        logger.warning("Admin bootstrap skipped: configure ADMIN_EMAIL and ADMIN_PASSWORD in Railway")
     await ensure_ref_codes()
     async for x in db.users.find({}, {"user_id": 1}):
         await ensure_virtual_accounts(x["user_id"])

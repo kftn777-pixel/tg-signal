@@ -1,37 +1,30 @@
-"""Emergent object storage (uploaded chart screenshots)."""
+"""Private screenshot storage in the application's MongoDB database."""
 import os
+from gridfs import GridFS
+from pymongo import MongoClient
 
-import requests
-
-STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
-STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
 APP = "signal-trader"
-_key = None
+_client = None
 
 
-def init_storage(force: bool = False) -> str:
-    global _key
-    if _key and not force:
-        return _key
-    r = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": os.environ["EMERGENT_LLM_KEY"]}, timeout=30)
-    r.raise_for_status()
-    _key = r.json()["storage_key"]
-    return _key
-
-
-def _call(method: str, path: str, **kw):
-    for force in (False, True):
-        r = requests.request(method, f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": init_storage(force), **kw.pop("headers", {})}, timeout=120, **kw)
-        if r.status_code != 404 or force:
-            r.raise_for_status()
-            return r
-    return r
+def _files():
+    global _client
+    if _client is None:
+        _client = MongoClient(os.environ["MONGO_URL"], serverSelectionTimeoutMS=10000)
+    return GridFS(_client[os.environ["DB_NAME"]])
 
 
 def put_object(path: str, data: bytes, content_type: str) -> dict:
-    return _call("PUT", path, data=data, headers={"Content-Type": content_type}).json()
+    files = _files()
+    old = list(files.find({"filename": path}, {"_id": 1}))
+    file_id = files.put(data, filename=path, contentType=content_type)
+    for item in old:
+        files.delete(item._id)
+    return {"path": path, "id": str(file_id)}
 
 
 def get_object(path: str) -> tuple:
-    r = _call("GET", path)
-    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+    item = _files().find_one({"filename": path}, sort=[("uploadDate", -1)])
+    if item is None:
+        raise FileNotFoundError(path)
+    return item.read(), item.content_type or "application/octet-stream"

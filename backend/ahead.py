@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from llm_client import LlmChat, UserMessage
 
 from db import db, iso, now
 from signal_parser import _extract_json
@@ -40,7 +40,7 @@ async def parse(text: str, ctx: str, tz_name: str | None = None) -> dict | None:
     """Same AI reading for any text source (Telegram, YouTube voice, special-project voice/screen)."""
     if not HINT.search(text or ""):
         return None
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"ahead-{uuid.uuid4()}", system_message=SYS).with_model("openai", "gpt-5.4-mini")
+    chat = LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"ahead-{uuid.uuid4()}", system_message=SYS).with_model("openai", "gpt-4.1-mini")
     raw = await chat.send_message(UserMessage(text=f"PREVIOUS MESSAGES:\n{ctx or '(none)'}\n\nLATEST MESSAGE [{now().strftime('%H:%M:%S')} UTC]:\n{text[:1500]}"))
     d = _extract_json(raw) or {}
     if d.get("kind") not in ("open", "plan"):

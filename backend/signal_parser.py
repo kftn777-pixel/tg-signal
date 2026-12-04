@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 import logging
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from llm_client import LlmChat, UserMessage
 
 log = logging.getLogger("parser")
 
@@ -81,10 +81,10 @@ async def parse_signal(text: str, mem: dict = None) -> dict:
         return q
     import chmodel
     chat = LlmChat(
-        api_key=os.environ["EMERGENT_LLM_KEY"],
+        api_key=os.environ.get("OPENAI_API_KEY", ""),
         session_id=f"parse-{uuid.uuid4()}",
         system_message=SYSTEM + chmodel.prompt_addon(mem),
-    ).with_model("openai", "gpt-5.4-mini")
+    ).with_model("openai", "gpt-4.1-mini")
     raw = await chat.send_message(UserMessage(text=text[:3000]))
     data = _extract_json(raw)
     if data.get("is_overlap"):

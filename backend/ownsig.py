@@ -11,7 +11,7 @@ import time
 import uuid
 from typing import List, Optional
 
-from emergentintegrations.llm.chat import ImageContent, LlmChat, UserMessage
+from llm_client import ImageContent, LlmChat, UserMessage
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -277,7 +277,7 @@ async def train(sid: str, u: dict = Depends(get_current_user)):
         data, _ = await asyncio.to_thread(storage.get_object, im["path"])
         imgs.append(ImageContent(image_base64=base64.b64encode(data).decode()))
     notes = "\n".join(f"Картинка {i + 1}: {im['note']}" for i, im in enumerate(d["images"][:12]) if im.get("note"))
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"own-{uuid.uuid4()}", system_message=RULE_SYS).with_model("openai", "gpt-5.4")
+    chat = LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"own-{uuid.uuid4()}", system_message=RULE_SYS).with_model("openai", "gpt-4.1")
     try:
         raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}", file_contents=imgs))
         parsed = _json(raw)

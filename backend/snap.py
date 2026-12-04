@@ -10,7 +10,7 @@ import time
 import uuid
 from datetime import datetime
 
-from emergentintegrations.llm.chat import ImageContent, LlmChat, UserMessage
+from llm_client import ImageContent, LlmChat, UserMessage
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -188,7 +188,7 @@ async def learn(uid: str, cid) -> None:
             data, _ = await asyncio.to_thread(storage.get_object, sd["path"])
             imgs.append(ImageContent(image_base64=base64.b64encode(data).decode()))
             labels.append(f"Image {i + 1}: {'LOSS' if sd['result'] == 'loss' else 'WIN'} ({'call' if sd['direction'] == 'call' else 'put'})")
-        chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"snap-{uuid.uuid4()}", system_message=LEARN_SYS).with_model("openai", "gpt-5.4")
+        chat = LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"snap-{uuid.uuid4()}", system_message=LEARN_SYS).with_model("openai", "gpt-4.1")
         d = _json(await chat.send_message(UserMessage(text="\n".join(labels), file_contents=imgs)))
         lessons = [str(x)[:200] for x in (d.get("lessons") or [])][:8]
         await db.ch_snap.update_one({"user_id": uid, "channel_id": cid}, {"$set": {"lessons": lessons, "summary": str(d.get("summary") or "")[:400],
@@ -213,7 +213,7 @@ async def gate(uid: str, ch, p: dict) -> dict | None:
     png = await asyncio.to_thread(render, c, p["direction"], f"{p['po_asset']} · {'ВВЕРХ' if p['direction'] == 'call' else 'ВНИЗ'} · сейчас")
     mem = await db.ch_snap.find_one({"user_id": uid, "channel_id": ch["id"]}, {"_id": 0, "lessons": 1}) or {}
     lessons = "\n".join(f"- {x}" for x in mem.get("lessons") or []) or "(уроков пока нет — оценивай по общей логике индикаторов)"
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"snapg-{uuid.uuid4()}", system_message=GATE_SYS).with_model("openai", "gpt-5.4-mini")
+    chat = LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"snapg-{uuid.uuid4()}", system_message=GATE_SYS).with_model("openai", "gpt-4.1-mini")
     d = _json(await chat.send_message(UserMessage(text=f"Direction: {p['direction']}\nChannel lessons:\n{lessons}",
                                                   file_contents=[ImageContent(image_base64=base64.b64encode(png).decode())])))
     path = f"{storage.APP}/snaps/{uid}/{uuid.uuid4()}.png"

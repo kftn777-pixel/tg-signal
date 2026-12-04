@@ -3,7 +3,7 @@ import json
 import os
 import uuid
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from llm_client import LlmChat, UserMessage
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -38,7 +38,7 @@ def prompt_addon(m: dict | None) -> str:
 
 
 def _llm(system: str) -> LlmChat:
-    return LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"chm-{uuid.uuid4()}", system_message=system).with_model("openai", "gpt-5.4-mini")
+    return LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"chm-{uuid.uuid4()}", system_message=system).with_model("openai", "gpt-4.1-mini")
 
 
 STYLE_SYS = """Ты изучаешь Telegram-канал с сигналами бинарных опционов. По примерам сообщений и исправлениям пользователя
