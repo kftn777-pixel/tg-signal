@@ -164,6 +164,8 @@ async def _channels(client, token: str, bot_id: int) -> None:
             title = ch.get("title") or str(cid)
             _state["channels"][key] = {"title": title, "admin": ok, "error": err}
             if prev is None:
+                if not ok:
+                    await event(uid, "bot", "warn", f"Бот не администратор канала {title}", err or "")
                 continue
             if prev.get("admin") and not ok:
                 await event(uid, "bot", "warn", f"Бот больше не администратор канала {title}", err or "")
