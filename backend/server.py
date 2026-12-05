@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Annotated
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -28,6 +28,8 @@ from special import router as special_router
 import elog
 import cluster
 import race
+import events
+import preview
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -177,6 +179,28 @@ def uid_of(u: dict) -> str:
 @api.get("/")
 async def root():
     return {"message": "ok"}
+
+
+@api.get("/stream")
+async def stream(u: dict = Depends(get_current_user)):
+    """Мгновенная доставка событий в интерфейс: сигнал появляется без опроса."""
+    uid = u["user_id"]
+
+    async def gen():
+        q = events.subscribe(uid)
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=20)
+                    yield events.sse(ev)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            events.unsubscribe(uid, q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @api.get("/status")
@@ -871,7 +895,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(preview.loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
 
     async def follow():
         for t in app.state.leader_tasks:
