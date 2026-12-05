@@ -77,8 +77,6 @@ def _extract_json(text: str) -> dict:
 async def parse_signal(text: str, mem: dict = None) -> dict:
     """mem: per-channel AI memory (chmodel); when present the AI with that memory decides instead of the fast path."""
     q = quick_parse(text)
-    if q and (q.get("is_signal") or q.get("is_overlap")):
-        return q
     if q:
         return q
     import chmodel
