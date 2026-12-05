@@ -30,6 +30,7 @@ import cluster
 import race
 import events
 import preview
+import botwatch
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -218,7 +219,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
-        "loss_block": engine.block_active(s), "daily_block": await engine.daily_guard(uid, s), "limits_reset_at": s.get("limits_reset_at"), "sources": race.stats(), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
+        "loss_block": engine.block_active(s), "daily_block": await engine.daily_guard(uid, s), "limits_reset_at": s.get("limits_reset_at"), "sources": race.stats(), "bot": botwatch.status(), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
     }
 
 
@@ -841,34 +842,13 @@ async def register_bot_webhook() -> None:
             logger.warning("Bot API webhook не установлен: %s", data.get("description"))
 
 
-async def _bot_process(uid: str, text: str, chat, captured) -> None:
-    try:
-        await engine.process_signal(uid, text, chat, captured)
-    except Exception as e:
-        logger.warning("bot signal: %s", e)
-
-
 @app.post("/api/telegram/bot/{secret}")
 async def tg_bot_webhook(secret: str, body: dict):
     """Push из канала через бота: принимаем, только если пришёл раньше MTProto."""
     token, expected = _bot_cfg()
     if not expected or secret != expected:
         raise HTTPException(status_code=404)
-    msg = body.get("channel_post") or body.get("message") or {}
-    text = msg.get("text") or msg.get("caption") or ""
-    chat = (msg.get("chat") or {}).get("id")
-    if not text or chat is None:
-        return {"ok": True}
-    sent = msg.get("date")
-    captured = datetime.fromtimestamp(sent, tz=timezone.utc) if sent else None
-    accepted = 0
-    async for row in db.settings.find({"tg_channels": {"$elemMatch": {"id": chat}}}, {"_id": 1}):
-        uid = row["_id"]
-        if not race.first(uid, chat, text, "bot"):
-            continue
-        accepted += 1
-        asyncio.create_task(_bot_process(uid, text, chat, captured))
-    return {"ok": True, "accepted": accepted}
+    return {"ok": True, "accepted": await botwatch.fan_out(body)}
 
 
 @app.on_event("startup")
@@ -895,7 +875,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(preview.loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(preview.loop()), asyncio.create_task(botwatch.loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
 
     async def follow():
         for t in app.state.leader_tasks:
