@@ -2,6 +2,8 @@ import re
 import asyncio
 import time
 import uuid
+
+import events
 import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -139,6 +141,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
            "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
            "received_at": iso(), "status": "parsing", "parsed": None, "note": "", **(extra or {})}
     await db.signals.insert_one(dict(sig))
+    events.publish(uid, {"type": "signal", "signal": sig})
     mode = (ch or {}).get("parse_mode", "auto")
     viewer = sig["source"] == "youtube" and sig.get("staff") is False
     rp = parse_report(text) if chat_id is not None and not viewer else None
