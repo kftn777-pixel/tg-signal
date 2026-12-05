@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from contextlib import suppress
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Annotated
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
@@ -27,6 +27,7 @@ from volatility import router as volatility_router, zone_loop
 from special import router as special_router
 import elog
 import cluster
+import race
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ app = FastAPI()
 api = APIRouter(prefix="/api")
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
-set_message_handler(engine.process_signal)
+set_message_handler(race.handler(engine.process_signal))
 
 
 class SettingsIn(BaseModel):
@@ -193,7 +194,7 @@ async def status(u: dict = Depends(get_current_user)):
         "pocket": {"connected": po.connected, "connecting": po.connecting, "account": po.account or s["po_account"],
                    "is_demo": po.is_demo, "balance": bal, "error": po.error},
         "auto_trade": s["auto_trade"], "strategy": s["strategy"], "user": public_user(u),
-        "loss_block": engine.block_active(s), "daily_block": await engine.daily_guard(uid, s), "limits_reset_at": s.get("limits_reset_at"), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
+        "loss_block": engine.block_active(s), "daily_block": await engine.daily_guard(uid, s), "limits_reset_at": s.get("limits_reset_at"), "sources": race.stats(), "ssid_health": __import__("watch").ssid_view(s), "trade_channels": [{"id": str(c["id"]), "title": c.get("title")} for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", [])],
     }
 
 
@@ -789,10 +790,69 @@ async def autostart():
                     await po_for(uid).connect(ssid, s["po_account"])
 
 
+BOT_TOKEN_ENV = "TG_BOT_TOKEN"
+BOT_SECRET_ENV = "TG_BOT_SECRET"
+
+
+def _bot_cfg() -> tuple:
+    return os.environ.get(BOT_TOKEN_ENV, ""), os.environ.get(BOT_SECRET_ENV, "")
+
+
+async def register_bot_webhook() -> None:
+    """Второй источник: вебхук Bot API присылает посты каналов мгновенным push-запросом."""
+    import httpx
+
+    token, secret = _bot_cfg()
+    host = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "")
+    if not (token and secret and host):
+        return
+    url = f"https://{host}/api/telegram/bot/{secret}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.post(f"https://api.telegram.org/bot{token}/setWebhook",
+                              json={"url": url, "allowed_updates": ["channel_post", "message"]})
+        data = r.json()
+        if data.get("ok"):
+            logger.info("Bot API webhook: %s", url)
+        else:
+            logger.warning("Bot API webhook не установлен: %s", data.get("description"))
+
+
+async def _bot_process(uid: str, text: str, chat, captured) -> None:
+    try:
+        await engine.process_signal(uid, text, chat, captured)
+    except Exception as e:
+        logger.warning("bot signal: %s", e)
+
+
+@app.post("/api/telegram/bot/{secret}")
+async def tg_bot_webhook(secret: str, body: dict):
+    """Push из канала через бота: принимаем, только если пришёл раньше MTProto."""
+    token, expected = _bot_cfg()
+    if not expected or secret != expected:
+        raise HTTPException(status_code=404)
+    msg = body.get("channel_post") or body.get("message") or {}
+    text = msg.get("text") or msg.get("caption") or ""
+    chat = (msg.get("chat") or {}).get("id")
+    if not text or chat is None:
+        return {"ok": True}
+    sent = msg.get("date")
+    captured = datetime.fromtimestamp(sent, tz=timezone.utc) if sent else None
+    accepted = 0
+    async for row in db.settings.find({"tg_channels": {"$elemMatch": {"id": chat}}}, {"_id": 1}):
+        uid = row["_id"]
+        if not race.first(uid, chat, text, "bot"):
+            continue
+        accepted += 1
+        asyncio.create_task(_bot_process(uid, text, chat, captured))
+    return {"ok": True, "accepted": accepted}
+
+
 @app.on_event("startup")
 async def startup():
     from runtime_setup import initialize_session_configuration
     await initialize_session_configuration()
+    with suppress(Exception):
+        await register_bot_webhook()
     with suppress(Exception):
         await db.virtual_accounts.drop_index("strategy")
     await db.virtual_accounts.delete_many({"user_id": {"$exists": False}})
