@@ -28,8 +28,16 @@ function useDashboard() {
   }, []);
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 3000);
+    const t = setInterval(refresh, 8000);
     return () => clearInterval(t);
+  }, [refresh]);
+  // поток событий: новый сигнал появляется сразу, опрос остаётся страховкой
+  useEffect(() => {
+    const base = process.env.REACT_APP_BACKEND_URL;
+    if (!base) return;
+    const es = new EventSource(`${base}/api/stream`, { withCredentials: true });
+    es.onmessage = () => refresh();
+    return () => es.close();
   }, [refresh]);
   return { ...data, refresh };
 }
