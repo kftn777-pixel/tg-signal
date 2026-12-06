@@ -285,7 +285,7 @@ async def train(sid: str, u: dict = Depends(get_current_user)):
         log.warning("own train %s: %s", sid, e)
         raise HTTPException(502, "ИИ не ответил или ответил не по формату — попробуйте ещё раз")
     rules = _clean(parsed)
-    upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60, "history": None}
+    upd = {"rules": rules, "trained_at": iso(), "base_tf": rules["timeframe"] or 60, "history": {}}
     await db.own_signals.update_one({"id": sid}, {"$set": upd})
     asyncio.create_task(run_history(_uid(u), sid))
     return _view({**d, **upd})
@@ -359,7 +359,7 @@ async def run_history(uid: str, sid: str) -> None:
         return
     _hist_busy.add((uid, sid))
     t0, combos, candles_n = time.time(), {}, 0
-    await db.own_signals.update_one({"id": sid}, {"$set": {"history.running": True, "history.started": iso()}})
+    await db.own_signals.update_one({"id": sid}, {"$set": {"history": {"running": True, "started": iso()}}})
     try:
         assets = await _assets(po)
         for tf in d.get("timeframes") or TFS:
