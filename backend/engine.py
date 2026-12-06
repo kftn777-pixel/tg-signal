@@ -93,7 +93,7 @@ def channel_meta(s: dict, chat_id):
     return None
 
 
-MAX_DELAY = 20
+MAX_DELAY = 60
 MAX_DELAY_VOICE = 45
 FX = {"EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNH", "SGD", "HKD", "NOK", "SEK", "TRY", "ZAR", "MXN", "PLN",
       "RUB", "INR", "BRL", "AED", "SAR", "QAR", "KES", "EGP", "MAD", "NGN", "UAH", "THB", "IDR", "MYR", "PHP", "VND", "LBP",
@@ -169,10 +169,6 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
                 await set_signal(sig["id"], status="ignored")
                 return {**sig, "status": "ignored", "note": "Фото канала: пара объявлена"}
     max_delay = MAX_DELAY_VOICE if sig.get("origin") == "voice" else MAX_DELAY
-    if sp and sp["type"] == "open" and captured_at and now().timestamp() - captured_at > max_delay:
-        note = f"Опоздание {int(now().timestamp() - captured_at)} сек (> {max_delay}) — пропущено"
-        await set_signal(sig["id"], status="skipped", parsed={"is_signal": False, "session": sp}, note=note)
-        return {**sig, "status": "skipped", "note": note}
     if rp and (not sp or sp["type"] == "stop"):
         tr = "плюс" if rp["result"] == "win" else "минус"
         note = f"Отчёт трейдера: {tr}" + (f" → {prev['parsed']['asset']} {prev['received_at'][11:16]}" if prev else " (нет сделки за 15 мин)")
@@ -214,7 +210,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
 
     if captured_at and (parsed.get("is_overlap") or parsed.get("is_signal")):
         delay = now().timestamp() - captured_at
-        if delay > max_delay:
+        ahead = bool(parsed.get("entry_time")) and _late_s(s, parsed.get("entry_time")) < -1
+        if delay > max_delay and not ahead:
             note = f"Опоздание {int(delay)} сек (> {max_delay}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed=parsed, note=note)
             return {**sig, "status": "skipped", "note": note}
