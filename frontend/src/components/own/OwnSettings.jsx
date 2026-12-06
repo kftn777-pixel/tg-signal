@@ -59,7 +59,7 @@ export default function OwnSettings({ d, reload, onDeleted }) {
         <Textarea data-testid="own-desc" value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== d.description && put({ description: desc }, "Пояснение сохранено")} rows={3}
           className="rounded-sm bg-zinc-950 border-zinc-800 text-xs" placeholder="Например: после 3 красных свечей RSI ниже 30 и свеча-молот у поддержки — вход вверх на 1 свечу" />
       </div>
-      <Button data-testid="own-train-btn" disabled={busy || !d.images.length} onClick={train} className={btnPrimary}><Brain size={12} className="mr-1" />{busy ? "ИИ изучает картинки..." : d.rules ? "Переобучить по картинкам" : "Обучить по картинкам"}</Button>
+      <Button data-testid="own-train-btn" disabled={busy || (!d.images.length && !desc.trim())} onClick={train} className={btnPrimary}><Brain size={12} className="mr-1" />{busy ? "ИИ изучает ситуацию..." : d.rules ? "Переобучить" : d.images.length ? "Обучить по картинкам" : "Обучить по описанию"}</Button>
       <Rules r={d.rules && { ...d.rules, rules_text: d.rules_text }} />
       <History d={d} reload={reload} />
       <label className="flex items-center gap-2 text-xs"><Switch data-testid="own-active" checked={!!d.active} disabled={!d.rules} onCheckedChange={(v) => put({ active: v }, v ? "Мониторинг 24/7 включён" : "Мониторинг выключен")} className="scale-75 data-[state=checked]:bg-[#00E676] data-[state=unchecked]:bg-zinc-700" />Искать ситуацию 24/7 (раз в минуту, 20 пар с лучшей выплатой)</label>
