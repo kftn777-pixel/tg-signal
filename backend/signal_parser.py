@@ -100,11 +100,13 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-async def parse_signal(text: str, mem: dict = None, signal_tz: str = None) -> dict:
+async def parse_signal(text: str, mem: dict = None, signal_tz: str = None, allow_ai: bool = True) -> dict:
     """mem: per-channel AI memory (chmodel); when present the AI with that memory decides instead of the fast path."""
     q = quick_parse(text, signal_tz)
     if q:
         return q
+    if not allow_ai:
+        return {"is_signal": False}
     import chmodel
     chat = LlmChat(
         api_key=os.environ.get("OPENAI_API_KEY", ""),

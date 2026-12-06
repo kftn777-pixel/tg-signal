@@ -196,13 +196,10 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if mode == "session":
         await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
         return {**sig, "status": "ignored"}
-    if not ai_on:
-        note = "ИИ выключен для канала — сообщение не распознано быстрым разбором"
-        await set_signal(sig["id"], status="ignored", note=note)
-        return {**sig, "status": "ignored", "note": note}
     try:
         import chmodel
-        parsed = await parse_signal(text, await chmodel.memory(uid, chat_id, db, (ch or {}).get("ai_model_days")) if chat_id is not None else None, s["signal_tz"])
+        mem = await chmodel.memory(uid, chat_id, db, (ch or {}).get("ai_model_days")) if ai_on and chat_id is not None else None
+        parsed = await parse_signal(text, mem, s["signal_tz"], ai_on)
         if parsed.get("asset"):
             if re.search(r"OTC|ОТС", str(parsed["asset"]), re.I):
                 parsed["otc"] = True
@@ -256,7 +253,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         return {**sig, "status": "executing", "parsed": p}
 
     if not parsed["is_signal"]:
-        await set_signal(sig["id"], status="ignored", parsed=parsed, note="Не сигнал")
+        note = "Не сигнал" if ai_on else "ИИ выключен для канала — быстрый разбор сигнал не нашёл"
+        await set_signal(sig["id"], status="ignored", parsed=parsed, note=note)
         return {**sig, "status": "ignored", "parsed": parsed}
     if manual(s, ch):
         parsed.update(expiry_seconds=s["default_expiry"], entry_time=None, manual=True)
