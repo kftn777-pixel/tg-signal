@@ -260,10 +260,16 @@ class TelegramManager:
         asyncio.create_task(self.on_message(text, event.chat_id, image))
 
     async def dialogs(self) -> list:
+        """Все диалоги аккаунта: каналы, группы и боты, которые пишут в личку."""
         out = []
-        async for d in self.client.iter_dialogs(limit=500):
+        async for d in self.client.iter_dialogs():
+            ent = d.entity
             if d.is_channel or d.is_group:
                 out.append({"id": d.id, "title": d.name or str(d.id)})
+            elif d.is_user and getattr(ent, "bot", False):
+                username = getattr(ent, "username", None)
+                title = d.name or username or str(d.id)
+                out.append({"id": d.id, "title": f"{title} (@{username})" if username and username.lower() not in (d.name or "").lower() else title, "bot": True})
         return out
 
     async def resolve(self, link: str) -> dict:

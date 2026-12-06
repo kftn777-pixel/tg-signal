@@ -185,7 +185,7 @@ function DialogPicker({ dialogs, selected, toggle }) {
   let prev = null;
   return (
     <div className="flex flex-col gap-1">
-      <Input data-testid="tg-dialogs-search" className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Поиск среди ${dialogs.length} каналов`} />
+      <Input data-testid="tg-dialogs-search" className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Поиск среди ${dialogs.length} каналов и ботов`} />
       {!q.trim() && (
         <div data-testid="tg-dialogs-letters" className="flex flex-wrap gap-0.5">
           {letters.map((l, i) => <span key={l} className="contents">{i > 0 && /[A-Z]/.test(l) && !/[A-Z]/.test(letters[i - 1]) && <span className="w-px h-5 bg-zinc-600 mx-1" />}<button data-testid={`tg-letter-${l}`} onClick={() => jump(l)} className="text-[10px] font-mono w-5 h-5 border border-zinc-800 text-zinc-300 hover:bg-zinc-800">{l}</button></span>)}
@@ -203,6 +203,7 @@ function DialogPicker({ dialogs, selected, toggle }) {
               <label className="flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-zinc-800/60 cursor-pointer">
                 <Checkbox data-testid={`tg-dialog-${d.id}`} checked={selected.some((c) => c.id === d.id)} onCheckedChange={() => toggle(d)} className="rounded-none" />
                 <span className="truncate">{d.title}</span>
+                {d.bot && <span className="ml-auto shrink-0 border border-violet-800 px-1 text-[9px] font-mono text-violet-300">бот</span>}
               </label>
             </div>
           );
