@@ -148,6 +148,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     await db.signals.insert_one(dict(sig))
     events.publish(uid, {"type": "signal", "signal": sig})
     mode = (ch or {}).get("parse_mode", "auto")
+    ai_on = (ch or {}).get("ai_enabled", True) is not False
     viewer = sig["source"] == "youtube" and sig.get("staff") is False
     rp = parse_report(text) if chat_id is not None and not viewer else None
     prev = await attach_report(uid, sig, rp, s) if rp else None
@@ -178,7 +179,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if sp:
         return await handle_session(uid, sig, sp, s, ch)
     import recon
-    if recon.candle_sync(ch) and (sig["source"] == "telegram" or (sig["source"] == "youtube" and sig.get("origin") not in ("voice", "video"))):
+    if ai_on and recon.candle_sync(ch) and (sig["source"] == "telegram" or (sig["source"] == "youtube" and sig.get("origin") not in ("voice", "video"))):
         import ahead
         try:
             asp = await ahead.read(uid, chat_id, text, s["signal_tz"])
@@ -195,9 +196,13 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if mode == "session":
         await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
         return {**sig, "status": "ignored"}
+    if not ai_on:
+        note = "ИИ выключен для канала — сообщение не распознано быстрым разбором"
+        await set_signal(sig["id"], status="ignored", note=note)
+        return {**sig, "status": "ignored", "note": note}
     try:
         import chmodel
-        parsed = await parse_signal(text, await chmodel.memory(uid, chat_id, db) if chat_id is not None else None, s["signal_tz"])
+        parsed = await parse_signal(text, await chmodel.memory(uid, chat_id, db, (ch or {}).get("ai_model_days")) if chat_id is not None else None, s["signal_tz"])
         if parsed.get("asset"):
             if re.search(r"OTC|ОТС", str(parsed["asset"]), re.I):
                 parsed["otc"] = True

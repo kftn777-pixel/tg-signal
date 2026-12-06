@@ -126,6 +126,10 @@ class ChannelItem(BaseModel):
     exp_override_s: Optional[int] = Field(None, ge=5, le=14400)
     snap_guard: Optional[bool] = None
     snap_threshold: Optional[int] = Field(None, ge=30, le=95)
+    ai_enabled: bool = True
+    ai_train: bool = False
+    ai_model_kb: int = Field(64, ge=8, le=2048)
+    ai_model_days: int = Field(30, ge=1, le=365)
 
 
 class ChannelsIn(BaseModel):

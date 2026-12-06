@@ -89,6 +89,9 @@ export function ChannelAI({ c }) {
             <div className="flex flex-col gap-3 text-xs min-w-0">
               <p className="text-[11px] text-zinc-400">У канала своя память ИИ: памятка о стиле + ваши исправления. Она сразу применяется к новым сообщениям этого канала. Отметьте ✗ там, где ИИ ошибся, и напишите, как правильно.{d.learned_at ? ` Изучен: ${d.learned_at.slice(0, 16).replace("T", " ")}.` : ""}</p>
               <Button data-testid="chm-learn-btn" disabled={busy} onClick={learn} className={`${btnPrimary} h-auto min-h-8 whitespace-normal`}>{busy ? "ИИ изучает канал..." : "Распознать и запомнить (изучить стиль + перераспознать последние 30)"}</Button>
+              <div className="text-[10px] font-mono text-zinc-500" data-testid="chm-model-info">
+                {"Модель: " + (d.size / 1024).toFixed(1) + " КБ из " + d.kb + " КБ · обучение " + (d.training ? "вкл" : "выкл") + " · " + (d.expires_at ? "живёт до " + d.expires_at.slice(0, 10) : "срок не задан")}
+              </div>
               <Style key={d.style} cid={cid} d={d} reload={load} />
               <Fixes cid={cid} d={d} reload={load} />
               <div className="label-x">Последние сообщения ({d.messages.length})</div>

@@ -12,6 +12,7 @@ import { Panel, Field, StatusDot, inputCls, btnPrimary, btnGhost, btnDanger } fr
 import PrioritySelect from "@/components/PrioritySelect";
 import { ScheduleButton } from "@/components/ScheduleButton";
 import { ChannelAI } from "@/components/ChannelAI";
+import { AiModelControls } from "@/components/AiModelControls";
 import { ExpiryOverride } from "@/components/ExpiryOverride";
 import { SnapButton } from "@/components/SnapButton";
 import { MultInput } from "@/components/MultInput";
@@ -234,6 +235,7 @@ function ChannelManager({ selected, refresh }) {
         {selected.map((c) => (
           <div key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 text-xs">
             <span className="truncate basis-full">{c.title}</span>
+            <AiModelControls c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Настройки ИИ сохранены")} />
             <MultInput c={c} onSave={(m) => save(selected.map((x) => (x.id === c.id ? { ...x, mult: m } : x)), "Множитель сохранён")} />
             <select data-testid={`tg-channel-mode-${c.id}`} value={c.parse_mode || "auto"} title="Режим разбора сигналов"
               onChange={(e) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: e.target.value } : x)), "Режим разбора сохранён")}
