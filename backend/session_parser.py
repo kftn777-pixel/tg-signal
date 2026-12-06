@@ -17,6 +17,16 @@ REP_LOSS = re.compile(r"(минус|не\s*зашл|зафиксир\w*\s+убы
 REP_WIN = re.compile(r"^\s*(?:\+|плюс|профит|✅|win\b|зашла|сделка\s+зашла|есть\s+плюс|в\s+плюс)", re.I)
 STOP = re.compile(r"(зафиксир\w*\s+убыт|закончим|стоп\b|меняем\s+(валютную\s+)?пару|меняю\s+пару)", re.I)
 
+OVER_RX = re.compile(r"перекрыт|перекрыва|догон|мартин|\bmartingale\b", re.I)
+NO_OVER_RX = re.compile(r"без\s+перекрыт|не\s+перекрыва|без\s+догона|без\s+мартин", re.I)
+MULT_RX = re.compile(r"(?<!\w)[xх×]\s*(\d+(?:[.,]\d+)?)", re.I)
+TIME_RX = re.compile(r"(?<!\d)(\d{1,2})[ :.](\d{2})(?!\d)")
+DIR_RX = re.compile(r"(покуп\w*|куп\w*|продаж\w*|прода\w*|\bвверх\b|\bвниз\b|\bcall\b|\bput\b|\bup\b|\bdown\b)", re.I)
+
+
+def _mult(text: str):
+    m = MULT_RX.search(text)
+    return float(m.group(1).replace(",", ".")) if m else None
 
 def _dir(word: str) -> str:
     w = word.lower()
