@@ -16,8 +16,8 @@ def tg_for(uid: str) -> TelegramManager:
     if uid not in _tg:
         m = TelegramManager()
 
-        async def on_msg(text, chat_id):
-            await _handler(uid, text, chat_id)
+        async def on_msg(text, chat_id, image=None):
+            await _handler(uid, text, chat_id, image=image)
 
         async def on_session(session, error=""):
             await update_settings(uid, {"tg_session": session, "tg_session_error": error})
