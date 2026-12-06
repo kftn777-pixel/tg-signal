@@ -57,6 +57,7 @@ DEFAULT_SETTINGS = {
     "loss_block": None,
     "streak_since": {},
     "signal_tz": "Europe/Moscow",
+    "trade_windows": [],
     "virtual_start_balance": 50000.0,
     "virtual_payout": 85,
 }

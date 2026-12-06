@@ -97,6 +97,7 @@ class SettingsIn(BaseModel):
     virtual_payout: Optional[int] = Field(None, ge=1, le=100)
     po_ssid_demo: Optional[str] = None
     po_ssid_real: Optional[str] = None
+    trade_windows: Optional[List[Dict]] = None
 
 
 class TgKeysIn(BaseModel):
@@ -240,6 +241,17 @@ async def write_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
         raise HTTPException(400, "Неизвестная стратегия")
     if "strategy" in fields:
         fields["real_mg_step"] = 0
+    if "trade_windows" in fields:
+        wins = fields["trade_windows"] or []
+        if len(wins) > 5:
+            raise HTTPException(400, "Не больше 5 интервалов торговли в день")
+        clean = []
+        for w in wins:
+            a, b = str((w or {}).get("from") or "").strip(), str((w or {}).get("to") or "").strip()
+            if not re.fullmatch(r"\d{1,2}:\d{2}", a) or not re.fullmatch(r"\d{1,2}:\d{2}", b):
+                raise HTTPException(400, "Интервал торговли: время в формате ЧЧ:ММ")
+            clean.append({"from": a.zfill(5), "to": b.zfill(5)})
+        fields["trade_windows"] = clean
     if "po_ssid_demo" in fields or "po_ssid_real" in fields:
         from po_client import fix_ssid
         for k in ("po_ssid_demo", "po_ssid_real"):

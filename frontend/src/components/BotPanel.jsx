@@ -9,6 +9,7 @@ import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 import { LossBlockButton, LossBlockInfo } from "@/components/LossBlock";
 import { DailyReset } from "@/components/DailyReset";
 import AutoDisable from "@/components/AutoDisable";
+import TradeWindows from "@/components/TradeWindows";
 
 const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours", "advice_hour", "charts_every_h"];
 
@@ -72,6 +73,8 @@ export default function BotPanel({ status, settings, refresh }) {
     const body = { strategy: f.strategy, priority: f.priority || "signal", signal_tz: f.signal_tz, auto_disable_manual: !!f.auto_disable_manual, morning_advice: f.morning_advice ?? true, notify_pocket: !!f.notify_pocket, notify_virtual: !!f.notify_virtual, daily_report: !!f.daily_report };
     NUM_FIELDS.forEach((k) => { if (f[k] !== "" && f[k] !== undefined) body[k] = Number(f[k]); });
     if (!f.auto_disable_manual) { delete body.auto_disable_wr; delete body.auto_disable_min; }
+    body.trade_windows = (Array.isArray(f.trade_windows) ? f.trade_windows : []).slice(0, 5)
+      .filter((w) => w && w.from && w.to).map((w) => ({ from: w.from, to: w.to }));
     const r = await call(() => api.put("/settings", body), "Настройки сохранены");
     if (r) setF(r);
     refresh();
@@ -123,6 +126,7 @@ export default function BotPanel({ status, settings, refresh }) {
           <Field label="Часовой пояс сигналов">
             <Input data-testid="setting-signal_tz" className={inputCls} value={f.signal_tz || ""} onChange={(e) => set("signal_tz", e.target.value)} />
           </Field>
+          <TradeWindows value={f.trade_windows} onChange={(v) => set("trade_windows", v)} />
         </div>
         <div className="flex flex-col gap-1.5 border border-zinc-800 p-2">
           <div className="label-x">Уведомления в «Избранное» Telegram</div>

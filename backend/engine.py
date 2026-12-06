@@ -916,6 +916,21 @@ async def check_streak(uid: str, ch, s: dict) -> None:
     await send_tg(uid, f"⛔ Pocket Option: торговля по всем каналам заблокирована на {hours:g} ч — {n} проигрышей подряд в «{ch.get('title')}». Разблокировать — красной кнопкой на панели «Автоторговля».")
 
 
+def in_trade_window(s: dict) -> bool:
+    """Интервалы торговли из настроек: до 5 окон в сутки по часовому поясу сигналов. Пусто — круглосуточно."""
+    wins = s.get("trade_windows") or []
+    if not wins:
+        return True
+    hm = datetime.now(ZoneInfo(s.get("signal_tz") or "Europe/Moscow")).strftime("%H:%M")
+    for w in wins:
+        a, b = str((w or {}).get("from") or ""), str((w or {}).get("to") or "")
+        if not a or not b:
+            continue
+        if (a <= hm < b) if a <= b else (hm >= a or hm < b):
+            return True
+    return False
+
+
 async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: bool = False):
     if chan_id is None or not s.get("daily_stop_pct"):
         return None
@@ -944,6 +959,8 @@ async def run_real(ctx: dict, p: dict, s: dict):
         block = await schedule_block(uid, ctx["ch"], s)
         if block:
             return f"Pocket Option: {block}"
+    if not in_trade_window(s):
+        return "Pocket Option: вне интервалов торговли — сделка только виртуально"
     user = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not access_info(user)["full_access"]:
         return "Pocket Option: нужна подписка"
