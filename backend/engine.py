@@ -189,7 +189,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         except Exception as e:
             log.warning("ahead read: %s", e)
             asp = None
-        if asp and asp["type"] == "open" and not (asp.get("time") and -1800 < _late_s(s, asp["time"]) < 120):
+        if asp and asp["type"] == "open" and not (asp.get("time") and -1800 < _late_s(s, asp["time"]) < 1800):
             asp = None
         if asp:
             if asp.get("asset"):
@@ -323,6 +323,10 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             import recon
             late = _late_s(s, minute)
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
+            if sync and late < -1800:
+                await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp},
+                                 note=f"Слишком заранее (вход в {minute}) — не ставим")
+                return {**sig, "status": "ignored"}
             fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
             result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire, mult=sp.get("multiplier"))
     else:
