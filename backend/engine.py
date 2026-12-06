@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from prices import CRYPTO
-from db import db, get_settings, update_settings, now, iso, STRATEGIES
+from db import db, get_settings, update_settings, now, iso, STRATEGIES, MG_STRATEGIES
 from signal_parser import parse_signal
 from session_parser import parse_session, parse_report
 from hub import po_for, tg_for
@@ -25,6 +25,10 @@ def calc_amount(strategy: str, s: dict, balance: float, mg_step: int) -> float:
         a = s["fixed_amount"]
     elif strategy == "percent":
         a = balance * s["percent"] / 100
+    elif strategy == "fixed_mg":
+        a = s["fixed_amount"] * (s["mg_multiplier"] ** mg_step)
+    elif strategy == "percent_mg":
+        a = balance * s["percent"] / 100 * (s["mg_multiplier"] ** mg_step)
     else:
         base = balance * s["mg_base_pct"] / 100 if s.get("mg_base_pct") else s["mg_base"]
         a = base * (s["mg_multiplier"] ** mg_step)
@@ -780,7 +784,7 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
         if not amount or amount < 1:
             continue
         th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], st)
-        t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st == "martingale" else None),
+        t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st in MG_STRATEGIES else None),
              "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "payout_source": pay_src, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
         await db.trades.insert_one(dict(t))
         trades.append(t)
@@ -918,7 +922,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
         amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"], balance), 2)
     if amount < 1:
         return "Pocket Option: недостаточно средств"
-    t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
+    t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] in MG_STRATEGIES else None),
          "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
     await db.trades.insert_one(dict(t))
     await fire_wait(p)
@@ -960,7 +964,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
         await check_streak(uid, ctx["ch"], s)
     if s["notify_pocket"]:
         await notify_pocket(uid, {**t, "result": res, "profit": profit}, balance + profit)
-    if s["strategy"] == "martingale":
+    if s["strategy"] in MG_STRATEGIES:
         nxt = next_mg_step(step, res, s["mg_max_steps"]) if not p.get("overlap") else 0 if res == "win" else None
         if nxt is not None:
             await (poaccounts.set_step(uid, acc["id"], nxt) if acc else update_settings(uid, {"real_mg_step": nxt}))
@@ -968,7 +972,7 @@ async def run_real(ctx: dict, p: dict, s: dict):
 
 
 RES_RU = {"win": "✅ ВЫИГРЫШ", "loss": "❌ ПРОИГРЫШ", "draw": "➖ НИЧЬЯ"}
-STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
+STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл", "fixed_mg": "Фикс.+март.", "percent_mg": "%+март."}
 
 
 async def send_tg(uid: str, text: str, translate: bool = True) -> None:
