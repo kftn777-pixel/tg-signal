@@ -11,7 +11,7 @@ IDLE_MIN = 90
 
 
 def _cid(raw: str):
-    if str(raw).startswith("yt:"):
+    if str(raw).startswith(("yt:", "own:")):
         return raw
     try:
         return int(raw)
@@ -211,9 +211,10 @@ async def stats_channels(days: int = Query(30, ge=1, le=365), u: dict = Depends(
                                 {"_id": 0, "channel_id": 1, "result": 1, "profit": 1}).to_list(100000)
     acc = {c["channel_id"]: c for c in (await compare_data(uid, since))["channels"]}
     out = []
-    for c in s["tg_channels"] + s.get("yt_channels", []):
+    for c in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", []):
         a = acc.get(c["id"]) or {}
-        out.append({"id": c["id"], "title": c.get("title"), "kind": "youtube" if str(c["id"]).startswith("yt:") else "telegram",
+        kind = "youtube" if str(c["id"]).startswith("yt:") else "own" if str(c["id"]).startswith("own:") else "telegram"
+        out.append({"id": c["id"], "title": c.get("title"), "kind": kind,
                     **_agg([r for r in rows if r.get("channel_id") == c["id"]]), "reports": a.get("reports", 0), "match_rate": a.get("match_rate")})
     return sorted(out, key=lambda x: -x["trades"])
 
