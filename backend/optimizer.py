@@ -184,11 +184,11 @@ def to_preset(p: dict, uses_overlaps: bool) -> dict:
 async def recommendations(u: dict = Depends(get_current_user)):
     s = await get_settings(u["user_id"])
     out = []
-    for ch in s["tg_channels"] + s.get("yt_channels", []):
+    for ch in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", []):
         outs, payout, overlaps = await channel_outcomes(ch["id"])
         decided = [o for o in outs if o[1] in ("win", "loss")]
         wins = sum(1 for o in decided if o[1] == "win")
-        item = {"channel_id": ch["id"], "title": ch["title"], "kind": "youtube" if str(ch["id"]).startswith("yt:") else "telegram",
+        item = {"channel_id": ch["id"], "title": ch["title"], "kind": "youtube" if str(ch["id"]).startswith("yt:") else "own" if str(ch["id"]).startswith("own:") else "telegram",
                 "history": len(outs), "winrate": round(wins / len(decided) * 100, 1) if decided else 0.0,
                 "max_loss_streak": max_loss_streak(outs), "payout": round(payout * 100), "preset": ch.get("preset"),
                 "preset_enabled": bool(ch.get("preset_enabled")), "recommendation": None, "short_history": len(outs) < 30}
@@ -217,7 +217,7 @@ async def apply(body: ApplyIn, u: dict = Depends(get_current_user)):
     uid = u["user_id"]
     s = await get_settings(uid)
     found = False
-    for key in ("tg_channels", "yt_channels"):
+    for key in ("tg_channels", "yt_channels", "own_channels"):
         for c in s.get(key, []):
             if str(c["id"]) == body.channel_id:
                 found = True
@@ -227,7 +227,7 @@ async def apply(body: ApplyIn, u: dict = Depends(get_current_user)):
                     c["preset"] = {k: v for k, v in body.preset.items() if k in allowed}
     if not found:
         raise HTTPException(404, "Канал не найден")
-    await update_settings(uid, {"tg_channels": s["tg_channels"], "yt_channels": s.get("yt_channels", [])})
+    await update_settings(uid, {"tg_channels": s["tg_channels"], "yt_channels": s.get("yt_channels", []), "own_channels": s.get("own_channels", [])})
     return {"ok": True}
 
 
@@ -237,7 +237,7 @@ async def autotune(uid: str) -> dict:
     from db import iso
     s = await get_settings(uid)
     chans, per = [], {}
-    for ch in s["tg_channels"] + s.get("yt_channels", []):
+    for ch in s["tg_channels"] + s.get("yt_channels", []) + s.get("own_channels", []):
         outs, payout, _ = await channel_outcomes(ch["id"])
         chans.append((outs, payout))
         per[str(ch["id"])] = (outs, payout)
@@ -249,7 +249,7 @@ async def autotune(uid: str) -> dict:
         if not s.get("auto_disable_manual"):
             upd["auto_disable_wr"], upd["auto_disable_min"] = best["wr"], best["n"]
     changed = False
-    for key in ("tg_channels", "yt_channels"):
+    for key in ("tg_channels", "yt_channels", "own_channels"):
         for c in s.get(key, []):
             if c.get("preset_enabled") and c.get("preset") and not s.get("auto_disable_manual"):
                 ad = await asyncio.to_thread(tune_disable, [per[str(c["id"])]])
@@ -257,7 +257,7 @@ async def autotune(uid: str) -> dict:
                     c["preset"].update(auto_disable_wr=ad["wr"], auto_disable_min=ad["n"])
                     changed = True
     if changed:
-        upd["tg_channels"], upd["yt_channels"] = s["tg_channels"], s.get("yt_channels", [])
+        upd["tg_channels"], upd["yt_channels"], upd["own_channels"] = s["tg_channels"], s.get("yt_channels", []), s.get("own_channels", [])
     await update_settings(uid, upd)
     try:
         from special import autotune_payout
