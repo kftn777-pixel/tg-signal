@@ -20,7 +20,7 @@ STOP = re.compile(r"(зафиксир\w*\s+убыт|закончим|стоп\b|
 
 def _dir(word: str) -> str:
     w = word.lower()
-    return "call" if w.startswith("куп") or w.startswith("покуп") else "put"
+    return "call" if w.startswith(("куп", "покуп", "вверх", "выше", "call", "up", "buy", "▲", "⬆")) else "put"
 
 
 def parse_session(text: str):
@@ -33,9 +33,10 @@ def parse_session(text: str):
     o = OPEN.search(t) or OPEN_OV.search(t)
     if o:
         exp = expiry_from_text(t[o.end():])
-        out.update(type="open", direction=_dir(o.group(4)), overlap=bool(o.group(3)),
+        out.update(type="open", direction=_dir(o.group(4)),
+                   overlap=bool(o.group(3)) or (bool(OVER_RX.search(t)) and not NO_OVER_RX.search(t)),
                    time=f"{int(o.group(1)):02d}:{o.group(2)}" if o.group(1) else None,
-                   expiry=exp if exp and 5 <= exp <= 3600 else None)
+                   expiry=exp if exp and 5 <= exp <= 3600 else None, multiplier=_mult(t))
     w = WIN.search(t)
     if w:
         out["plan_win"] = {"time": f"{int(w.group(1)):02d}:{w.group(2)}", "direction": _dir(w.group(3))}
@@ -43,9 +44,16 @@ def parse_session(text: str):
             out.update(type="open", direction=out["plan_win"]["direction"], overlap=False, time=None, implied=True)
     lo = LOSS.search(t)
     if lo:
-        out["plan_loss"] = {"time": f"{int(lo.group(1)):02d}:{lo.group(2)}", "direction": _dir(lo.group(3)), "overlap": True}
+        out["plan_loss"] = {"time": f"{int(lo.group(1)):02d}:{lo.group(2)}", "direction": _dir(lo.group(3)), "overlap": True,
+                            "multiplier": _mult(t)}
     elif LOSS_STOP.search(t):
         out["plan_loss"] = {"stop": True}
+    if not o and not w and not lo and len(t) <= 140 and not re.search(r"если|не зайд|\?", t, re.I):
+        tm, dr = TIME_RX.search(t), DIR_RX.search(t)
+        if tm and dr:
+            out.update(type="open", direction=_dir(dr.group(1)),
+                       overlap=bool(OVER_RX.search(t)) and not NO_OVER_RX.search(t),
+                       time=f"{int(tm.group(1)):02d}:{tm.group(2)}", expiry=None, multiplier=_mult(t))
     if out:
         out.setdefault("type", "plan")
         return out
