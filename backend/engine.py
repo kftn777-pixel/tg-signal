@@ -11,7 +11,7 @@ from pymongo import ReturnDocument
 from prices import CRYPTO
 from db import db, get_settings, update_settings, now, iso, STRATEGIES, MG_STRATEGIES
 from signal_parser import parse_signal
-from session_parser import parse_session, parse_report
+from session_parser import parse_session, parse_report, OV_CMD
 from hub import po_for, tg_for
 from auth import access_info
 import prices
@@ -317,7 +317,24 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     if sp["type"] == "open" and ch and sig["source"] == "youtube" and sig.get("origin") != "video":
         return await yt_prepare(uid, sig, ch, sp.get("asset") or sess["asset"], sess["asset"] + ("_otc" if sess["otc"] else ""), sp["direction"], sp.get("expiry"), p_extra={"session": sp})
     if sp["type"] == "open":
-        if sig.get("origin") not in ("voice", "video") and (sess.get("executed") or {}).get(mkey) == sp["direction"]:
+        ov_cmd = bool(OV_CMD.match(" ".join((sig.get("text") or "").split()))) and sig.get("origin") not in ("voice", "video")
+        overlap = bool(sp.get("overlap")) or ov_cmd
+        direction = sp["direction"] or sess.get("last_direction")
+        if not direction:
+            last = await db.signals.find_one({"user_id": uid, "channel_id": sig["channel_id"], "parsed.is_signal": True,
+                                              "received_at": {"$gte": iso(now() - timedelta(minutes=30))}, "id": {"$ne": sig["id"]}},
+                                             {"_id": 0, "parsed": 1}, sort=[("received_at", -1)])
+            direction = ((last or {}).get("parsed") or {}).get("direction")
+        if ov_cmd:
+            same = await db.signals.find_one({"user_id": uid, "channel_id": sig["channel_id"], "id": {"$ne": sig["id"]},
+                                              "text": sig.get("text"), "received_at": {"$gte": iso(now() - timedelta(seconds=45))}})
+            if same:
+                await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Повтор сообщения за 45 сек")
+                return {**sig, "status": "ignored"}
+        if not direction:
+            await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: направление сделки не понято")
+            return {**sig, "status": "ignored"}
+        if not overlap and (sess.get("executed") or {}).get(mkey) == direction:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
         else:
             import recon
@@ -328,7 +345,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
                                  note=f"Слишком заранее (вход в {minute}) — не ставим")
                 return {**sig, "status": "ignored"}
             fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
-            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire, mult=sp.get("multiplier"))
+            result = await session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire, mult=sp.get("multiplier"))
     else:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
     if sp.get("plan_win") or sp.get("plan_loss"):

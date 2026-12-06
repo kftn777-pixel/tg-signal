@@ -17,6 +17,7 @@ REP_LOSS = re.compile(r"(минус|не\s*зашл|зафиксир\w*\s+убы
 REP_WIN = re.compile(r"^\s*(?:\+|плюс|профит|✅|win\b|зашла|сделка\s+зашла|есть\s+плюс|в\s+плюс)", re.I)
 STOP = re.compile(r"(зафиксир\w*\s+убыт|закончим|стоп\b|меняем\s+(валютную\s+)?пару|меняю\s+пару)", re.I)
 
+OV_CMD = re.compile(r"^\s*(?:в\s*(\d{1,2})[ :.](\d{2})\s*,?\s*)?(?:(?:перв|втор|трет)\w*\s+)?(?:перекрыт|перекрыва|догон|мартин)\w*(?:\s+(покупк|продаж|куп|прод)\w*)?\s*[.!]?$", re.I)
 OVER_RX = re.compile(r"перекрыт|перекрыва|догон|мартин|\bmartingale\b", re.I)
 NO_OVER_RX = re.compile(r"без\s+перекрыт|не\s+перекрыва|без\s+догона|без\s+мартин", re.I)
 MULT_RX = re.compile(r"(?<!\w)[xх×]\s*(\d+(?:[.,]\d+)?)", re.I)
@@ -39,6 +40,12 @@ def parse_session(text: str):
     m = PAIR.match(t)
     if m:
         return {"type": "pair", "asset": (m.group(1) + m.group(2)).upper(), "otc": bool(m.group(3))}
+    cmd = OV_CMD.match(t)
+    if cmd and len(t) <= 60:
+        d = cmd.group(3)
+        return {"type": "open", "overlap": True, "direction": _dir(d) if d else None,
+                "time": f"{int(cmd.group(1)):02d}:{cmd.group(2)}" if cmd.group(1) else None,
+                "expiry": None, "multiplier": _mult(t)}
     out = {}
     o = OPEN.search(t) or OPEN_OV.search(t)
     if o:
