@@ -347,6 +347,8 @@
  "% + мартингейл": "% + martingale",
  "Фикс.+март.": "Fixed+mart.",
  "%+март.": "%+mart.",
+ "База — «Фикс. сумма $» × множитель за проигрыш": "Base — «Fixed amount $» × multiplier after a loss",
+ "База — «% от баланса» × множитель за проигрыш": "Base — «% of balance» × multiplier after a loss",
  "Месяц": "Month",
  "Микрофон / кабель": "Microphone / cable",
  "Микрофон включён, жду эфир": "Microphone on, waiting for the stream",
