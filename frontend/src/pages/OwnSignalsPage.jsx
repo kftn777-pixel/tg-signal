@@ -7,6 +7,7 @@ import OwnImages from "@/components/own/OwnImages";
 import OwnSettings from "@/components/own/OwnSettings";
 import OwnCombos from "@/components/own/OwnCombos";
 import OwnCorrection from "@/components/own/OwnCorrection";
+import OwnHeader from "@/components/own/OwnHeader";
 import { Panel, btnPrimary, inputCls } from "@/components/kit";
 import { api, call } from "@/lib/api";
 
@@ -44,6 +45,7 @@ export default function OwnSignalsPage() {
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
+      {d && <OwnHeader d={d} reload={load} />}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-3 flex flex-col gap-4">
           <Panel testId="own-list" title="Свои сигналы" icon={Crosshair}>
