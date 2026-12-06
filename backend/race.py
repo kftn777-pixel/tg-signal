@@ -59,11 +59,11 @@ def first(uid, chat_id, text, source):
 def handler(process_signal):
     """Оборачивает engine.process_signal для MTProto-источника."""
 
-    async def wrapped(uid, text, chat_id=None, captured_at=None, extra=None):
-        if not first(uid, chat_id, text, "mtproto"):
+    async def wrapped(uid, text, chat_id=None, captured_at=None, extra=None, image=None):
+        if not first(uid, chat_id, (text or "") + (" [фото]" if image else ""), "mtproto"):
             log.info("дубль из mtproto: канал %s уже обработан", chat_id)
             return {"duplicate": True, "source": "mtproto"}
-        return await process_signal(uid, text, chat_id, captured_at, extra)
+        return await process_signal(uid, text, chat_id, captured_at, extra, image=image)
 
     return wrapped
 
