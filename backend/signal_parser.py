@@ -51,12 +51,20 @@ def expiry_from_text(text: str):
 PAIR_RX = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*/\s*([A-Z]{3})(?![A-Za-z])")
 OTC_RX = re.compile(r"OTC|ОТС", re.I)
 SKIP_RX = re.compile(r"перекр|догон|martingale|\bx\d|итог|результат|\bwin\b|\bloss\b|плюс|минус|отч[её]т", re.I)
+OVERLAP_RX = re.compile(r"перекрыт|перекрыва|догон|мартин|\bmartingale\b", re.I)
+NO_OVERLAP_RX = re.compile(r"без\s+перекрыт|не\s+перекрыва|без\s+догона", re.I)
+MULT_RX = re.compile(r"(?<!\w)[xх×]\s*(\d+(?:[.,]\d+)?)", re.I)
 ENTRY_RX = re.compile(r"(?:вход|в|at|entry)\s*(\d{1,2}):(\d{2})", re.I)
 CALL_WORDS = ("вверх", "выше", "call", "up", "buy", "покуп", "🔼", "⬆", "📈")
 
 
 def quick_parse(text: str):
-    """Deterministic fast path for plain «PAIR direction expiry» signals."""
+    """Deterministic fast path for plain «PAIR direction expiry» signals and «перекрытие» commands."""
+    if len(text) <= 200 and OVERLAP_RX.search(text) and not NO_OVERLAP_RX.search(text) and not PAIR_RX.search(text):
+        m = MULT_RX.search(text)
+        return {"is_signal": False, "is_overlap": True,
+                "multiplier": float(m.group(1).replace(",", ".")) if m else None,
+                "expiry_seconds": expiry_from_text(text)}
     if len(text) > 200 or SKIP_RX.search(text):
         return None
     m, d = PAIR_RX.search(text), DIR_WORD.search(text)
