@@ -27,7 +27,7 @@ function ChannelList({ rows, sel, setSel }) {
         {rows.map((c) => (
           <button key={String(c.id)} data-testid={`stats-ch-${c.id}`} onClick={() => setSel(c.id)}
             className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${sel === c.id ? "bg-zinc-800" : "hover:bg-zinc-900"}`}>
-            <span className={`text-[9px] font-mono px-1 border ${c.kind === "youtube" ? "border-red-500/40 text-red-400" : "border-sky-500/40 text-sky-400"}`}>{c.kind === "youtube" ? "YT" : "TG"}</span>
+            <span className={`text-[9px] font-mono px-1 border ${c.kind === "youtube" ? "border-red-500/40 text-red-400" : c.kind === "own" ? "border-emerald-500/40 text-[#00E676]" : "border-sky-500/40 text-sky-400"}`}>{c.kind === "youtube" ? "YT" : c.kind === "own" ? "СВ" : "TG"}</span>
             <span className="flex-1 truncate">{c.title}{rows.filter((x) => x.title === c.title).length > 1 && <span className="text-zinc-500"> · {String(c.id).slice(-5)}</span>}</span>
             <span className="font-mono text-zinc-400">{c.trades}</span>
             <span className="font-mono w-12 text-right" style={{ color: wrColor(c.wr) }}>{c.wr == null ? "—" : `${fmt(c.wr, 0)}%`}</span>
