@@ -235,6 +235,15 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
             {"user_id": uid, "channel_id": chat_id, "parsed.is_signal": True, "received_at": {"$gte": since}, "id": {"$ne": sig["id"]}},
             {"_id": 0}, sort=[("received_at", -1)])
         if not prev:
+            key = {"user_id": uid, "channel_key": str((ch or {}).get("merge_with") or sig["channel_id"])}
+            sess = await db.channel_sessions.find_one(key, {"_id": 0})
+            last = await db.trades.find_one({"user_id": uid, "channel_id": chat_id, "kind": "pocket"},
+                                            {"_id": 0, "direction": 1}, sort=[("opened_at", -1)])
+            direction = (sess or {}).get("last_direction") or (last or {}).get("direction")
+            if sess and sess.get("asset") and direction:
+                await set_signal(sig["id"], pair_note="Перекрытие без исходного сигнала — по последней сделке канала")
+                return await session_trade(uid, sig, sess, key, direction, True, msk_now(s).strftime("%H:%M"), s, ch,
+                                           mult=parsed.get("multiplier"))
             await set_signal(sig["id"], status="ignored", parsed=parsed, note="Перекрытие: нет исходного сигнала за 30 мин")
             return {**sig, "status": "ignored", "parsed": parsed}
         mult = s["mg_multiplier"] if manual(s, ch) else parsed.get("multiplier") or s["mg_multiplier"]
