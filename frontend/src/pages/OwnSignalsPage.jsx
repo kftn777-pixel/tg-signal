@@ -6,6 +6,7 @@ import TopBar from "@/components/TopBar";
 import OwnImages from "@/components/own/OwnImages";
 import OwnSettings from "@/components/own/OwnSettings";
 import OwnCombos from "@/components/own/OwnCombos";
+import OwnChart from "@/components/own/OwnChart";
 import OwnCorrection from "@/components/own/OwnCorrection";
 import OwnHeader from "@/components/own/OwnHeader";
 import { Panel, btnPrimary, inputCls } from "@/components/kit";
@@ -68,6 +69,7 @@ export default function OwnSignalsPage() {
             <>
               <Panel testId="own-images-panel" title={`Обучение · ${d.name}`} icon={Images}><OwnImages d={d} reload={load} /></Panel>
               <Panel testId="own-combos-panel" title="Пары и таймфреймы · внутренняя торговля и отбор" icon={Activity}><OwnCombos d={d} /></Panel>
+              <Panel testId="own-chart-panel" title="График и результат" icon={Activity}><OwnChart d={d} /></Panel>
               {d.rules && <Panel testId="own-corr-panel" title="Самоанализ проигрышей и коррекция" icon={Activity}><OwnCorrection d={d} reload={load} /></Panel>}
               <Panel testId="own-fires-panel" title="Последние срабатывания" icon={Crosshair}><Fires d={d} /></Panel>
             </>
