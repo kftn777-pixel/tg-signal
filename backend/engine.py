@@ -310,7 +310,8 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     if not sess or not sess.get("asset"):
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: пара ещё не объявлена")
         return {**sig, "status": "ignored"}
-    minute = sp.get("time") or msk_now(s).strftime("%H:%M")
+    ref = sp.get("time")
+    minute = _next_minute(ref) if ref else msk_now(s).strftime("%H:%M")
     mkey = msk_now(s).strftime("%Y%m%d") + minute.replace(":", "")
     result = {**sig, "status": "ignored"}
     if sp["type"] == "open" and ch and sig["source"] == "youtube" and sig.get("origin") != "video":
@@ -320,7 +321,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: уже исполнено по плану")
         else:
             import recon
-            late = _late_s(s, sp.get("time"))
+            late = _late_s(s, minute)
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
             fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
             result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire, mult=sp.get("multiplier"))
@@ -329,9 +330,10 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     if sp.get("plan_win") or sp.get("plan_loss"):
         sess = await db.channel_sessions.find_one_and_update(key, {"$inc": {"gen": 1}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
         import recon
-        if recon.candle_sync(ch) and sess.get("last_minute") == minute and sess.get("last_direction"):
+        lm = sess.get("last_minute")
+        if recon.candle_sync(ch) and lm in {minute, ref} - {None} and sess.get("last_direction"):
             asyncio.create_task(run_plan_candle(uid, key, sess["gen"], sp, s, ch, sig))
-        elif sess.get("last_open_price") and sess.get("last_minute") == minute:
+        elif sess.get("last_open_price") and lm in {minute, ref} - {None}:
             asyncio.create_task(run_plan(uid, key, sess["gen"], sp, s, ch, sig))
     return result
 
@@ -382,7 +384,7 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
     await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None,
                                                         "last_direction": direction, "last_minute": minute, "updated_at": iso(),
                                                         f"executed.{msk_now(s).strftime('%Y%m%d')}{minute.replace(':', '')}": direction}})
-    await set_signal(sig["id"], status="executing", parsed=p)
+    await set_signal(sig["id"], status="executing", parsed=p, note=f"Вход на свече {minute}")
     asyncio.create_task(execute(uid, sig["id"], p, ch))
     return {**sig, "status": "executing", "parsed": p}
 
@@ -393,9 +395,10 @@ async def remember_open_price(uid, key, sig_id, p) -> None:
 
 
 async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
-    plan_t = (sp.get("plan_win") or sp.get("plan_loss") or {}).get("time")
-    if not plan_t:
+    plan_ref = (sp.get("plan_win") or sp.get("plan_loss") or {}).get("time")
+    if not plan_ref:
         return
+    plan_t = _next_minute(plan_ref)
     local = msk_now(s)
     hh, mm = map(int, plan_t.split(":"))
     target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -438,6 +441,13 @@ def _late_s(s: dict, hhmm) -> float:
     st = t.replace(hour=hh, minute=mm, second=0, microsecond=0)
     d = (t - st).total_seconds()
     return d + 86400 if d < -43200 else d
+
+
+def _next_minute(hhmm: str) -> str:
+    """Трейдер пишет свечу-ориентир: вход — на следующей свече, по её закрытию."""
+    hh, mm = map(int, hhmm.split(":"))
+    total = (hh * 60 + mm + 1) % 1440
+    return f"{total // 60:02d}:{total % 60:02d}"
 
 
 async def _candle_now(po, po_asset: str, m_ts: int):
@@ -497,9 +507,10 @@ async def fire_wait(p: dict) -> None:
 
 async def run_plan_candle(uid, key, gen, sp, s, ch, origin) -> None:
     """Plan «если зайдёт — X, если нет — перекрытие Y»: decide by the trader's candle and enter in the last part of the closing second."""
-    plan_t = (sp.get("plan_win") or sp.get("plan_loss") or {}).get("time")
-    if not plan_t:
+    plan_ref = (sp.get("plan_win") or sp.get("plan_loss") or {}).get("time")
+    if not plan_ref:
         return
+    plan_t = _next_minute(plan_ref)
     local = msk_now(s)
     hh, mm = map(int, plan_t.split(":"))
     target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
