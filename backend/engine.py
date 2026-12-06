@@ -17,7 +17,7 @@ from auth import access_info
 import prices
 import volatility
 import imgread
-import multipart
+import multisig
 
 log = logging.getLogger("engine")
 
@@ -156,12 +156,12 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     multi = None
     if chat_id is not None and sig["source"] == "telegram" and not rp and mode != "session" and sig.get("origin") not in ("voice", "video"):
         if quick_parse(text, s["signal_tz"]):
-            multipart.clear(uid, chat_id)
+            multisig.clear(uid, chat_id)
         else:
-            multipart.push(uid, chat_id, text)
-            multi = multipart.merged(uid, chat_id, s["signal_tz"])
+            multisig.push(uid, chat_id, text)
+            multi = multisig.merged(uid, chat_id, s["signal_tz"])
             if multi:
-                multipart.clear(uid, chat_id)
+                multisig.clear(uid, chat_id)
                 text = sig["text"] = multi["text"]
                 await set_signal(sig["id"], text=text, note=f"Сигнал склеен из {multi['parts']} сообщений")
     sp = None if multi else (parse_session(text) if mode != "ai" or sig.get("origin") == "voice" else None)
