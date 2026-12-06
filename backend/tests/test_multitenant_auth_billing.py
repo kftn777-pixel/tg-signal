@@ -147,7 +147,7 @@ def test_isolation_and_overlap():
     rows = a.get(f"{BASE_URL}/api/stats/channels").json()
     manual = [x for x in rows if x["channel_id"] is None]
     assert manual and manual[0]["title"] == "Ручной тест" and manual[0]["signals"] >= 1
-    assert set(manual[0]["virtual"]) == {"fixed", "percent", "martingale"}
+    assert set(manual[0]["virtual"]) == {"fixed", "percent", "martingale", "fixed_mg", "percent_mg"}
 
     # wait for completion
     f = wait_signal(a, s2["id"], timeout=60)
