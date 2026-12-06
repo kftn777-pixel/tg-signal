@@ -58,8 +58,8 @@ export default function VirtualDemo({ stats, refresh }) {
       icon={FlaskConical}
       right={<Button data-testid="virtual-reset-btn" onClick={reset} className={`${btnGhost} h-7`}><RotateCcw size={12} className="mr-1" /> Сброс</Button>}
     >
-      <p className="text-[11px] text-zinc-400 mb-3">Каждый сигнал проигрывается сразу по всем трём стратегиям на виртуальных счетах (без реальных денег). Точные котировки (включая OTC) берутся из Pocket Option после подключения; без него — приблизительные рыночные цены.</p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
+      <p className="text-[11px] text-zinc-400 mb-3">Каждый сигнал проигрывается сразу по всем стратегиям на виртуальных счетах (без реальных денег). Точные котировки (включая OTC) берутся из Pocket Option после подключения; без него — приблизительные рыночные цены.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-3">
         {Object.keys(STRATEGY_LABELS).map((k) => <StratCard key={k} k={k} d={stats?.strategies?.[k]} start={start} />)}
       </div>
       <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-400 mb-1">
