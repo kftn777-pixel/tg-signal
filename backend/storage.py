@@ -16,7 +16,7 @@ def _files():
 
 def put_object(path: str, data: bytes, content_type: str) -> dict:
     files = _files()
-    old = list(files.find({"filename": path}, {"_id": 1}))
+    old = list(files.find({"filename": path}))
     file_id = files.put(data, filename=path, contentType=content_type)
     for item in old:
         files.delete(item._id)
