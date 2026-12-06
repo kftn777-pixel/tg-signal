@@ -153,7 +153,7 @@ class TestSignals:
         assert d["parsed"]["po_asset"] == "BTCUSD" and d["parsed"]["direction"] == "put"
         time.sleep(4)
         vt = [t for t in s.get(f"{API}/trades?kind=virtual&limit=500").json() if t["signal_id"] == d["id"]]
-        assert sorted(t["strategy"] for t in vt) == ["fixed", "martingale", "percent"]
+        assert sorted(t["strategy"] for t in vt) == ["fixed", "fixed_mg", "martingale", "percent", "percent_mg"]
         assert all(t["status"] == "open" and t["open_price"] for t in vt)
         sig = wait_signal(s, d["id"], ["done", "error"], 110)
         assert sig and sig["status"] == "done", sig
@@ -169,7 +169,7 @@ class TestSignals:
         assert pocket == []
         st = s.get(f"{API}/stats").json()
         assert len(st["equity"]) >= 2
-        for k in ("fixed", "percent", "martingale"):
+        for k in ("fixed", "percent", "martingale", "fixed_mg", "percent_mg"):
             assert k in st["strategies"]
 
     def test_trades_filter(self, s):
