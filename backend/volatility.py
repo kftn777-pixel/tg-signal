@@ -309,7 +309,7 @@ async def markets_history(u: dict = Depends(get_current_user)):
     return {"markets": res}
 
 
-STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл"}
+STRAT_RU = {"fixed": "Фикс.", "percent": "% баланса", "martingale": "Мартингейл", "fixed_mg": "Фикс.+март.", "percent_mg": "%+март."}
 IND_RU = {"bbw": "ширина Боллинджера", "atr": "ATR"}
 
 
