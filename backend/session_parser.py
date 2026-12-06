@@ -58,7 +58,9 @@ def parse_session(text: str):
                             "multiplier": _mult(t)}
     elif LOSS_STOP.search(t):
         out["plan_loss"] = {"stop": True}
-    if not o and not w and not lo and len(t) <= 140 and not re.search(r"если|не зайд|\?", t, re.I):
+    if (not o and not w and not lo and len(t) <= 140
+            and not re.search(r"если|не зайд|\?", t, re.I)
+            and not (REP_LOSS.search(t) or REP_OV.search(t) or REP_FIRST.search(t))):
         tm, dr = TIME_RX.search(t), DIR_RX.search(t)
         if tm and dr:
             out.update(type="open", direction=_dir(dr.group(1)),
