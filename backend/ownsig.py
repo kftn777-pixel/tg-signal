@@ -270,8 +270,8 @@ def _clean(r: dict) -> dict:
 @router.post("/signals/{sid}/train")
 async def train(sid: str, u: dict = Depends(get_current_user)):
     d = await _mine(_uid(u), sid)
-    if not d["images"]:
-        raise HTTPException(400, "Загрузите хотя бы одну картинку")
+    if not d["images"] and not (d.get("description") or "").strip():
+        raise HTTPException(400, "Загрузите картинку или подробно опишите ситуацию")
     imgs = []
     for im in d["images"][:12]:
         data, _ = await asyncio.to_thread(storage.get_object, im["path"])
@@ -279,7 +279,8 @@ async def train(sid: str, u: dict = Depends(get_current_user)):
     notes = "\n".join(f"Картинка {i + 1}: {im['note']}" for i, im in enumerate(d["images"][:12]) if im.get("note"))
     chat = LlmChat(api_key=os.environ.get("OPENAI_API_KEY", ""), session_id=f"own-{uuid.uuid4()}", system_message=RULE_SYS).with_model("openai", "gpt-4.1")
     try:
-        raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}", file_contents=imgs))
+        hint = "" if imgs else "\nКартинок нет — построй правила только по пояснению трейдера."
+        raw = await chat.send_message(UserMessage(text=f"Название: {d['name']}\nПояснение трейдера: {d['description'] or '—'}\n{notes}{hint}", file_contents=imgs))
         parsed = _json(raw)
     except Exception as e:
         log.warning("own train %s: %s", sid, e)
@@ -502,6 +503,39 @@ async def scan_user(uid: str, sigs: list) -> None:
                     continue
                 _last[key] = time.time() + tf * (cr.expiry_for(c, d["rules"]) + 1)
                 await fire(uid, d, a, tf, c, st)
+
+
+@router.post("/signals/{sid}/fire")
+async def fire_now(sid: str, u: dict = Depends(get_current_user)):
+    """Ручной поиск ситуации прямо из системы, без Telegram: лучшая пара на каждый включённый ТФ."""
+    from hub import po_for
+    uid = _uid(u)
+    d = await _mine(uid, sid)
+    if not d.get("rules"):
+        raise HTTPException(400, "Сначала обучите сигнал по картинкам или описанию")
+    po = po_for(uid)
+    if not po.connected:
+        raise HTTPException(400, "Pocket Option не подключён — котировки недоступны")
+    stats = await combo_stats(uid, sid, d.get("history"))
+    assets = await _assets(po)
+    fired, checked = [], 0
+    for tf in d.get("timeframes") or TFS:
+        data = await _candles(po, assets, tf, 80)
+        best = None
+        for a, c in data.items():
+            checked += 1
+            st = stats.get(f"{a}|{tf}", {}).get("status", "explore")
+            if st in ("loser", "loser_hist") or time.gmtime().tm_hour in (d["rules"].get("skip_hours_utc") or []) \
+                    or not cr.match(c, d["rules"]):
+                continue
+            if best is None or (st == "winner" and best[2] != "winner"):
+                best = (a, c, st)
+        if best:
+            a, c, st = best
+            _last[(sid, a, tf)] = time.time() + tf * (cr.expiry_for(c, d["rules"]) + 1)
+            await fire(uid, d, a, tf, c, st)
+            fired.append({"asset": a, "tf": tf, "status": st})
+    return {"fired": len(fired), "checked": checked, "signals": fired}
 
 
 async def scan_loop() -> None:
