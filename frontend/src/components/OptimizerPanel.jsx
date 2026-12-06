@@ -40,7 +40,7 @@ function Row({ r, reload }) {
   return (
     <div data-testid={`optimizer-row-${r.channel_id}`} className="px-3 py-2 flex flex-col gap-1.5">
       <div className="flex items-center gap-2 text-xs">
-        <span className="text-[10px] text-zinc-500">{r.kind === "youtube" ? "YT" : "TG"}</span>
+        <span className="text-[10px] text-zinc-500">{r.kind === "youtube" ? "YT" : r.kind === "own" ? "СВ" : "TG"}</span>
         <span className="font-semibold truncate flex-1">{r.title}</span>
         <span className="font-mono text-[11px] text-zinc-400">ист. {r.history} · WR {fmt(r.winrate, 1)}% · макс. серия LOSS {r.max_loss_streak}</span>
         {r.recommendation && (
