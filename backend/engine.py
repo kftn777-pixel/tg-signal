@@ -16,6 +16,7 @@ from hub import po_for, tg_for
 from auth import access_info
 import prices
 import volatility
+import imgread
 
 log = logging.getLogger("engine")
 
@@ -136,7 +137,7 @@ async def attach_report(uid: str, sig: dict, rep: dict, s: dict):
     return prev
 
 
-async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, extra: dict = None) -> dict:
+async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, extra: dict = None, image: bytes = None) -> dict:
     s = await get_settings(uid)
     ch = channel_meta(s, chat_id)
     s = effective(s, ch)
@@ -151,6 +152,22 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     rp = parse_report(text) if chat_id is not None and not viewer else None
     prev = await attach_report(uid, sig, rp, s) if rp else None
     sp = parse_session(text) if mode != "ai" or sig.get("origin") == "voice" else None
+    if image and not sp and len((text or "").strip()) <= 40:
+        try:
+            vi = await imgread.read_session_image(image, text)
+        except Exception as e:
+            log.warning("image read: %s", e)
+            vi = None
+        if vi and vi.get("asset"):
+            asset = alias_asset(vi["asset"])
+            await ensure_pair(uid, sig, ch, asset, bool(vi.get("otc")))
+            await set_signal(sig["id"], image=vi, note=f"Фото канала: {asset}{' OTC' if vi.get('otc') else ''}")
+            if vi.get("direction") in ("call", "put"):
+                sp = {"type": "open", "direction": vi["direction"], "overlap": bool(vi.get("overlap")),
+                      "time": vi.get("entry_time"), "expiry": vi.get("expiry_seconds")}
+            else:
+                await set_signal(sig["id"], status="ignored")
+                return {**sig, "status": "ignored", "note": "Фото канала: пара объявлена"}
     max_delay = MAX_DELAY_VOICE if sig.get("origin") == "voice" else MAX_DELAY
     if sp and sp["type"] == "open" and captured_at and now().timestamp() - captured_at > max_delay:
         note = f"Опоздание {int(now().timestamp() - captured_at)} сек (> {max_delay}) — пропущено"
@@ -223,7 +240,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
             return {**sig, "status": "ignored", "parsed": parsed}
         mult = s["mg_multiplier"] if manual(s, ch) else parsed.get("multiplier") or s["mg_multiplier"]
         depth = ((prev["parsed"].get("overlap") or {}).get("depth") or 0) + 1
-        if depth > s["max_overlaps"]:
+        if manual(s, ch) and depth > s["max_overlaps"]:
             note = f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed={**parsed, "depth": depth}, note=note)
             return {**sig, "status": "skipped", "note": note}
@@ -306,7 +323,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             late = _late_s(s, sp.get("time"))
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
             fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
-            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire)
+            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire, mult=sp.get("multiplier"))
     else:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
     if sp.get("plan_win") or sp.get("plan_loss"):
@@ -338,7 +355,7 @@ async def close_session_log(log_id: str, reason: str) -> None:
     await db.session_log.update_one({"id": log_id, "ended_at": None}, {"$set": {"ended_at": iso(), "end_reason": reason}})
 
 
-async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None, trade=True, late=0, fire_at=None) -> dict:
+async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, expiry=None, trade=True, late=0, fire_at=None, mult=None) -> dict:
     expiry = s["default_expiry"] if manual(s, ch) else expiry or 60
     if not trade:
         day = msk_now(s).strftime("%Y%m%d")
@@ -355,11 +372,12 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
     step = 0
     if overlap and sess.get("last_signal_id"):
         step = sess.get("step", 0) + 1
-        if step > s["max_overlaps"]:
+        if manual(s, ch) and step > s["max_overlaps"]:
             note = f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено"
             await set_signal(sig["id"], status="skipped", parsed=p, note=note)
             return {**sig, "status": "skipped", "note": note}
-        p["overlap"] = {"prev_signal_id": sess["last_signal_id"], "multiplier": s["mg_multiplier"], "depth": step}
+        p["overlap"] = {"prev_signal_id": sess["last_signal_id"], "depth": step,
+                        "multiplier": s["mg_multiplier"] if manual(s, ch) else (mult or s["mg_multiplier"])}
     asyncio.create_task(remember_open_price(uid, key, sig["id"], p))
     await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None,
                                                         "last_direction": direction, "last_minute": minute, "updated_at": iso(),
@@ -405,7 +423,7 @@ async def run_plan(uid, key, gen, sp, s, ch, origin) -> None:
            "source": origin["source"], "received_at": iso(), "status": "parsing", "parsed": None, "note": "Авто по плану канала",
            "session_id": sess.get("log_id")}
     await db.signals.insert_one(dict(sig))
-    await session_trade(uid, sig, sess, key, plan["direction"], bool(plan.get("overlap")), plan_t, s, ch)
+    await session_trade(uid, sig, sess, key, plan["direction"], bool(plan.get("overlap")), plan_t, s, ch, mult=plan.get("multiplier"))
 
 
 _GATES: dict = {}
@@ -539,10 +557,11 @@ async def run_plan_candle(uid, key, gen, sp, s, ch, origin) -> None:
         step = 0
         if plan.get("overlap"):
             step = cur_s.get("step", 0) + 1
-            if step > s["max_overlaps"]:
+            if manual(s, ch) and step > s["max_overlaps"]:
                 await set_signal(sig["id"], status="skipped", decide=dec, note=f"Лимит перекрытий подряд ({s['max_overlaps']}) — пропущено")
                 return
-        br = {"direction": plan["direction"], **({"overlap": {"prev_signal_id": cur_s["last_signal_id"], "multiplier": s["mg_multiplier"], "depth": step}}
+        br = {"direction": plan["direction"], **({"overlap": {"prev_signal_id": cur_s["last_signal_id"], "depth": step,
+                                                                "multiplier": s["mg_multiplier"] if manual(s, ch) else (plan.get("multiplier") or s["mg_multiplier"])}}
                                                  if plan.get("overlap") and cur_s.get("last_signal_id") else {})}
         await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None, "last_direction": plan["direction"],
                                                             "last_minute": plan_t, "updated_at": iso(), f"executed.{day}{plan_t.replace(':', '')}": plan["direction"]}})
