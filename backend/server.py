@@ -635,8 +635,8 @@ async def channel_stats(u: dict = Depends(get_current_user)):
     async for d in db.signals.aggregate([{"$match": {"user_id": uid, "parsed.is_signal": True, "parsed.overlap": {"$exists": False}}},
                                          {"$group": {"_id": "$channel_id", "n": {"$sum": 1}, "title": {"$last": "$channel"}}}]):
         sig_counts[d["_id"]] = d
-    keys = {r.get("channel_id") for r in rows} | set(sig_counts) | {c["id"] for c in s["tg_channels"]}
-    titles = {c["id"]: c["title"] for c in s["tg_channels"]}
+    keys = {r.get("channel_id") for r in rows} | set(sig_counts) | {c["id"] for c in s["tg_channels"] + s.get("own_channels", [])}
+    titles = {c["id"]: c["title"] for c in s["tg_channels"] + s.get("own_channels", [])}
     out = []
     for k in keys:
         cr = [r for r in rows if r.get("channel_id") == k]
