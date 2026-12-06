@@ -347,6 +347,7 @@
  "% + мартингейл": "% + martingale",
  "Фикс.+март.": "Fixed+mart.",
  "%+март.": "%+mart.",
+ "Каждый сигнал проигрывается сразу по всем  стратегиям на виртуальных счетах (без реальных денег). Точные котировки (включая OTC) берутся из Pocket Option после подключения; без него — приблизительные рыночные цены.": "Each signal is played immediately across all strategies on virtual accounts (no real money). Exact quotes (including OTC) are taken from Pocket Option after connecting; without it — approximate market prices.",
  "База — «Фикс. сумма $» × множитель за проигрыш": "Base — «Fixed amount $» × multiplier after a loss",
  "База — «% от баланса» × множитель за проигрыш": "Base — «% of balance» × multiplier after a loss",
  "Месяц": "Month",
