@@ -103,6 +103,8 @@ export default function BotPanel({ status, settings, refresh }) {
               ))}
             </SelectContent>
           </Select>
+          {f.strategy === "fixed_mg" && <div className="mt-1 text-[10px] text-zinc-500">База — «Фикс. сумма $» × множитель за проигрыш</div>}
+          {f.strategy === "percent_mg" && <div className="mt-1 text-[10px] text-zinc-500">База — «% от баланса» × множитель за проигрыш</div>}
         </Field>
         <div className="grid grid-cols-2 gap-2">
           <Num k="fixed_amount" label="Фикс. сумма $" f={f} set={set} />
