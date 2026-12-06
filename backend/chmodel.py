@@ -38,17 +38,55 @@ def _fit(doc: dict, kb: int) -> dict:
     return {"style": style, "examples": examples}
 
 
-async def _channel(uid: str, cid) -> dict:
+def _age_days(created_at) -> int | None:
+    """Возраст модели в днях с момента создания (обучение его не сбрасывает)."""
+    if not created_at:
+        return None
+    try:
+        at = datetime.fromisoformat(str(created_at))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return max(0, (now() - at).days)
+
+
+async def _channel_and_kind(uid: str, cid) -> tuple:
     s = await db.settings.find_one({"_id": uid}, {"_id": 0, "tg_channels": 1, "yt_channels": 1, "own_channels": 1}) or {}
-    for c in s.get("tg_channels", []) + s.get("yt_channels", []) + s.get("own_channels", []):
-        if str(c.get("id")) == str(cid):
-            return c
-    return {}
+    for key, kind in (("tg_channels", "telegram"), ("yt_channels", "youtube"), ("own_channels", "own")):
+        for c in s.get(key, []):
+            if str(c.get("id")) == str(cid):
+                return c, kind
+    return {}, ""
+
+
+async def _channel(uid: str, cid) -> dict:
+    return (await _channel_and_kind(uid, cid))[0]
 
 
 async def limits(uid: str, cid) -> tuple:
+    """Размер и срок жизни: из канала, а если канал удалён — из сохранённой модели."""
     c = await _channel(uid, cid)
-    return int(c.get("ai_model_kb") or DEFAULT_KB), int(c.get("ai_model_days") or DEFAULT_DAYS)
+    if c:
+        return int(c.get("ai_model_kb") or DEFAULT_KB), int(c.get("ai_model_days") or DEFAULT_DAYS)
+    m = await db.ch_memory.find_one({"user_id": uid, "channel_id": str(cid)}, {"_id": 0, "kb": 1, "days": 1}) or {}
+    return int(m.get("kb") or DEFAULT_KB), int(m.get("days") or DEFAULT_DAYS)
+
+
+async def _save_model(uid: str, cid, fields: dict) -> None:
+    """Модель лежит в отдельной коллекции ch_memory: удаление канала её не стирает,
+    а created_at ставится один раз и не перезаписывается при обучении."""
+    c, kind = await _channel_and_kind(uid, cid)
+    kb, days = await limits(uid, cid)
+    patch = {**fields, "kb": kb, "days": days}
+    if c:
+        patch["title"] = c.get("title") or str(cid)
+        patch["kind"] = kind
+    await db.ch_memory.update_one(
+        {"user_id": uid, "channel_id": str(cid)},
+        {"$setOnInsert": {"created_at": iso()}, "$set": patch},
+        upsert=True,
+    )
 
 
 async def training(uid: str, cid) -> bool:
@@ -116,13 +154,65 @@ def _num(cid: str):
         return cid
 
 
+async def _quality(uid: str, cid, limit: int = 150):
+    """Насколько модель понимает канал: доля проверенных сообщений, разобранных так же,
+    как в итоге принято. Сообщения с вашим исправлением считаются ошибкой."""
+    rows = await db.signals.find({"user_id": uid, "channel_id": {"$in": [str(cid), _num(cid)]}},
+                                 {"_id": 0, "parsed": 1, "ai_check": 1, "fix": 1}).sort("received_at", -1).to_list(limit)
+    judged = [r for r in rows if r.get("ai_check") or r.get("fix")]
+    if not judged:
+        return None, 0
+    ok = 0
+    for r in judged:
+        if r.get("fix"):
+            continue
+        ai = r.get("ai_check") or {}
+        fin = r.get("parsed") or {}
+        if bool(ai.get("is_signal")) != bool(fin.get("is_signal")):
+            continue
+        if fin.get("is_signal") and (ai.get("asset") != fin.get("asset") or ai.get("direction") != fin.get("direction")):
+            continue
+        ok += 1
+    return round(100 * ok / len(judged)), len(judged)
+
+
+def _view(cid, m: dict, c: dict, kb: int, days: int, pct, judged: int) -> dict:
+    created = m.get("created_at") or m.get("learned_at")
+    return {"channel_id": str(cid), "title": (c or {}).get("title") or m.get("title") or str(cid),
+            "attached": bool(c), "created_at": created, "age_days": _age_days(created),
+            "learned_at": m.get("learned_at"), "expires_at": m.get("expires_at"), "size": _size(m),
+            "kb": kb, "days": days, "trained_pct": pct, "judged": judged,
+            "examples": len(m.get("examples") or [])}
+
+
+@router.get("/meta")
+async def models_meta(u: dict = Depends(get_current_user)):
+    """Возраст и обученность всех моделей пользователя — в том числе каналов, которые уже удалены."""
+    uid = _uid(u)
+    out = []
+    for m in await db.ch_memory.find({"user_id": uid}, {"_id": 0}).to_list(200):
+        cid = str(m.get("channel_id"))
+        c = await _channel(uid, cid)
+        kb, days = await limits(uid, cid)
+        pct, judged = await _quality(uid, cid)
+        out.append(_view(cid, m, c, kb, days, pct, judged))
+    return {"models": out}
+
+
+@router.delete("/{cid}")
+async def drop_model(cid: str, u: dict = Depends(get_current_user)):
+    await db.ch_memory.delete_one({"user_id": _uid(u), "channel_id": cid})
+    return {"ok": True}
+
+
 @router.get("/{cid}")
 async def get_model(cid: str, u: dict = Depends(get_current_user)):
     uid = _uid(u)
     m = await db.ch_memory.find_one({"user_id": uid, "channel_id": cid}, {"_id": 0}) or {}
     kb, days = await limits(uid, cid)
-    return {"style": m.get("style", ""), "examples": m.get("examples", []), "learned_at": m.get("learned_at"),
-            "expires_at": m.get("expires_at"), "kb": kb, "days": days, "size": _size(m),
+    pct, judged = await _quality(uid, cid)
+    return {**_view(cid, m, await _channel(uid, cid), kb, days, pct, judged),
+            "style": m.get("style", ""), "examples": m.get("examples", []),
             "training": await training(uid, cid), "messages": await _messages(uid, cid, 40)}
 
 
@@ -142,9 +232,8 @@ async def learn(cid: str, u: dict = Depends(get_current_user)):
     style = (await _llm(STYLE_SYS).send_message(UserMessage(text=f"СООБЩЕНИЯ КАНАЛА:\n{sample[:14000]}{fixes}"))).strip()
     kb, days = await limits(uid, cid)
     doc = _fit({"style": style[:3000], "examples": m.get("examples", [])}, kb)
-    await db.ch_memory.update_one({"user_id": uid, "channel_id": cid},
-                                  {"$set": {"style": doc["style"], "examples": doc["examples"], "learned_at": iso(),
-                                            "expires_at": iso(now() + timedelta(days=days))}}, upsert=True)
+    await _save_model(uid, cid, {"style": doc["style"], "examples": doc["examples"], "learned_at": iso(),
+                                 "expires_at": iso(now() + timedelta(days=days))})
     mem = await memory(uid, cid, days=days)
     for r in rows[:30]:
         try:
@@ -175,9 +264,8 @@ async def fix(cid: str, body: FixIn, u: dict = Depends(get_current_user)):
     kb, days = await limits(uid, cid)
     doc = await db.ch_memory.find_one({"user_id": uid, "channel_id": cid}, {"_id": 0}) or {}
     fitted = _fit(doc, kb)
-    await db.ch_memory.update_one({"user_id": uid, "channel_id": cid},
-                                  {"$set": {"examples": fitted["examples"], "style": fitted["style"], "learned_at": iso(),
-                                            "expires_at": iso(now() + timedelta(days=days))}})
+    await _save_model(uid, cid, {"examples": fitted["examples"], "style": fitted["style"], "learned_at": iso(),
+                                 "expires_at": iso(now() + timedelta(days=days))})
     await db.signals.update_one({"id": body.signal_id}, {"$set": {"fix": body.comment.strip()}})
     from signal_parser import parse_signal
     res = await parse_signal(sig["text"], await memory(uid, cid, days=days))
@@ -205,7 +293,6 @@ async def set_style(cid: str, body: StyleIn, u: dict = Depends(get_current_user)
     kb, days = await limits(uid, cid)
     m = await db.ch_memory.find_one({"user_id": uid, "channel_id": cid}, {"_id": 0}) or {}
     fitted = _fit({"style": body.style.strip(), "examples": m.get("examples", [])}, kb)
-    await db.ch_memory.update_one({"user_id": uid, "channel_id": cid},
-                                  {"$set": {"style": fitted["style"], "examples": fitted["examples"], "learned_at": iso(),
-                                            "expires_at": iso(now() + timedelta(days=days))}}, upsert=True)
+    await _save_model(uid, cid, {"style": fitted["style"], "examples": fitted["examples"], "learned_at": iso(),
+                                 "expires_at": iso(now() + timedelta(days=days))})
     return {"ok": True}

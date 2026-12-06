@@ -17,6 +17,7 @@ import { ExpiryOverride } from "@/components/ExpiryOverride";
 import { SnapButton } from "@/components/SnapButton";
 import { MultInput } from "@/components/MultInput";
 import { OwnChannelsList } from "@/components/OwnChannelsList";
+import { ageLabel, pctLabel } from "@/lib/chmodel";
 
 function KeysForm({ settings, f, setF }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -214,9 +215,20 @@ function DialogPicker({ dialogs, selected, toggle }) {
 function ChannelManager({ selected, refresh }) {
   const [dialogs, setDialogs] = useState(null);
   const [link, setLink] = useState("");
+  const [models, setModels] = useState({});
+  const loadModels = async () => {
+    const r = await call(() => api.get("/chmodel/meta"));
+    if (r) setModels(Object.fromEntries((r.models || []).map((m) => [String(m.channel_id), m])));
+  };
+  useEffect(() => { loadModels(); }, []);
+  const dropModel = async (cid) => {
+    await call(() => api.delete(`/chmodel/${encodeURIComponent(cid)}`), "Модель удалена");
+    loadModels();
+  };
   const save = async (channels, ok) => {
     await call(() => api.put("/telegram/channels", { channels }), ok);
     refresh();
+    loadModels();
   };
   const toggleDialog = (d) => {
     const exists = selected.some((c) => c.id === d.id);
@@ -235,7 +247,7 @@ function ChannelManager({ selected, refresh }) {
         {selected.map((c) => (
           <div key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 text-xs">
             <span className="truncate basis-full">{c.title}</span>
-            <AiModelControls c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Настройки ИИ сохранены")} />
+            <AiModelControls c={c} meta={models[String(c.id)]} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Настройки ИИ сохранены")} />
             <MultInput c={c} onSave={(m) => save(selected.map((x) => (x.id === c.id ? { ...x, mult: m } : x)), "Множитель сохранён")} />
             <select data-testid={`tg-channel-mode-${c.id}`} value={c.parse_mode || "auto"} title="Режим разбора сигналов"
               onChange={(e) => save(selected.map((x) => (x.id === c.id ? { ...x, parse_mode: e.target.value } : x)), "Режим разбора сохранён")}
@@ -244,7 +256,7 @@ function ChannelManager({ selected, refresh }) {
             </select>
             <PrioritySelect testId={`tg-channel-priority-${c.id}`} value={c.priority} onChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, priority: v } : x)), "Приоритет сохранён")} />
             <ScheduleButton c={c} onSave={(patch) => save(selected.map((x) => (x.id === c.id ? { ...x, ...patch } : x)), "Расписание сохранено")} />
-            <ChannelAI c={c} />
+            <ChannelAI c={c} onSaved={loadModels} />
             <label title="Чтение заранее: ИИ понимает сигнал по смыслу вместе с предыдущими сообщениями и ставит ровно ко времени, объявленному трейдером; ветку «зайдёт / не зайдёт» выбирает по цвету свечи трейдера на Pocket Option" className="flex items-center gap-1 text-[10px] text-zinc-400">
               <Switch data-testid={`tg-channel-ahead-${c.id}`} checked={c.candle_sync ?? c.parse_mode === "session"} className="scale-75 data-[state=checked]:bg-violet-500"
                 onCheckedChange={(v) => save(selected.map((x) => (x.id === c.id ? { ...x, candle_sync: v } : x)), v ? "Чтение заранее включено" : "Чтение заранее выключено")} />
@@ -261,6 +273,21 @@ function ChannelManager({ selected, refresh }) {
           </div>
         ))}
       </div>
+      {Object.values(models).some((m) => !m.attached) && (
+        <div className="flex flex-col gap-1">
+          <div className="label-x">Модели сохранены отдельно · каналы удалены</div>
+          <div data-testid="tg-detached-models" className="border border-zinc-800 divide-y divide-zinc-800">
+            {Object.values(models).filter((m) => !m.attached).map((m) => (
+              <div key={m.channel_id} className="flex items-center gap-2 px-2 py-1 text-[10px] font-mono text-zinc-400">
+                <span className="truncate flex-1">{m.title}</span>
+                <span title="Возраст с момента создания">возраст {ageLabel(m.age_days)}</span>
+                <span title="Доля сообщений, которые модель понимает так же, как принято">понято {pctLabel(m.trained_pct)}</span>
+                <button onClick={() => dropModel(m.channel_id)} title="Удалить модель" className="text-zinc-500 hover:text-[#FF3B30]"><Trash2 size={12} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex gap-1">
         <Input data-testid="tg-channel-link-input" className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="@channel или t.me/..." />
         <Button data-testid="tg-channel-add-btn" disabled={!link.trim()} onClick={add} className={btnGhost}><Plus size={13} /></Button>

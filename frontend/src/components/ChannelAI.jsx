@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { api, call } from "@/lib/api";
 import { inputCls, btnGhost, btnPrimary } from "@/components/kit";
+import { ageLabel, pctLabel } from "@/lib/chmodel";
 
 export const fmtParsed = (p) => {
   if (!p) return "—";
@@ -73,11 +74,11 @@ function Fixes({ cid, d, reload }) {
   );
 }
 
-export function ChannelAI({ c }) {
+export function ChannelAI({ c, onSaved }) {
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
   const cid = encodeURIComponent(c.id);
-  const load = async () => { const r = await call(() => api.get(`/chmodel/${cid}`)); if (r) setD(r); };
+  const load = async () => { const r = await call(() => api.get(`/chmodel/${cid}`)); if (r) { setD(r); onSaved?.(); } };
   const learn = async () => { setBusy(true); const r = await call(() => api.post(`/chmodel/${cid}/learn`), "Канал изучен, сообщения перераспознаны"); setBusy(false); if (r) setD(r); };
   return (
     <>
@@ -90,7 +91,7 @@ export function ChannelAI({ c }) {
               <p className="text-[11px] text-zinc-400">У канала своя память ИИ: памятка о стиле + ваши исправления. Она сразу применяется к новым сообщениям этого канала. Отметьте ✗ там, где ИИ ошибся, и напишите, как правильно.{d.learned_at ? ` Изучен: ${d.learned_at.slice(0, 16).replace("T", " ")}.` : ""}</p>
               <Button data-testid="chm-learn-btn" disabled={busy} onClick={learn} className={`${btnPrimary} h-auto min-h-8 whitespace-normal`}>{busy ? "ИИ изучает канал..." : "Распознать и запомнить (изучить стиль + перераспознать последние 30)"}</Button>
               <div className="text-[10px] font-mono text-zinc-500" data-testid="chm-model-info">
-                {"Модель: " + (d.size / 1024).toFixed(1) + " КБ из " + d.kb + " КБ · обучение " + (d.training ? "вкл" : "выкл") + " · " + (d.expires_at ? "живёт до " + d.expires_at.slice(0, 10) : "срок не задан")}
+                {"Модель: " + (d.size / 1024).toFixed(1) + " КБ из " + d.kb + " КБ · возраст " + ageLabel(d.age_days) + " · понято " + pctLabel(d.trained_pct) + (d.judged ? " (" + d.judged + " сообщ.)" : "") + " · обучение " + (d.training ? "вкл" : "выкл") + " · " + (d.expires_at ? "живёт до " + d.expires_at.slice(0, 10) : "срок не задан")}
               </div>
               <Style key={d.style} cid={cid} d={d} reload={load} />
               <Fixes cid={cid} d={d} reload={load} />
