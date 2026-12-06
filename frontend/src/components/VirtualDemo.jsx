@@ -2,7 +2,7 @@ import { tr } from "@/lib/i18n";
 import { FlaskConical, RotateCcw } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Button } from "@/components/ui/button";
-import { api, call, fmt, STRATEGY_LABELS, STRATEGY_COLORS } from "@/lib/api";
+import { api, call, fmt, STRATEGY_LABELS, STRATEGY_COLORS, MG_STRATEGIES } from "@/lib/api";
 import { Panel, btnGhost } from "@/components/kit";
 import VolBars from "@/components/VolBars";
 import ChannelCharts from "@/components/chart/ChannelCharts";
@@ -22,7 +22,7 @@ function StratCard({ k, d, start }) {
       <span className="absolute left-0 top-0 h-full w-0.5" style={{ background: STRATEGY_COLORS[k] }} />
       <div className="flex items-center justify-between">
         <span className="text-sm font-semibold">{STRATEGY_LABELS[k]}</span>
-        {k === "martingale" && <span className="text-[10px] font-mono text-zinc-400">шаг {d?.mg_step ?? 0}</span>}
+        {MG_STRATEGIES.includes(k) && <span className="text-[10px] font-mono text-zinc-400">шаг {d?.mg_step ?? 0}</span>}
       </div>
       <div className="font-mono tabular-nums text-2xl tracking-tight" data-testid={`virtual-balance-${k}`}>${fmt(d?.balance)}</div>
       <div className={`font-mono tabular-nums text-xs ${pos ? "text-[#00E676]" : "text-[#FF3B30]"}`} data-testid={`virtual-pnl-${k}`}>
