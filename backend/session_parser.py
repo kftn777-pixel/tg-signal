@@ -1,5 +1,5 @@
 import re
-from signal_parser import expiry_from_text
+from signal_parser import expiry_from_text, PAIR_RX
 
 DIR = {"покуп": "call", "куп": "call", "продаж": "put", "прода": "put"}
 T = r"(\d{1,2})[ :.](\d{2})"
@@ -58,7 +58,7 @@ def parse_session(text: str):
                             "multiplier": _mult(t)}
     elif LOSS_STOP.search(t):
         out["plan_loss"] = {"stop": True}
-    if (not o and not w and not lo and len(t) <= 140
+    if (not o and not w and not lo and len(t) <= 140 and not PAIR_RX.search(t)
             and not re.search(r"если|не зайд|\?", t, re.I)
             and not (REP_LOSS.search(t) or REP_OV.search(t) or REP_FIRST.search(t))):
         tm, dr = TIME_RX.search(t), DIR_RX.search(t)

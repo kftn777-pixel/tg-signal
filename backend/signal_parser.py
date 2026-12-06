@@ -3,6 +3,8 @@ import json
 import re
 import uuid
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from llm_client import LlmChat, UserMessage
 
 log = logging.getLogger("parser")
@@ -54,11 +56,28 @@ SKIP_RX = re.compile(r"перекр|догон|martingale|\bx\d|итог|рез�
 OVERLAP_RX = re.compile(r"перекрыт|перекрыва|догон|мартин|\bmartingale\b", re.I)
 NO_OVERLAP_RX = re.compile(r"без\s+перекрыт|не\s+перекрыва|без\s+догона", re.I)
 MULT_RX = re.compile(r"(?<!\w)[xх×]\s*(\d+(?:[.,]\d+)?)", re.I)
-ENTRY_RX = re.compile(r"(?:вход|в|at|entry)\s*(\d{1,2}):(\d{2})", re.I)
+ENTRY_RX = re.compile(r"(?:вход(?:\s+в)?|\bв\b|\bat\b|entry(?:\s+(?:at|time))?|(?:время|time)(?:\s*\((Дубай|Dubai|Москва|Moscow|UTC)\))?)\s*[:\-]?\s*(\d{1,2}):(\d{2})\s*(AM|PM)?\b", re.I)
+ENTRY_ZONES = {"дубай": "Asia/Dubai", "dubai": "Asia/Dubai", "москва": "Europe/Moscow", "moscow": "Europe/Moscow", "utc": "UTC"}
 CALL_WORDS = ("вверх", "выше", "call", "up", "buy", "покуп", "🔼", "⬆", "📈")
 
 
-def quick_parse(text: str):
+def entry_from_text(text: str, signal_tz: str = None):
+    m = ENTRY_RX.search(text)
+    if not m:
+        return None
+    zone, hour, minute, period = m.groups()
+    hour, minute = int(hour), int(minute)
+    if minute > 59 or (period and not 1 <= hour <= 12) or (not period and hour > 23):
+        return None
+    if period:
+        hour = hour % 12 + (12 if period.lower() == "pm" else 0)
+    if zone and signal_tz:
+        source = datetime.now(ZoneInfo(ENTRY_ZONES[zone.lower()])).replace(hour=hour, minute=minute, second=0, microsecond=0)
+        return source.astimezone(ZoneInfo(signal_tz)).strftime("%H:%M")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def quick_parse(text: str, signal_tz: str = None):
     """Deterministic fast path for plain «PAIR direction expiry» signals and «перекрытие» commands."""
     if len(text) <= 200 and OVERLAP_RX.search(text) and not NO_OVERLAP_RX.search(text) and not PAIR_RX.search(text):
         m = MULT_RX.search(text)
@@ -71,10 +90,9 @@ def quick_parse(text: str):
     if not m or not d:
         return None
     w = d.group(1).lower()
-    e = ENTRY_RX.search(text)
     return {"is_signal": True, "asset": m.group(1) + m.group(2), "otc": bool(OTC_RX.search(text)),
             "direction": "call" if w.startswith(CALL_WORDS) else "put", "expiry_seconds": expiry_from_text(text),
-            "entry_time": f"{int(e.group(1)):02d}:{e.group(2)}" if e else None}
+            "entry_time": entry_from_text(text, signal_tz)}
 
 
 def _extract_json(text: str) -> dict:
@@ -82,9 +100,9 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-async def parse_signal(text: str, mem: dict = None) -> dict:
+async def parse_signal(text: str, mem: dict = None, signal_tz: str = None) -> dict:
     """mem: per-channel AI memory (chmodel); when present the AI with that memory decides instead of the fast path."""
-    q = quick_parse(text)
+    q = quick_parse(text, signal_tz)
     if q:
         return q
     import chmodel
@@ -109,5 +127,5 @@ async def parse_signal(text: str, mem: dict = None) -> dict:
         "otc": bool(data.get("otc")),
         "direction": data["direction"],
         "expiry_seconds": expiry_from_text(text) or (int(data["expiry_seconds"]) if data.get("expiry_seconds") else None),
-        "entry_time": data.get("entry_time"),
+        "entry_time": entry_from_text(text, signal_tz) or data.get("entry_time"),
     }
