@@ -792,6 +792,32 @@ async def virtual_close(uid: str, p: dict, t_open: float, open_p, src):
     return open_p, None, src
 
 
+_LOCKS: dict = {}
+
+
+def _lock(key):
+    l = _LOCKS.get(key)
+    if l is None:
+        l = _LOCKS[key] = asyncio.Lock()
+    return l
+
+
+async def busy_trade(uid: str, kind: str, strategy=None, acc_id=None):
+    """Мартингейл: пока сделка не истекла, новые сигналы в работу не берём — нет одновременной просадки."""
+    q = {"user_id": uid, "kind": kind, "status": "open", "po_acc": acc_id if acc_id else {"$exists": False}}
+    if strategy:
+        q["strategy"] = strategy
+    ts = time.time()
+    for r in await db.trades.find(q, {"_id": 0, "asset": 1, "opened_at": 1, "expiry": 1}).to_list(50):
+        try:
+            opened = datetime.fromisoformat(r["opened_at"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if opened + (r.get("expiry") or 0) > ts:
+            return r
+    return None
+
+
 async def run_virtual(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
     ctx["vol"] = await _vol_until(ctx, p)
@@ -809,20 +835,27 @@ async def run_virtual(ctx: dict, p: dict, s: dict):
             open_p, src = None, "история свечей PO"
     payout, pay_src = await prices.payout_now(uid, p["po_asset"])
     trades = []
+    held = []
     for st in STRATEGIES:
         acc = await db.virtual_accounts.find_one({"user_id": uid, "strategy": st}, {"_id": 0})
-        if p.get("overlap"):
-            amount = await overlap_amount(uid, p, "virtual", st, acc["balance"])
-        else:
-            amount = round(min(calc_amount(st, s, acc["balance"], acc["mg_step"]) * ctx["mult"], acc["balance"]), 2)
-        if not amount or amount < 1:
-            continue
-        th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], st)
-        t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st in MG_STRATEGIES else None),
-             "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "payout_source": pay_src, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
-        await db.trades.insert_one(dict(t))
-        trades.append(t)
+        async with _lock((uid, "virtual", st)):
+            if st in MG_STRATEGIES and not p.get("overlap") and await busy_trade(uid, "virtual", st):
+                held.append(st)
+                continue
+            if p.get("overlap"):
+                amount = await overlap_amount(uid, p, "virtual", st, acc["balance"])
+            else:
+                amount = round(min(calc_amount(st, s, acc["balance"], acc["mg_step"]) * ctx["mult"], acc["balance"]), 2)
+            if not amount or amount < 1:
+                continue
+            th = await volatility.threshold(uid, p["po_asset"], ctx["channel_id"], st)
+            t = {**base_trade(ctx, p, "virtual", st, amount, acc["mg_step"] if st in MG_STRATEGIES else None),
+                 "vol_blocked": volatility.blocked_by(th, ctx.get("vol")), "payout": payout, "payout_source": pay_src, "open_price": open_p, "close_price": None, "price_source": src, "balance_after": None}
+            await db.trades.insert_one(dict(t))
+            trades.append(t)
     if not trades:
+        if held:
+            return "Мартингейл: сделка ещё не истекла — сигнал не взят, шаг не меняется"
         return "Виртуально: нет исходных ставок для перекрытия" if p.get("overlap") else None
     await asyncio.sleep(p["expiry_seconds"])
     open_p, close_p, src = await virtual_close(uid, p, t_open, open_p, src)
@@ -946,19 +979,25 @@ async def run_real(ctx: dict, p: dict, s: dict):
             if g["p_loss"] > thr:
                 return f"Снимок графика: вероятность проигрыша {g['p_loss']}% > {thr}% — реальная сделка не открыта ({g['why']})"
     step = acc.get("mg_step", 0) if acc else s.get("real_mg_step", 0)
-    if p.get("overlap"):
-        amount = await overlap_amount(uid, p, "pocket", None, balance)
-        if not amount and p.get("candle_entry"):
-            amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"] * p["overlap"]["multiplier"] ** p["overlap"]["depth"], balance), 2)
-        if not amount:
-            return "Pocket Option: нет исходной ставки для перекрытия"
-    else:
-        amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"], balance), 2)
-    if amount < 1:
-        return "Pocket Option: недостаточно средств"
-    t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] in MG_STRATEGIES else None),
-         "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
-    await db.trades.insert_one(dict(t))
+    async with _lock((uid, "pocket", acc["id"] if acc else "main")):
+        if s["strategy"] in MG_STRATEGIES and not p.get("overlap"):
+            held = await busy_trade(uid, "pocket", acc_id=acc["id"] if acc else None)
+            if held:
+                return (f"Pocket Option: мартингейл — сделка {held['asset']} ещё не истекла ({held.get('expiry')}с), "
+                        "сигнал не взят, шаг не меняется")
+        if p.get("overlap"):
+            amount = await overlap_amount(uid, p, "pocket", None, balance)
+            if not amount and p.get("candle_entry"):
+                amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"] * p["overlap"]["multiplier"] ** p["overlap"]["depth"], balance), 2)
+            if not amount:
+                return "Pocket Option: нет исходной ставки для перекрытия"
+        else:
+            amount = round(min(calc_amount(s["strategy"], s, balance, step) * ctx["mult"], balance), 2)
+        if amount < 1:
+            return "Pocket Option: недостаточно средств"
+        t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] in MG_STRATEGIES else None),
+             "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
+        await db.trades.insert_one(dict(t))
     await fire_wait(p)
     if p.get("fire_at"):
         await db.trades.update_one({"id": t["id"]}, {"$set": {"opened_at": iso(), "candle_entry": True}})
