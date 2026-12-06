@@ -246,9 +246,18 @@ class TelegramManager:
             raise RuntimeError(DEAD_MSG)
 
     async def _handler(self, event) -> None:
-        if event.chat_id not in self.channels or not event.raw_text or not self.on_message:
+        if event.chat_id not in self.channels or not self.on_message:
             return
-        asyncio.create_task(self.on_message(event.raw_text, event.chat_id))
+        text = event.raw_text or ""
+        image = None
+        if event.photo:
+            try:
+                image = await event.download_media(bytes)
+            except Exception as e:
+                log.warning("photo download: %s", e)
+        if not text and not image:
+            return
+        asyncio.create_task(self.on_message(text, event.chat_id, image))
 
     async def dialogs(self) -> list:
         out = []
