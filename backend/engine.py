@@ -10,13 +10,14 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from prices import CRYPTO
 from db import db, get_settings, update_settings, now, iso, STRATEGIES, MG_STRATEGIES
-from signal_parser import parse_signal
+from signal_parser import parse_signal, quick_parse
 from session_parser import parse_session, parse_report, OV_CMD
 from hub import po_for, tg_for
 from auth import access_info
 import prices
 import volatility
 import imgread
+import multipart
 
 log = logging.getLogger("engine")
 
@@ -152,7 +153,18 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     viewer = sig["source"] == "youtube" and sig.get("staff") is False
     rp = parse_report(text) if chat_id is not None and not viewer else None
     prev = await attach_report(uid, sig, rp, s) if rp else None
-    sp = parse_session(text) if mode != "ai" or sig.get("origin") == "voice" else None
+    multi = None
+    if chat_id is not None and sig["source"] == "telegram" and not rp and mode != "session" and sig.get("origin") not in ("voice", "video"):
+        if quick_parse(text, s["signal_tz"]):
+            multipart.clear(uid, chat_id)
+        else:
+            multipart.push(uid, chat_id, text)
+            multi = multipart.merged(uid, chat_id, s["signal_tz"])
+            if multi:
+                multipart.clear(uid, chat_id)
+                text = sig["text"] = multi["text"]
+                await set_signal(sig["id"], text=text, note=f"Сигнал склеен из {multi['parts']} сообщений")
+    sp = None if multi else (parse_session(text) if mode != "ai" or sig.get("origin") == "voice" else None)
     if image and not sp and len((text or "").strip()) <= 40:
         try:
             vi = await imgread.read_session_image(image, text)
@@ -197,9 +209,13 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
         await set_signal(sig["id"], status="ignored", note="Сессионный режим: сообщение не распознано")
         return {**sig, "status": "ignored"}
     try:
-        import chmodel
-        mem = await chmodel.memory(uid, chat_id, db, (ch or {}).get("ai_model_days")) if ai_on and chat_id is not None else None
-        parsed = await parse_signal(text, mem, s["signal_tz"], ai_on)
+        if multi:
+            parsed = dict(multi["parsed"])
+            parsed["merged_parts"] = multi["parts"]
+        else:
+            import chmodel
+            mem = await chmodel.memory(uid, chat_id, db, (ch or {}).get("ai_model_days")) if ai_on and chat_id is not None else None
+            parsed = await parse_signal(text, mem, s["signal_tz"], ai_on)
         if parsed.get("asset"):
             if re.search(r"OTC|ОТС", str(parsed["asset"]), re.I):
                 parsed["otc"] = True
