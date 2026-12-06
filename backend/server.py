@@ -896,7 +896,7 @@ async def startup():
         app.state.leader_tasks = [asyncio.create_task(autostart()), asyncio.create_task(poller()),
                                   asyncio.create_task(yt_monitor.sync(yt_monitor.fan_out)), asyncio.create_task(report_loop()),
                                   asyncio.create_task(zone_loop()), asyncio.create_task(elog.doctor_loop()),
-                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(preview.loop()), asyncio.create_task(botwatch.loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop())]
+                                  asyncio.create_task(optimizer_autotune_loop()), asyncio.create_task(__import__("watch").watch_loop()), asyncio.create_task(preview.loop()), asyncio.create_task(botwatch.loop()), asyncio.create_task(ownsig.scan_loop()), asyncio.create_task(poaccounts.keep_loop()), asyncio.create_task(candlecheck.loop()), asyncio.create_task(__import__("recover").loop())]
 
     async def follow():
         for t in app.state.leader_tasks:
