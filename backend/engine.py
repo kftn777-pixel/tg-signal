@@ -755,17 +755,27 @@ async def auto_disable(uid: str, ch: dict, s: dict) -> None:
     if len(rows) < n:
         return
     wr = sum(1 for r in rows if r["result"] == "win") / n * 100
-    if wr >= s["auto_disable_wr"]:
+    thr = s["auto_disable_wr"]
+    off = wr < thr
+    if not off and not s.get("auto_recover", True):
         return
     cur = await get_settings(uid)
     changed = False
     for key in ("tg_channels", "yt_channels"):
         for c in cur.get(key, []):
-            if c["id"] == ch["id"] and c.get("real", True):
+            if c["id"] != ch["id"]:
+                continue
+            if off and c.get("real", True):
                 c["real"], c["auto_disabled_at"], changed = False, iso(), True
-    if changed:
-        await update_settings(uid, {"tg_channels": cur["tg_channels"], "yt_channels": cur.get("yt_channels", [])})
-        await send_tg(uid, f"⛔ Реальные ставки для канала «{ch['title']}» выключены: WR за последние {n} сигналов {wr:.1f}% < {s['auto_disable_wr']}%")
+            elif not off and not c.get("real", True) and c.get("auto_disabled_at"):
+                c["real"], c["auto_disabled_at"], changed = True, None, True
+    if not changed:
+        return
+    await update_settings(uid, {"tg_channels": cur["tg_channels"], "yt_channels": cur.get("yt_channels", [])})
+    if off:
+        await send_tg(uid, f"⛔ Реальные ставки для канала «{ch['title']}» выключены: WR за последние {n} сигналов {wr:.1f}% < {thr}%")
+    else:
+        await send_tg(uid, f"✅ Реальные ставки для канала «{ch['title']}» снова включены: WR за последние {n} сигналов {wr:.1f}% ≥ {thr}%")
 
 
 def base_trade(ctx: dict, p: dict, kind: str, strategy: str, amount: float, mg_step) -> dict:

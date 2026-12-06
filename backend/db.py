@@ -42,6 +42,7 @@ DEFAULT_SETTINGS = {
     "red_skip": True,
     "auto_disable_min": 20,
     "auto_disable_manual": False,
+    "auto_recover": True,
     "morning_advice": True,
     "advice_hour": 7,
     "charts_every_h": 3,

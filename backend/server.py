@@ -77,6 +77,7 @@ class SettingsIn(BaseModel):
     notify_virtual: Optional[bool] = None
     auto_disable_wr: Optional[float] = Field(None, ge=0, le=100)
     auto_disable_manual: Optional[bool] = None
+    auto_recover: Optional[bool] = None
     morning_advice: Optional[bool] = None
     advice_hour: Optional[int] = Field(None, ge=0, le=23)
     charts_every_h: Optional[float] = Field(None, ge=0, le=48)
@@ -263,6 +264,10 @@ async def write_settings(body: SettingsIn, u: dict = Depends(get_current_user)):
         po_for(uid).error = None
         import watch
         fields.update(watch.on_ssid_saved(await get_settings(uid), fields))
+    for key in ("tg_channels", "yt_channels"):
+        for c in fields.get(key) or []:
+            if c.get("real", True):
+                c["auto_disabled_at"] = None
     await update_settings(uid, fields)
     return public_settings(await get_settings(uid))
 

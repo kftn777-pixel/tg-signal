@@ -35,6 +35,12 @@ export default function AutoDisable({ f, set, setF }) {
           <Switch data-testid="auto-disable-manual" checked={man} onCheckedChange={(v) => setF((p) => ({ ...p, auto_disable_manual: v, ...(!v && p.auto_disable_rec ? { auto_disable_wr: p.auto_disable_rec.wr, auto_disable_min: p.auto_disable_rec.n } : {}) }))} className="scale-75 data-[state=checked]:bg-sky-500" />
         </label>
       </div>
+      <div className="col-span-2 flex items-center justify-between border-t border-zinc-800 pt-1.5 text-[11px]">
+        <span className={f.auto_recover === false ? "text-zinc-400" : "text-[#00E676]"}>Возврат канала к автоторговле при восстановлении WR</span>
+        <label className="flex items-center gap-1.5 text-zinc-400">вкл
+          <Switch data-testid="auto-recover" checked={f.auto_recover !== false} onCheckedChange={(v) => setF((p) => ({ ...p, auto_recover: v }))} className="scale-75 data-[state=checked]:bg-[#00E676]" />
+        </label>
+      </div>
       {[["auto_disable_wr", "Автовыкл. канала при WR < %"], ["auto_disable_min", "…по последним N сигналам"]].map(([k, l]) => (
         <Field key={k} label={l}>
           <Input data-testid={`setting-${k}`} type="number" step="any" disabled={!man} className={`${inputCls} ${man ? "" : "opacity-80"}`} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} />
