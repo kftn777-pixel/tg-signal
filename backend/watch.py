@@ -217,7 +217,7 @@ async def send_charts(uid: str) -> int:
     sent = 0
     st = await server.stats({"user_id": uid})
     if len(st["equity"]) > 1:
-        lines = {"fixed": ("Фикс.", "#3B82F6"), "percent": ("% от баланса", "#A855F7"), "martingale": ("Мартингейл", "#F59E0B")}
+        lines = {"fixed": ("Фикс.", "#3B82F6"), "percent": ("% от баланса", "#A855F7"), "martingale": ("Мартингейл", "#F59E0B"), "fixed_mg": ("Фикс.+март.", "#10B981"), "percent_mg": ("%+март.", "#EC4899")}
         cap = "📈 Основная панель · демо-стратегии\n" + " · ".join(f"{lines[k][0]}: ${v['balance']:,.0f} (WR {v['winrate']}%)" for k, v in st["strategies"].items() if k in lines)
         pal = ["#22D3EE", "#F472B6", "#FACC15", "#4ADE80", "#FB923C", "#C084FC", "#94A3B8"]
         lines.update({k: (f"Фикс. · {n}", pal[i % len(pal)]) for i, (k, n) in enumerate((st.get("channels") or {}).items())})
