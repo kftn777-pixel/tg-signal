@@ -36,7 +36,7 @@ export default function MarketVol() {
   return (
     <>
       <button data-testid="market-vol" onClick={() => setOpen(true)} title="Открыть графики за сегодня"
-        className="flex items-center gap-4 text-sm overflow-x-auto hover:bg-zinc-900 transition-colors px-1 -mx-1">
+        className="flex w-full min-w-0 max-w-full items-center gap-4 text-sm overflow-x-auto hover:bg-zinc-900 transition-colors px-1">
         <span className="label-x shrink-0">Волатильность</span>
         {d.markets.map((m) => <VolNum key={m.key} z={m} label={m.title} testId={`market-vol-${m.key}`} />)}
         <span className="text-[10px] text-zinc-500 shrink-0">графики ›</span>

@@ -54,6 +54,8 @@ class TelegramManager:
         self._watch = None
         self.uid = None
         self.reconnects = 0
+        self._message_locks = {}
+        self._albums = {}
 
     @property
     def authorized(self) -> bool:
@@ -246,9 +248,31 @@ class TelegramManager:
             raise RuntimeError(DEAD_MSG)
 
     async def _handler(self, event) -> None:
-        if event.chat_id not in self.channels or not event.raw_text or not self.on_message:
+        from tg_media import deliver, is_image
+        if event.chat_id not in self.channels or not self.on_message:
             return
-        asyncio.create_task(self.on_message(event.raw_text, event.chat_id))
+        message = event.message
+        if not event.raw_text and not is_image(message):
+            return
+        group = getattr(message, "grouped_id", None)
+        album_key = (event.chat_id, group)
+        if group and album_key in self._albums:
+            self._albums[album_key].append(message)
+            return
+        if group:
+            self._albums[album_key] = [message]
+        lock = self._message_locks.setdefault(event.chat_id, asyncio.Lock())
+        async with lock:
+            try:
+                if group:
+                    await asyncio.sleep(0.8)
+                    messages = self._albums.pop(album_key)
+                else:
+                    messages = [message]
+                await deliver(self, messages, event.chat_id)
+            except Exception as e:
+                log.warning("Telegram image/message delivery failed: %s", type(e).__name__)
+                await self._ev("error", "Не удалось обработать сообщение Telegram", type(e).__name__)
 
     async def dialogs(self) -> list:
         out = []

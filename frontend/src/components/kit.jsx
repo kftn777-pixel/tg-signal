@@ -43,6 +43,7 @@ export function DirBadge({ dir, testId }) {
 }
 
 export function ResultBadge({ result, status }) {
+  if (status === "reconciling") return <span className="text-[10px] font-mono text-amber-300 border border-amber-500/30 px-1.5 py-0.5">СВЕРКА</span>;
   const map = {
     win: ["WIN", "text-[#00E676] border-green-500/30"],
     loss: ["LOSS", "text-[#FF3B30] border-red-500/30"],

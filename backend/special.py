@@ -164,7 +164,8 @@ def stake(p: dict, t: dict, my_bal: float, tr_bal) -> tuple:
 
 async def _day_loss(uid: str, pid: str) -> float:
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
-    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", "opened_at": {"$gte": iso(start)}},
+    p = await db.projects.find_one({"user_id": uid, "id": pid}, {"_id": 0, "limits_reset_at": 1}) or {}
+    rows = await db.trades.find({"user_id": uid, "project_id": pid, "status": "closed", "opened_at": {"$gte": max(iso(start), p.get("limits_reset_at") or "")}},
                                 {"profit": 1}).to_list(5000)
     return -sum(r.get("profit") or 0 for r in rows)
 
@@ -300,6 +301,11 @@ async def zone_now(uid: str, pid: str) -> dict:
 
 
 async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> None:
+    settings = await get_settings(uid)
+    if (settings.get("recovery_running_until") or "") > iso():
+        return
+    if await db.trades.find_one({"user_id": uid, "project_id": p["id"], "status": "reconciling", "recovery.state": "pending"}, {"_id": 0, "id": 1}):
+        return
     import volatility
     po = po_of(p["id"])
     if p.get("daily_stop") and await _day_loss(uid, p["id"]) >= p["daily_stop"]:
@@ -409,16 +415,24 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         if not my_bal:
             raise RuntimeError("Баланс Pocket Option недоступен — переподключите счёт проекта")
         amount, why = stake(p, t, my_bal, tr_bal)
-        await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account}})
+        await db.trades.update_one({"id": rec["id"]}, {"$set": {"amount": amount, "stake_basis": why, "account": po.account, "po_identity": getattr(po, "identity", None)}})
         fn = po.client.buy if direction == "call" else po.client.sell
         t_ord = time.time()
-        try:
-            tid, _ = await fn(asset, amount, exp)
-        except Exception as e:
-            if "not found" not in str(e) or asset.endswith("_otc"):
-                raise
-            asset += "_otc"
-            tid, _ = await fn(asset, amount, exp)
+        from placement_gate import lock, PlacementPaused
+        async with lock(uid):
+            fresh = await get_settings(uid)
+            project = await db.projects.find_one({"user_id": uid, "id": p["id"]}, {"_id": 0, "enabled": 1})
+            pending = await db.trades.find_one({"user_id": uid, "project_id": p["id"], "status": "reconciling", "recovery.state": "pending"}, {"_id": 0, "id": 1})
+            if (fresh.get("recovery_running_until") or "") > iso() or not project or not project.get("enabled") or pending:
+                raise PlacementPaused("Сверка или пауза проекта — заявка не отправлена")
+            try:
+                tid, _ = await fn(asset, amount, exp)
+            except Exception as e:
+                if "not found" not in str(e) or asset.endswith("_otc"):
+                    raise
+                asset += "_otc"
+                tid, _ = await fn(asset, amount, exp)
+            await db.trades.update_one({"id": rec["id"], "user_id": uid}, {"$set": {"po_trade_id": str(tid), "asset": asset}})
         t_open = time.time()
         if mode == "series":
             await series.opened(uid, p)
@@ -437,8 +451,13 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         except Exception:
             pay = 0
         r = dict(await po.client.check_win(str(tid), timeout_seconds=exp + 90))
-        profit = round(float(r.get("profit", 0)), 2)
-        res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
+        from trade_reconcile import settlement
+        verified = settlement(r, {**rec, "po_trade_id": str(tid), "asset": asset, "amount": amount})
+        if not verified:
+            await db.trades.update_one({"id": rec["id"], "user_id": uid}, {"$set": {"status": "reconciling", "recovery": {
+                "state": "pending", "at": iso(), "reason": "Неполный или противоречивый результат брокера"}}})
+            return
+        profit, res = verified["profit"], verified["result"]
         if res == "win" and amount:
             pay = profit / amount * 100
         pay = pay or _last_pay.get(asset, 0)
@@ -459,7 +478,8 @@ async def copy_trade(uid: str, p: dict, t: dict, captured: float, tr_bal) -> Non
         if mode == "ai":
             aitrade._cache.pop(p["id"], None)
     except Exception as e:
-        st = "skipped" if any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
+        from placement_gate import PlacementPaused
+        st = "skipped" if isinstance(e, PlacementPaused) or any(x in str(e) for x in ("market is closed", "not active", "not found")) else "error"
         from elog import event
         await event(uid, "special", "warn" if st == "skipped" else "error", f"Спецпроект {p['name']}: {asset} не скопирован", str(e))
         await db.trades.update_one({"id": rec["id"]}, {"$set": {"status": st, "error": str(e)[:300], "closed_at": iso()}})

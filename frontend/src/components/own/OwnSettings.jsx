@@ -7,17 +7,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { api, call } from "@/lib/api";
 import { tr } from "@/lib/i18n";
 import { btnGhost, btnPrimary, btnDanger } from "@/components/kit";
+import { OwnScanControls } from "./OwnScanControls";
 
 const TFS = [60, 300, 900];
 
 function Rules({ r }) {
-  if (!r) return <div className="text-xs text-zinc-500">Правил пока нет — загрузите картинки и нажмите «Обучить».</div>;
+  if (!r) return <div data-testid="own-rules-empty" className="text-xs text-zinc-500">Правила ещё не составлены.</div>;
   return (
     <div data-testid="own-rules" className="border border-zinc-800 p-2 flex flex-col gap-1 text-[11px]">
       <div className="flex flex-wrap gap-x-3 font-mono">
         <span className={r.direction === "call" ? "text-[#00E676]" : "text-[#FF3B30]"}>{r.direction === "call" ? "▲ ВВЕРХ" : "▼ ВНИЗ"}</span>
         <span className="text-zinc-300" data-testid="own-rules-expiry">экспирация: {r.expiry_mode === "stoch_halfwave" ? `по полуволне Stochastic ${(r.stoch || [14, 3, 3]).join(" ")} (считается на паре)` : `${r.expiry_candles} св.`}</span>
-        <span className="text-zinc-300">ТФ скриншотов: {r.timeframe ? `M${r.timeframe / 60}` : "не виден → M1"}</span>
+        <span data-testid="own-rules-timeframe" className="text-zinc-300">ТФ стратегии: {r.timeframe ? `M${r.timeframe / 60}` : "M1"}</span>
         {r.indicators?.length > 0 && <span className="text-sky-400">индикаторы: {r.indicators.join(", ")}</span>}
       </div>
       <div className="text-zinc-300">{r.summary}</div>
@@ -48,21 +49,29 @@ export default function OwnSettings({ d, reload, onDeleted }) {
   const [desc, setDesc] = useState(d.description || "");
   const [busy, setBusy] = useState(false);
   const put = async (patch, ok) => { if (await call(() => api.put(`/own/signals/${d.id}`, patch), ok)) reload(); };
-  const train = async () => { setBusy(true); if (desc !== d.description) await api.put(`/own/signals/${d.id}`, { description: desc }); await call(() => api.post(`/own/signals/${d.id}/train`), "ИИ изучил картинки и составил правила"); setBusy(false); reload(); };
+  const train = async () => {
+    setBusy(true);
+    try {
+      if (desc !== d.description && !await call(() => api.put(`/own/signals/${d.id}`, { description: desc }))) return;
+      await call(() => api.post(`/own/signals/${d.id}/train`), "Правила составлены; мониторинг выключен до вашего включения");
+      await reload();
+    } finally { setBusy(false); }
+  };
   const del = async () => { if (window.confirm(tr("Удалить свой сигнал? История сделок останется в статистике.")) && await call(() => api.delete(`/own/signals/${d.id}`), "Сигнал удалён")) onDeleted(); };
   const tfs = d.timeframes || TFS;
   const toggleTf = (t) => put({ timeframes: tfs.includes(t) ? tfs.filter((x) => x !== t) : [...tfs, t].sort((a, b) => a - b) });
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <span className="label-x">Пояснение: что за ситуация и куда входить</span>
-        <Textarea data-testid="own-desc" value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== d.description && put({ description: desc }, "Пояснение сохранено")} rows={3}
-          className="rounded-sm bg-zinc-950 border-zinc-800 text-xs" placeholder="Например: после 3 красных свечей RSI ниже 30 и свеча-молот у поддержки — вход вверх на 1 свечу" />
+        <label htmlFor="own-strategy-description" className="label-x">Техническое задание стратегии</label>
+        <Textarea id="own-strategy-description" data-testid="own-desc" maxLength={20000} value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== d.description && put({ description: desc }, "Текст стратегии сохранён")} rows={8}
+          className="rounded-sm bg-zinc-950 border-zinc-800 text-xs" placeholder="Таймфрейм, индикаторы и их параметры, точные условия входа, направление, экспирация и исключения. Например: M5, RSI(14) < 30, нижняя тень последней закрытой свечи > 50% размаха. Вверх на 1 свечу. Картинки необязательны." />
+        <span data-testid="own-description-length" className="text-[10px] text-zinc-500">{desc.length} / 20 000</span>
       </div>
-      <Button data-testid="own-train-btn" disabled={busy || !d.images.length} onClick={train} className={btnPrimary}><Brain size={12} className="mr-1" />{busy ? "ИИ изучает картинки..." : d.rules ? "Переобучить по картинкам" : "Обучить по картинкам"}</Button>
+      <Button data-testid="own-train-btn" disabled={busy || (!d.images.length && desc.trim().length < 20)} onClick={train} className={`${btnPrimary} h-auto min-h-9 whitespace-normal`}><Brain size={12} className="mr-1 shrink-0" />{busy ? "ИИ составляет правила…" : d.rules ? "Пересоставить правила" : "Составить правила стратегии"}</Button>
       <Rules r={d.rules && { ...d.rules, rules_text: d.rules_text }} />
       <History d={d} reload={reload} />
-      <label className="flex items-center gap-2 text-xs"><Switch data-testid="own-active" checked={!!d.active} disabled={!d.rules} onCheckedChange={(v) => put({ active: v }, v ? "Мониторинг 24/7 включён" : "Мониторинг выключен")} className="scale-75 data-[state=checked]:bg-[#00E676] data-[state=unchecked]:bg-zinc-700" />Искать ситуацию 24/7 (раз в минуту, 20 пар с лучшей выплатой)</label>
+      <OwnScanControls d={d} reload={reload} />
       <label className="flex items-center gap-2 text-xs"><Switch data-testid="own-real" checked={!!d.real} onCheckedChange={(v) => put({ real: v }, v ? "Лучшие пары будут торговать в Pocket Option" : "Только виртуально")} className="scale-75 data-[state=checked]:bg-[#00E676] data-[state=unchecked]:bg-zinc-700" />Ставить в Pocket Option по «лучшим» парам (новые и средние — только внутренний демо-счёт)</label>
       <div className="flex items-center gap-3 text-xs">
         <span className="text-zinc-400">Таймфреймы:</span>

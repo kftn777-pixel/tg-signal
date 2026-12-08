@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Crosshair, Plus, Images, Activity, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import TopBar from "@/components/TopBar";
 import OwnImages from "@/components/own/OwnImages";
 import OwnSettings from "@/components/own/OwnSettings";
@@ -12,11 +13,14 @@ import { api, call } from "@/lib/api";
 
 function NewSignal({ onDone }) {
   const [name, setName] = useState("");
-  const add = async () => { const r = await call(() => api.post("/own/signals", { name, description: "" }), "Сигнал создан"); if (r) { setName(""); onDone(r.id); } };
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const add = async () => { setBusy(true); try { const r = await call(() => api.post("/own/signals", { name, description }), "Сигнал создан"); if (r) { setName(""); setDescription(""); onDone(r.id); } } finally { setBusy(false); } };
   return (
     <div className="flex flex-col gap-2">
       <Input data-testid="own-new-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Название, напр. «Молот у поддержки»" className={inputCls} />
-      <Button data-testid="own-new-btn" disabled={!name.trim()} onClick={add} className={btnPrimary}><Plus size={12} className="mr-1" />Создать свой сигнал</Button>
+      <Textarea data-testid="own-new-description" maxLength={20000} rows={5} value={description} onChange={e => setDescription(e.target.value)} placeholder="Подробное ТЗ стратегии — можно без картинок" className="rounded-sm bg-zinc-950 border-zinc-800 text-xs" />
+      <Button data-testid="own-new-btn" disabled={busy || !name.trim()} onClick={add} className={`${btnPrimary} h-auto min-h-9 whitespace-normal`}><Plus size={12} className="mr-1" />{busy ? "Создание…" : "Создать свой сигнал"}</Button>
     </div>
   );
 }
@@ -45,7 +49,7 @@ export default function OwnSignalsPage() {
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-3 flex flex-col gap-4">
+        <div className="lg:col-span-4 min-w-0 flex flex-col gap-4">
           <Panel testId="own-list" title="Свои сигналы" icon={Crosshair}>
             <div className="flex flex-col gap-1 mb-3">
               {list?.length === 0 && <span className="text-xs text-zinc-500">Пока нет своих сигналов.</span>}
@@ -61,7 +65,7 @@ export default function OwnSignalsPage() {
           </Panel>
           {d && <Panel testId="own-settings-panel" title="Настройки сигнала" icon={Settings2}><OwnSettings key={d.id + (d.rules ? d.trained_at : "")} d={d} reload={load} onDeleted={() => load(true)} /></Panel>}
         </div>
-        <div className="lg:col-span-9 flex flex-col gap-4">
+        <div className="lg:col-span-8 min-w-0 flex flex-col gap-4">
           {d ? (
             <>
               <Panel testId="own-images-panel" title={`Обучение · ${d.name}`} icon={Images}><OwnImages d={d} reload={load} /></Panel>
@@ -71,7 +75,7 @@ export default function OwnSignalsPage() {
             </>
           ) : (
             <Panel testId="own-empty" title="Свои сигналы" icon={Crosshair}>
-              <p className="text-xs text-zinc-400">Создайте свой сигнал: загрузите скриншоты одной типовой ситуации и опишите её. ИИ прочитает свечи и индикаторы, превратит их в правила и будет каждую минуту искать такую же ситуацию на всех валютных парах — сначала на таймфрейме скриншотов, потом на остальных. Сигналы играют на внутреннем демо-счёте, слабые пары отсеиваются, лучшие (по желанию) торгуют в Pocket Option.</p>
+              <p data-testid="own-empty-message" className="text-xs text-zinc-400">Нет выбранной стратегии. Доступны текстовое ТЗ и скриншоты.</p>
             </Panel>
           )}
         </div>

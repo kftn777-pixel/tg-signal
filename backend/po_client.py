@@ -54,6 +54,8 @@ class PocketManager:
         self.error = None
         self.connecting = False
         self.uid = None
+        self.identity = None
+        self._connect_lock = asyncio.Lock()
 
     async def _ev(self, level: str, msg: str, detail: str = "") -> None:
         from elog import event
@@ -64,6 +66,10 @@ class PocketManager:
         return self.client is not None
 
     async def connect(self, ssid: str, account: str) -> None:
+        async with self._connect_lock:
+            await self._connect(ssid, account)
+
+    async def _connect(self, ssid: str, account: str) -> None:
         key = hash(ssid)
         f = _FAIL.get(key)
         if f and time.time() - f[0] < FAIL_BACKOFF:
@@ -94,8 +100,18 @@ class PocketManager:
             if bal < 0:
                 raise RuntimeError("Сессия не авторизована (баланс недоступен). Проверьте SSID.")
             self.client, self.account, self.is_demo = c, account, c.is_demo()
+            import hashlib
+            import json
+            self.identity = hashlib.sha256(f"{json.loads(v[2:])[1]['uid']}:{self.is_demo}".encode()).hexdigest()
             _FAIL.pop(key, None)
             await self._ev("info", f"Pocket Option подключён ({account}, баланс {bal})")
+        except asyncio.CancelledError:
+            if c and c is not self.client:
+                try:
+                    await c.shutdown()
+                except Exception:
+                    pass
+            raise
         except Exception as e:
             self.error = str(e) or type(e).__name__
             _FAIL[key] = (time.time(), self.error[:160])

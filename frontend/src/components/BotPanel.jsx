@@ -9,6 +9,7 @@ import { Panel, Field, inputCls, btnPrimary } from "@/components/kit";
 import { LossBlockButton, LossBlockInfo } from "@/components/LossBlock";
 import { DailyReset } from "@/components/DailyReset";
 import AutoDisable from "@/components/AutoDisable";
+import { RecoveryButton } from "@/components/RecoveryButton";
 
 const NUM_FIELDS = ["fixed_amount", "percent", "mg_base", "mg_multiplier", "mg_max_steps", "max_trades_per_day", "max_daily_loss", "default_expiry", "virtual_payout", "max_overlaps", "auto_disable_wr", "auto_disable_min", "report_hour", "manual_stop_losses", "max_loss_streak", "loss_block_hours", "advice_hour", "charts_every_h"];
 
@@ -92,6 +93,7 @@ export default function BotPanel({ status, settings, refresh }) {
         </div>
         <LossBlockInfo block={status?.loss_block} channels={status?.trade_channels} refresh={refresh} />
         <DailyReset status={status} refresh={refresh} />
+        <RecoveryButton refresh={refresh} />
         <TestTrade status={status} />
         <PriorityBox f={f} set={set} />
         <Field label="Стратегия для Pocket Option">

@@ -9,6 +9,7 @@ from typing import Optional, List, Dict, Annotated
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Depends
 from starlette.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -32,6 +33,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 INDEXES = {
+    "wallet_requests": [IndexModel([("expires_at", ASCENDING)], name="expires", expireAfterSeconds=0),
+                        IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "phrases": [IndexModel([("user_id", ASCENDING), ("channel_id", ASCENDING), ("phrase", ASCENDING)], name="phrase", unique=True),
                 IndexModel([("user_id", ASCENDING), ("channel_id", ASCENDING), ("hits", ASCENDING)], name="hits")],
     "users": [IndexModel([("email", ASCENDING)], name="email", unique=True),
@@ -53,6 +56,7 @@ INDEXES = {
 SECRET_FIELDS = ["tg_api_hash", "tg_session", "po_ssid_demo", "po_ssid_real", "yt_cookies", "yt_ext_token_hash"]
 
 app = FastAPI()
+ALLOWED_ORIGINS = [x.strip().rstrip("/") for x in os.environ["CORS_ORIGINS"].split(",") if x.strip() and x.strip() != "*"]
 api = APIRouter(prefix="/api")
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
@@ -405,9 +409,14 @@ async def po_disconnect(u: dict = Depends(get_current_user)):
 async def _close_test(uid: str, po, tid: str, rid: str) -> None:
     try:
         r = await po.check_win(tid, 150)
-        profit = round(float(r.get("profit", 0)), 2)
-        res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
-        await db.trades.update_one({"id": rid}, {"$set": {"status": "closed", "result": res, "profit": profit, "closed_at": iso()}})
+        from trade_reconcile import settlement
+        t = await db.trades.find_one({"user_id": uid, "id": rid}, {"_id": 0})
+        verified = settlement(r, t) if t else None
+        if not verified:
+            await db.trades.update_one({"user_id": uid, "id": rid}, {"$set": {"status": "reconciling", "recovery": {
+                "state": "pending", "at": iso(), "reason": "Неполный результат брокера"}}})
+            return
+        await db.trades.update_one({"user_id": uid, "id": rid}, {"$set": {**verified, "closed_at": iso()}})
     except Exception as e:
         await db.trades.update_one({"id": rid}, {"$set": {"status": "error", "error": str(e)[:300], "closed_at": iso()}})
 
@@ -418,13 +427,17 @@ async def po_test_trade(u: dict = Depends(get_current_user)):
     po = po_for(uid)
     if not po.connected:
         raise HTTPException(400, "Pocket Option не подключён")
-    try:
-        tid = await po.place("EURUSD_otc", "call", 100, 60)
-    except Exception as e:
-        raise HTTPException(400, f"Pocket Option отклонил ставку: {e}")
-    rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "test", "account": po.account, "asset": "EURUSD_otc", "direction": "call",
-           "amount": 100, "expiry_seconds": 60, "po_trade_id": tid, "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None}
-    await db.trades.insert_one(dict(rec))
+    from placement_gate import lock
+    async with lock(uid):
+        if ((await get_settings(uid)).get("recovery_running_until") or "") > iso():
+            raise HTTPException(409, "Идёт восстановление торговли — дождитесь сверки")
+        try:
+            tid = await po.place("EURUSD_otc", "call", 100, 60)
+        except Exception as e:
+            raise HTTPException(400, f"Pocket Option отклонил ставку: {e}")
+        rec = {"id": str(uuid.uuid4()), "user_id": uid, "kind": "test", "account": po.account, "po_identity": getattr(po, "identity", None), "asset": "EURUSD_otc", "direction": "call",
+               "amount": 100, "expiry_seconds": 60, "po_trade_id": tid, "status": "open", "result": None, "profit": None, "opened_at": iso(), "closed_at": None}
+        await db.trades.insert_one(dict(rec))
     asyncio.create_task(_close_test(uid, po, tid, rec["id"]))
     return {"ok": True, "trade_id": tid, "account": po.account}
 
@@ -694,11 +707,17 @@ async def admin_orders():
     return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).limit(300).to_list(300)
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    # Pydantic's raw `input` may be an SSID, password or token; never echo it back.
+    return JSONResponse(status_code=422, content={"detail": [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]})
+
+
 @app.exception_handler(Exception)
 async def unhandled(request, exc):
     logger.exception("Unhandled error on %s", request.url.path)
     origin = request.headers.get("origin")
-    headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true", "Vary": "Origin"} if origin else {}
+    headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true", "Vary": "Origin"} if origin in ALLOWED_ORIGINS else {}
     return JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера, попробуйте ещё раз"}, headers=headers)
 
 
@@ -744,9 +763,13 @@ import owncorr  # noqa: E402
 app.include_router(owncorr.router)
 import snap  # noqa: E402
 app.include_router(snap.router)
+import recovery
+app.include_router(recovery.router)
+import open_wallet
+app.include_router(open_wallet.router)
 app.middleware("http")(cluster.proxy_middleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True,
-                   allow_origins=os.environ["CORS_ORIGINS"].split(","),
+                   allow_origins=ALLOWED_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 

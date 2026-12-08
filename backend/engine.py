@@ -141,6 +141,16 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
            "source": "manual" if chat_id is None else ("youtube" if str(chat_id).startswith("yt:") else "telegram"),
            "received_at": iso(), "status": "parsing", "parsed": None, "note": "", **(extra or {})}
     await db.signals.insert_one(dict(sig))
+    if sig.get("image_status") == "error":
+        await set_signal(sig["id"], status="error", note=sig["image_error"])
+        return {**sig, "status": "error", "note": sig["image_error"]}
+    pair = sig.get("image_pair")
+    if pair:
+        await ensure_pair(uid, sig, ch, pair["asset"], pair["otc"])
+    if sig.get("image_context_only"):
+        note = f"Изображение прочитано: пара {pair['asset']}{' OTC' if pair['otc'] else ''}" if pair else "Изображение прочитано: команды входа нет"
+        await set_signal(sig["id"], status="ignored", note=note)
+        return {**sig, "status": "ignored", "note": note}
     mode = (ch or {}).get("parse_mode", "auto")
     viewer = sig["source"] == "youtube" and sig.get("staff") is False
     rp = parse_report(text) if chat_id is not None and not viewer else None
@@ -686,8 +696,10 @@ async def place_any(po, p: dict, amount: float, tid: str) -> str:
 
 
 async def auto_disable(uid: str, ch: dict, s: dict) -> None:
+    fresh = await get_settings(uid)
     n = s["auto_disable_min"]
     rows = await db.trades.find({"kind": "virtual", "strategy": "fixed", "channel_id": ch["id"], "user_id": uid, "status": "closed",
+                                 "opened_at": {"$gt": fresh.get("force_enable_at") or ""},
                                  "overlap": {"$ne": True}, "result": {"$in": ["win", "loss"]}}, {"_id": 0, "result": 1}).sort("opened_at", -1).limit(n).to_list(n)
     if len(rows) < n:
         return
@@ -696,12 +708,14 @@ async def auto_disable(uid: str, ch: dict, s: dict) -> None:
         return
     cur = await get_settings(uid)
     changed = False
-    for key in ("tg_channels", "yt_channels"):
+    for key in ("tg_channels", "yt_channels", "own_channels"):
         for c in cur.get(key, []):
             if c["id"] == ch["id"] and c.get("real", True):
                 c["real"], c["auto_disabled_at"], changed = False, iso(), True
     if changed:
-        await update_settings(uid, {"tg_channels": cur["tg_channels"], "yt_channels": cur.get("yt_channels", [])})
+        await update_settings(uid, {"tg_channels": cur["tg_channels"], "yt_channels": cur.get("yt_channels", []), "own_channels": cur.get("own_channels", [])})
+        if str(ch["id"]).startswith("own:"):
+            await db.own_signals.update_one({"user_id": uid, "id": str(ch["id"])[4:]}, {"$set": {"real": False}})
         await send_tg(uid, f"⛔ Реальные ставки для канала «{ch['title']}» выключены: WR за последние {n} сигналов {wr:.1f}% < {s['auto_disable_wr']}%")
 
 
@@ -851,7 +865,7 @@ async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: boo
         return None
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = await db.trades.find({"user_id": uid, "kind": "pocket", "channel_id": chan_id, "status": "closed",
-                                 "opened_at": {"$gte": iso(start)}}, {"_id": 0, "result": 1, "profit": 1}).to_list(500)
+                                 "opened_at": {"$gte": max(iso(start), s.get("limits_reset_at") or "")}}, {"_id": 0, "result": 1, "profit": 1}).to_list(500)
     pct = s.get("daily_stop_pct")
     if pct and sum(r["profit"] or 0 for r in rows) <= -balance * pct / 100:
         return f"канал на паузе до завтра: убыток за день ≥ {pct}% депозита"
@@ -860,6 +874,12 @@ async def channel_guard(uid: str, chan_id, s: dict, balance: float, by_hand: boo
 
 async def run_real(ctx: dict, p: dict, s: dict):
     uid = ctx["uid"]
+    current = await get_settings(uid)
+    if (current.get("recovery_running_until") or "") > iso():
+        return "Pocket Option: идёт сверка зависших сделок"
+    from trade_reconcile import pending_channel
+    if await pending_channel(uid, ctx["channel_id"]):
+        return "Pocket Option: есть неподтверждённая заявка канала — повторите сверку с брокером"
     import poaccounts
     acc = poaccounts.route(s, ctx["channel_id"]) if ctx["channel_id"] is not None else None
     po = po_for(uid)
@@ -920,13 +940,25 @@ async def run_real(ctx: dict, p: dict, s: dict):
     if amount < 1:
         return "Pocket Option: недостаточно средств"
     t = {**base_trade(ctx, p, "pocket", s["strategy"], amount, step if s["strategy"] == "martingale" else None),
-         "account": po.account, "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
+         "account": po.account, "po_identity": getattr(po, "identity", None), "po_trade_id": None, "error": None, "vol_blocked": vb, **({"po_acc": acc["id"], "po_acc_name": acc["name"]} if acc else {})}
     await db.trades.insert_one(dict(t))
     await fire_wait(p)
     if p.get("fire_at"):
         await db.trades.update_one({"id": t["id"]}, {"$set": {"opened_at": iso(), "candle_entry": True}})
+    from placement_gate import lock, PlacementPaused
     try:
-        trade_id = await place_any(po, p, amount, t["id"])
+        async with lock(uid):
+            fresh = await get_settings(uid)
+            if (fresh.get("recovery_running_until") or "") > iso() or not fresh.get("auto_trade"):
+                raise PlacementPaused("Восстановление или пауза автоторговли — заявка не отправлена")
+            if await pending_channel(uid, ctx["channel_id"]):
+                raise PlacementPaused("Неподтверждённая заявка канала — новый вход приостановлен")
+            trade_id = await place_any(po, p, amount, t["id"])
+            # Record broker identity before releasing the recovery/placement lock, not after slow analytics.
+            await db.trades.update_one({"id": t["id"], "user_id": uid}, {"$set": {"po_trade_id": trade_id}})
+    except PlacementPaused as e:
+        await db.trades.update_one({"id": t["id"], "user_id": uid}, {"$set": {"status": "skipped", "error": str(e), "closed_at": iso()}})
+        return f"Pocket Option: {e}"
     except Exception as e:
         msg = str(e)
         if "market is closed" in msg or "not active" in msg or "not found" in msg:
@@ -950,8 +982,13 @@ async def run_real(ctx: dict, p: dict, s: dict):
     except Exception as e:
         await db.trades.update_one({"id": t["id"]}, {"$set": {"status": "error", "error": str(e), "closed_at": iso()}})
         return f"Pocket Option: результат не получен — {e}"
-    profit = round(float(r.get("profit", 0)), 2)
-    res = r.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
+    from trade_reconcile import settlement
+    verified = settlement(r, {**t, "po_trade_id": trade_id})
+    if not verified:
+        await db.trades.update_one({"id": t["id"], "user_id": uid}, {"$set": {"status": "reconciling", "recovery": {
+            "state": "pending", "at": iso(), "reason": "Неполный или противоречивый результат брокера"}}})
+        return "Pocket Option: результат требует сверки с брокером"
+    profit, res = verified["profit"], verified["result"]
     try:
         bal_after = round(await asyncio.wait_for(po.balance(), 5), 2)
     except Exception:
@@ -1014,6 +1051,8 @@ async def notify_virtual(uid: str, sig_id: str, p: dict) -> None:
 
 
 async def cleanup_interrupted() -> None:
-    await db.trades.update_many({"status": "open"}, {"$set": {"status": "error", "error": "прервано перезапуском сервера", "closed_at": iso()}})
+    await db.trades.update_many({"status": "open", "kind": "virtual"}, {"$set": {"status": "error", "error": "прервано перезапуском сервера", "closed_at": iso()}})
+    await db.trades.update_many({"status": "open", "kind": {"$in": ["pocket", "special", "test"]}}, {"$set": {
+        "status": "reconciling", "recovery": {"state": "pending", "at": iso(), "reason": "Перезапуск сервера: требуется сверка с брокером, заявка не повторяется"}}})
     await db.signals.update_many({"status": {"$in": ["parsing", "waiting", "executing"]}},
                                  {"$set": {"status": "error", "note": "прервано перезапуском сервера"}})

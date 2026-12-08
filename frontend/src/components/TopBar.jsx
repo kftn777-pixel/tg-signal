@@ -30,12 +30,12 @@ export default function TopBar({ status }) {
   const real = status?.pocket?.connected && status?.pocket?.account === "real";
   return (
     <header className="flex flex-wrap gap-3 items-center justify-between border-b border-zinc-800 pb-3 mb-4">
-      <div className="basis-full border-b border-zinc-900 pb-2"><MarketVol /></div>
-      <div className="flex items-center gap-3">
+      <div className="basis-full min-w-0 max-w-full border-b border-zinc-900 pb-2"><MarketVol /></div>
+      <div className="flex min-w-0 max-w-full items-center gap-3">
         <div className="w-7 h-7 bg-white text-black grid place-items-center"><Activity size={16} strokeWidth={2} /></div>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tighter leading-none">SIGNAL//TRADER</h1>
-          <p className="text-[11px] text-zinc-400">{user?.email}</p>
+          <p className="text-[11px] text-zinc-400 break-all">{user?.email}</p>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">

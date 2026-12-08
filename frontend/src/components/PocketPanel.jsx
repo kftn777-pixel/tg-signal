@@ -1,4 +1,5 @@
 import SsidHealth from "@/components/SsidHealth";
+import { OpenWalletButton } from "@/components/OpenWalletButton";
 import { useEffect, useRef, useState } from "react";
 import { Wallet, Plug, Unplug } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -75,6 +76,7 @@ export default function PocketPanel({ status, settings, refresh }) {
     >
       <div className="flex flex-col gap-2">
         <SsidHealth health={status?.ssid_health} />
+        <OpenWalletButton onConnected={setAccount} refresh={refresh} />
         {status?.user && !status.user.full_access && (
           <p data-testid="po-no-access" className="text-[11px] text-[#F5A623] border border-amber-500/40 p-2">
             Реальные ставки по сигналам доступны по подписке. Виртуальный демо-счёт работает всегда.

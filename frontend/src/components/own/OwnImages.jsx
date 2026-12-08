@@ -14,7 +14,7 @@ function Img({ d, im, reload }) {
   return (
     <div data-testid={`own-img-${im.id}`} className="border border-zinc-800 flex flex-col">
       <div className="relative group">
-        <img src={`${BASE}/own/signals/${d.id}/images/${im.id}`} alt={im.name} className="w-full aspect-video object-cover bg-zinc-900" loading="lazy" />
+        <img data-testid={`own-image-preview-${im.id}`} src={`${BASE}/own/signals/${d.id}/images/${im.id}`} alt={im.name} className="w-full aspect-video object-contain bg-zinc-900" loading="lazy" />
         <button data-testid={`own-img-del-${im.id}`} onClick={del} title="Удалить картинку" className="absolute top-1 right-1 p-1 bg-black/70 text-zinc-300 hover:text-[#FF3B30] md:opacity-0 md:group-hover:opacity-100 transition-opacity"><Trash2 size={12} /></button>
       </div>
       <Input data-testid={`own-img-note-${im.id}`} value={note} onChange={(e) => setNote(e.target.value)} onBlur={save} placeholder="что здесь важно (необязательно)" className={`${inputCls} h-7 text-[10px] border-0 border-t`} />
@@ -43,7 +43,7 @@ export default function OwnImages({ d, reload }) {
         <Button data-testid="own-upload-btn" disabled={busy} onClick={() => ref.current.click()} className={`${btnGhost} h-7`}><ImagePlus size={12} className="mr-1" />{busy ? "Загрузка..." : "Добавить картинки"}</Button>
       </div>
       {d.images.length === 0
-        ? <div className="text-xs text-zinc-500 border border-dashed border-zinc-800 p-4 text-center">Загрузите 3–12 скриншотов графиков с одной и той же ситуацией (видимые индикаторы и таймфрейм помогают ИИ)</div>
+        ? <div data-testid="own-images-optional" className="text-xs text-zinc-400 border border-dashed border-zinc-800 p-4">Изображения необязательны. Текст стратегии сохранён отдельно.</div>
         : <div data-testid="own-images" className="grid grid-cols-2 md:grid-cols-4 gap-2">{d.images.map((im) => <Img key={im.id} d={d} im={im} reload={reload} />)}</div>}
     </div>
   );

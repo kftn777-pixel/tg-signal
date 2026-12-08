@@ -4,6 +4,7 @@ background tab when the bot needs a fresh one)."""
 import hashlib
 import io
 import json
+import os
 import secrets
 import zipfile
 
@@ -35,9 +36,9 @@ PO_RELAY = r"""window.addEventListener("message", (e) => {
 """
 
 MANIFEST = {
-    "manifest_version": 3, "name": "Signal Hub · помощник бота", "version": "2.1",
+    "manifest_version": 3, "name": "Signal Hub · помощник бота", "version": "2.2",
     "description": "Передаёт в торгового бота cookies YouTube и свежий SSID Pocket Option.",
-    "permissions": ["cookies", "alarms"], "background": {"service_worker": "background.js"},
+    "permissions": ["cookies", "alarms", "storage", "tabs"], "background": {"service_worker": "background.js"},
     "action": {"default_title": "Отправить cookies YouTube и проверить SSID Pocket Option"},
     "content_scripts": [
         {"matches": PO_SITES, "js": ["po_hook.js"], "run_at": "document_start", "world": "MAIN", "all_frames": False},
@@ -71,6 +72,8 @@ const H = () => ({ "X-Ext-Token": TOKEN, "Content-Type": "application/json" });
 const bgTabs = {};
 chrome.runtime.onMessage.addListener((m, sender) => {
   if (!m || typeof m.ssid !== "string") return;
+  if (!isPocketUrl(sender.url)) return;
+  cacheOpenWallet(sender, m.ssid);
   fetch(APP + "/api/youtube/ext/po-ssid", { method: "POST", headers: H(), body: JSON.stringify({ ssid: m.ssid }) })
     .then((r) => badge(r.ok ? "PO" : "!", r.ok ? "#00C853" : "#FF3B30")).catch(() => badge("!", "#FF3B30"));
   const id = sender.tab && sender.tab.id;
@@ -101,12 +104,19 @@ def _h(t: str) -> str:
 
 @router.get("/extension.zip")
 async def extension(app: str = Query(..., pattern=r"^https://[A-Za-z0-9.\-]+(:\d+)?$"), u: dict = Depends(get_current_user)):
+    trusted = {origin.strip().rstrip("/") for origin in os.environ["CORS_ORIGINS"].split(",") if origin.strip() != "*"}
+    if app not in trusted:
+        raise HTTPException(400, "Адрес приложения не входит в доверенные CORS_ORIGINS — помощник не создан")
     token = secrets.token_urlsafe(32)
     await update_settings(u["user_id"], {"yt_ext_token_hash": _h(token), "yt_ext_issued": iso()})
     buf = io.BytesIO()
+    from open_wallet_extension import BRIDGE, WORKER
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("signal-hub-yt/manifest.json", json.dumps({**MANIFEST, "host_permissions": ["https://*.youtube.com/*", "https://*.google.com/*", *PO_SITES, f"{app}/*"]}, ensure_ascii=False, indent=1))
-        z.writestr("signal-hub-yt/background.js", BACKGROUND)
+        z.writestr("signal-hub-yt/manifest.json", json.dumps({**MANIFEST,
+            "content_scripts": MANIFEST["content_scripts"] + [{"matches": [f"{app}/*"], "js": ["app_bridge.js"], "run_at": "document_start"}],
+            "host_permissions": ["https://*.youtube.com/*", "https://*.google.com/*", *PO_SITES, f"{app}/*"]}, ensure_ascii=False, indent=1))
+        z.writestr("signal-hub-yt/background.js", BACKGROUND + WORKER)
+        z.writestr("signal-hub-yt/app_bridge.js", BRIDGE)
         z.writestr("signal-hub-yt/po_hook.js", PO_HOOK)
         z.writestr("signal-hub-yt/po_relay.js", PO_RELAY)
         z.writestr("signal-hub-yt/config.js", f"const APP = {json.dumps(app)};\nconst TOKEN = {json.dumps(token)};\n")
@@ -236,7 +246,7 @@ async def po_ssid(body: SsidIn, x_ext_token: str = Header(None)):
     s = await get_settings(uid)
     done = []
     main_uid = s.get(f"po_uid_{kind}") or auth_uid(s.get(f"po_ssid_{kind}"))
-    if not main_uid or main_uid == info["uid"]:
+    if main_uid and main_uid == info["uid"]:
         if s.get(f"po_ssid_{kind}") != ssid:
             fields = {f"po_ssid_{kind}": ssid, f"po_uid_{kind}": info["uid"]}
             fields.update(watch.on_ssid_saved(s, fields))
@@ -249,7 +259,7 @@ async def po_ssid(body: SsidIn, x_ext_token: str = Header(None)):
     accs, changed = s.get("po_accounts", []), False
     for a in accs:
         a_uid = a.get("po_uid") or auth_uid(a.get("ssid"))
-        if a["account"] == kind and (a_uid == info["uid"] or (not a_uid and not a.get("ssid"))):
+        if a["account"] == kind and a_uid and a_uid == info["uid"]:
             if a.get("ssid") != ssid:
                 a.update({"ssid": ssid, "po_uid": info["uid"], "ssid_at": iso()})
                 changed = True
