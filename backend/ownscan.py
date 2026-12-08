@@ -1,11 +1,14 @@
 """Policy and persistent deduplication for the existing real-time market scanner."""
 import asyncio
+import logging
 import time
 import uuid
 from datetime import timedelta
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from db import db, get_settings, iso, now
+
+log = logging.getLogger("ownscan")
 
 
 def history_allowed(d, combo):
@@ -31,10 +34,26 @@ async def publish_once(uid, d, asset, tf, candles, status):
         await fire(uid, d, asset, tf, candles, status)
         await db.own_fires.update_one({"_id": key}, {"$set": {"status": "sent"}})
     except Exception:
-        # Uncertain delivery is not retried automatically: it may already have entered the trade pipeline.
         await db.own_fires.update_one({"_id": key}, {"$set": {"status": "uncertain"}})
         raise
     return True
+
+
+async def _ensure_history(uid, d, po_connected):
+    """Trigger history computation if it's missing and PO is connected.
+    Returns True if history is available (has combos)."""
+    import ownsig
+    history = d.get("history") or {}
+    if history.get("combos"):
+        return True
+    if history.get("running"):
+        return False
+    if not po_connected:
+        return False
+    # History was never computed or failed silently — trigger it now.
+    log.info("own scan: auto-triggering history for %s/%s", uid[:12], d["id"])
+    asyncio.create_task(ownsig.run_history(uid, d["id"]))
+    return False
 
 
 async def scan_user(uid, sigs):
@@ -70,21 +89,35 @@ async def scan_user(uid, sigs):
                 await _status(uid, d, "waiting_connection", "Pocket Option не подключён — нет свечей")
             return
         assets = await ownsig._assets(po)
+        # Fetch candles per-TF; partial success is better than total failure.
         data, errors = {}, []
         for tf in sorted({t for d in due for t in (d.get("timeframes") or ownsig.TFS)}):
             try:
                 data[tf] = await ownsig._candles(po, assets, tf, 80)
             except Exception as e:
                 errors.append(f"M{tf // 60}: {type(e).__name__}")
+                log.warning("own candles tf=%s: %s", tf, e)
         for original in due:
-            # Settings may have changed during slow candle downloads.
             d = await db.own_signals.find_one({"user_id": uid, "id": original["id"]}, {"_id": 0})
             if not d or not d.get("active") or await focus.blocks(uid, ownsig._cid(d["id"])):
                 continue
+            wr_on = d.get("wr_filter", True)
+            # Auto-trigger history if WR filter is on but history is missing.
+            if wr_on:
+                has_hist = await _ensure_history(uid, d, po.connected)
+                if not has_hist:
+                    running = (d.get("history") or {}).get("running")
+                    note = "Идёт проверка на истории — ожидайте 5–15 мин" if running else "Запущена проверка на истории — ожидайте 5–15 мин"
+                    await _status(uid, d, "waiting_history", note)
+                    continue
             combos = await ownsig.combo_stats(uid, d["id"], d.get("history"))
             matches, filtered, sent, checked = 0, 0, 0, 0
+            tf_errors = []
             for tf in d.get("timeframes") or ownsig.TFS:
-                for asset, candles in data.get(tf, {}).items():
+                tf_data = data.get(tf, {})
+                if not tf_data and f"M{tf // 60}: TimeoutError" in errors or f"M{tf // 60}: " in " ".join(errors):
+                    tf_errors.append(f"M{tf // 60}")
+                for asset, candles in tf_data.items():
                     checked += 1
                     if time.gmtime().tm_hour in (d["rules"].get("skip_hours_utc") or []):
                         continue
@@ -92,22 +125,33 @@ async def scan_user(uid, sigs):
                         continue
                     matches += 1
                     combo = f"{asset}|{tf}"
-                    if not history_allowed(d, combo):
+                    if wr_on and not history_allowed(d, combo):
                         filtered += 1
                         continue
-                    # With history filtering enabled, a verified qualifying history is sufficient for PO eligibility.
-                    status = "winner" if d.get("wr_filter", True) else combos.get(combo, {}).get("status", "explore")
+                    status = "winner" if wr_on else combos.get(combo, {}).get("status", "explore")
                     sent += int(await publish_once(uid, d, asset, tf, candles, status))
-            history = d.get("history") or {}
-            waiting = d.get("wr_filter", True) and not history.get("combos")
-            state = "waiting_history" if waiting else "sent" if sent else "filtered" if filtered else "no_match"
-            note = "Нет проверенной истории: сигналы не отправляются" if waiting else ""
-            if errors:
-                state, note = "error", "Не все свечи получены: " + "; ".join(errors)
+            # Build informative status.
+            if tf_errors and not checked:
+                state, note = "error", "Не удалось загрузить свечи: " + ", ".join(tf_errors)
+            elif sent:
+                state, note = "sent", ""
+            elif filtered:
+                hist = (d.get("history") or {}).get("combos") or {}
+                above = sum(1 for v in hist.values() if v.get("n", 0) >= 5 and v.get("wr") is not None and v["wr"] > float(d.get("min_wr", 55)))
+                total_hist = len(hist)
+                note = f"Совпало {matches} · отсеяно по WR {filtered} (из {total_hist} пар·ТФ прошли WR: {above})"
+                state = "filtered"
+            elif matches:
+                state, note = "filtered", f"Совпало {matches}, но все отсеяны по WR"
             elif not checked:
                 state, note = "waiting_candles", "Нет закрытых свечей доступных пар"
+            else:
+                state, note = "no_match", f"Проверено {checked} пар·ТФ, сетапов нет"
+            if tf_errors and checked:
+                note = (note + " · " if note else "") + "Часть ТФ не загрузилась: " + ", ".join(tf_errors)
             await _status(uid, d, state, note, checked=checked, matches=matches, filtered=filtered, sent=sent)
     except Exception as e:
+        log.exception("own scan %s", uid[:12])
         for d in locals().get("due", []):
             await _status(uid, d, "error", f"Ошибка проверки: {type(e).__name__}")
     finally:

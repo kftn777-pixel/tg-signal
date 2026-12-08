@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { api, call, fmtTime } from "@/lib/api";
 import { btnGhost, inputCls } from "@/components/kit";
 
-const STATES = { checking: "Проверяем сетапы", waiting_connection: "Ожидание подключения PO", waiting_history: "Ожидание истории", waiting_candles: "Ожидание свечей", sent: "Сигналы отправлены", filtered: "Отсеяно по WR", no_match: "Новых сетапов нет", error: "Ошибка проверки" };
+const STATES = { checking: "Проверяем сетапы…", waiting_connection: "⚠ Pocket Option не подключён", waiting_history: "⏳ Ожидание проверки на истории", waiting_candles: "Ожидание свечей", sent: "✓ Сигналы отправлены", filtered: "Отсеяно по WR", no_match: "Новых сетапов нет", error: "⚠ Ошибка проверки" };
 
 export const OwnScanControls = ({ d, reload }) => {
   const [section, setSection] = useState("");

@@ -377,7 +377,10 @@ async def run_history(uid: str, sid: str) -> None:
         return
     po = po_for(uid)
     d = await db.own_signals.find_one({"user_id": uid, "id": sid}, {"_id": 0})
-    if not d or not d.get("rules") or not po.connected:
+    if not d or not d.get("rules"):
+        return
+    if not po.connected:
+        log.info("own history %s: PO not connected, will retry on next scan", sid)
         return
     _hist_busy.add((uid, sid))
     t0, combos, candles_n = time.time(), {}, 0
@@ -502,7 +505,17 @@ async def scan_user(uid: str, sigs: list) -> None:
     await run(uid, sigs)
 
 
+async def _migrate_defaults() -> None:
+    """Backfill wr_filter/min_wr on old signals that lack them."""
+    res = await db.own_signals.update_many(
+        {"wr_filter": {"$exists": False}},
+        {"$set": {"wr_filter": True, "min_wr": 55.0}})
+    if res.modified_count:
+        log.info("own migrate: set wr_filter/min_wr on %d signals", res.modified_count)
+
+
 async def scan_loop() -> None:
+    await _migrate_defaults()
     while True:
         await asyncio.sleep(60 - time.time() % 60 + 3)
         try:
@@ -519,7 +532,6 @@ async def scan_loop() -> None:
                     if not sigs:
                         continue
                 try:
-                    # Each user has a DB lease; one slow broker must not block other users' checks.
                     asyncio.create_task(scan_user(uid, sigs))
                 except Exception as e:
                     log.warning("own scan %s: %s", uid, e)
