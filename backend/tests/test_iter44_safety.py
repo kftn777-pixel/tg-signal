@@ -216,7 +216,10 @@ def test_07_telegram_media_transport_session(loop,isolated,monkeypatch):
                 monkeypatch.setattr(tg_media,'read_images',AsyncMock(side_effect=ValueError('TEST_bad_parse')))
             await manager._handler(event(n,'CALL NOW'))
             row=await db.signals.find_one({'user_id':uid,'tg_message_ids':[n]})
-            assert row['status']=='error' and row['image_status']=='error' and row['image_error']
+            # Image failed but caption "CALL NOW" exists → signal is NOT error,
+            # it proceeds with text parsing. Image error is recorded in image_note.
+            assert row['image_status']=='error'
+            assert row['status']!='error','caption should fall through to text parsing'
         po.place.assert_not_awaited()
     loop.run_until_complete(run())
 

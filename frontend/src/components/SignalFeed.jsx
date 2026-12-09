@@ -42,9 +42,14 @@ function SignalRow({ s }) {
       <p data-no-i18n className="text-[11px] text-zinc-400 mt-1 whitespace-pre-line line-clamp-2">{s.text}</p>
       {s.note && <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">{s.note}</p>}
       {s.image_status && <details data-testid={`signal-image-${s.id}`} className="text-[11px] mt-1 text-zinc-400">
-        <summary data-testid={`signal-image-toggle-${s.id}`} className="cursor-pointer">{s.image_status === "read" ? `Изображения прочитаны: ${s.image_count}` : "Ошибка чтения изображения"}</summary>
-        <p data-testid={`signal-image-text-${s.id}`} className="whitespace-pre-wrap break-words">{s.image_error || s.image_excerpt || "Команды входа на изображении нет"}</p>
+        <summary data-testid={`signal-image-toggle-${s.id}`} className="cursor-pointer">
+          {s.image_status === "read"
+            ? `${s.image_kind === "sticker" ? "Стикер" : "Изображени" + (s.image_count > 1 ? "я" : "е")} прочитан${s.image_kind === "sticker" ? "" : s.image_count > 1 ? "ы" : "о"}: ${s.image_count}`
+            : `► ${s.image_error || "Ошибка чтения изображения"}`}
+        </summary>
+        <p data-testid={`signal-image-text-${s.id}`} className="whitespace-pre-wrap break-words">{s.image_excerpt || (s.image_status === "read" ? "Команды входа на изображении нет" : "")}</p>
       </details>}
+      {s.image_note && <p className="text-[11px] text-amber-500/80 mt-0.5">⚠ {s.image_note}</p>}
     </div>
   );
 }

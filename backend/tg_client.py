@@ -248,11 +248,11 @@ class TelegramManager:
             raise RuntimeError(DEAD_MSG)
 
     async def _handler(self, event) -> None:
-        from tg_media import deliver, is_image
+        from tg_media import deliver, is_media
         if event.chat_id not in self.channels or not self.on_message:
             return
         message = event.message
-        if not event.raw_text and not is_image(message):
+        if not event.raw_text and not is_media(message):
             return
         group = getattr(message, "grouped_id", None)
         album_key = (event.chat_id, group)
