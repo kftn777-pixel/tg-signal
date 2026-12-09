@@ -44,11 +44,16 @@ function SignalRow({ s }) {
       {s.image_status && <details data-testid={`signal-image-${s.id}`} className="text-[11px] mt-1 text-zinc-400">
         <summary data-testid={`signal-image-toggle-${s.id}`} className="cursor-pointer">
           {s.image_status === "read"
-            ? `${s.image_kind === "sticker" ? "Стикер" : "Изображени" + (s.image_count > 1 ? "я" : "е")} прочитан${s.image_kind === "sticker" ? "" : s.image_count > 1 ? "ы" : "о"}: ${s.image_count}`
-            : `► ${s.image_error || "Ошибка чтения изображения"}`}
+            ? `Медиа прочитано (${s.image_kinds || s.image_count})`
+            : `► ${s.image_error || "Ошибка чтения медиа"}`}
         </summary>
-        <p data-testid={`signal-image-text-${s.id}`} className="whitespace-pre-wrap break-words">{s.image_excerpt || (s.image_status === "read" ? "Команды входа на изображении нет" : "")}</p>
+        <p data-testid={`signal-image-text-${s.id}`} className="whitespace-pre-wrap break-words">{s.image_excerpt || (s.image_status === "read" ? "Команды входа на медиа нет" : "")}</p>
       </details>}
+      {s.voice_transcript && <details className="text-[11px] mt-1 text-zinc-400">
+        <summary className="cursor-pointer">Голос распознан</summary>
+        <p className="whitespace-pre-wrap break-words">{s.voice_transcript}</p>
+      </details>}
+      {s.audio_status === "error" && <p className="text-[11px] text-amber-500/80 mt-0.5">⚠ {s.audio_error}</p>}
       {s.image_note && <p className="text-[11px] text-amber-500/80 mt-0.5">⚠ {s.image_note}</p>}
     </div>
   );

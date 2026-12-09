@@ -142,7 +142,7 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
            "received_at": iso(), "status": "parsing", "parsed": None, "note": "", **(extra or {})}
     await db.signals.insert_one(dict(sig))
     if sig.get("image_status") == "error":
-        if not text or text == "[Изображение]":
+        if not text or text in ("[Изображение]", "[Медиа]"):
             # No usable text at all — nothing to parse
             await set_signal(sig["id"], status="error", note=sig.get("image_error", "Ошибка чтения изображения"))
             return {**sig, "status": "error", "note": sig.get("image_error", "")}

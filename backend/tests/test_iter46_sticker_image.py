@@ -1,81 +1,157 @@
-"""Tests for sticker/image handling and caption fallback in signal processing."""
-import sys, os, asyncio, types, pytest
+"""Tests for all Telegram media types: sticker, GIF, video, voice, audio, documents."""
+import sys, os, io, pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 pytestmark = pytest.mark.anyio
 
-# ── Mock objects ──
+# ── Mock Telegram message objects ──
 
 class FakePhoto:
-    """Simulates a Telegram photo."""
     pass
 
-
 class FakeSticker:
-    """Simulates a Telegram sticker (static WebP)."""
     mime_type = "image/webp"
 
-
 class FakeAnimatedSticker:
-    """Simulates an animated TGS sticker (not raster-readable)."""
     mime_type = "application/x-tgsticker"
 
+class FakeVideoSticker:
+    mime_type = "video/webm"
 
-class FakeMessage:
-    """Simulates a Telegram message."""
-    def __init__(self, text="", photo=None, sticker=None, document=None):
+class FakeVoice:
+    pass
+
+class FakeAudio:
+    pass
+
+class FakeGif:
+    pass
+
+class FakeVideo:
+    pass
+
+class FakeVideoNote:
+    pass
+
+class FakeDoc:
+    def __init__(self, mime="application/pdf"):
+        self.mime_type = mime
+
+class Msg:
+    def __init__(self, text="", photo=None, sticker=None, document=None,
+                 voice=None, audio=None, gif=None, video=None, video_note=None):
         self.raw_text = text
         self.photo = photo
         self.sticker = sticker
         self.document = document
+        self.voice = voice
+        self.audio = audio
+        self.gif = gif
+        self.video = video
+        self.video_note = video_note
         self.file = None
 
 
-# ── is_media detection ──
+# ── classify() tests ──
 
-def test_is_image_detects_photo():
-    from tg_media import is_image, is_media
-    msg = FakeMessage(photo=FakePhoto())
-    assert is_image(msg) is True
-    assert is_media(msg) is True
+def test_classify_photo():
+    from tg_media import classify
+    assert classify(Msg(photo=FakePhoto())) == "visual"
+
+def test_classify_static_sticker():
+    from tg_media import classify
+    assert classify(Msg(sticker=FakeSticker())) == "visual"
+
+def test_classify_animated_sticker():
+    from tg_media import classify
+    assert classify(Msg(sticker=FakeAnimatedSticker())) == "visual"
+
+def test_classify_video_sticker():
+    from tg_media import classify
+    assert classify(Msg(sticker=FakeVideoSticker())) == "visual"
+
+def test_classify_gif():
+    from tg_media import classify
+    assert classify(Msg(gif=FakeGif())) == "visual"
+
+def test_classify_video():
+    from tg_media import classify
+    assert classify(Msg(video=FakeVideo())) == "visual"
+
+def test_classify_video_note():
+    from tg_media import classify
+    assert classify(Msg(video_note=FakeVideoNote())) == "visual"
+
+def test_classify_voice():
+    from tg_media import classify
+    assert classify(Msg(voice=FakeVoice())) == "audio"
+
+def test_classify_audio():
+    from tg_media import classify
+    assert classify(Msg(audio=FakeAudio())) == "audio"
+
+def test_classify_pdf_doc():
+    from tg_media import classify
+    assert classify(Msg(document=FakeDoc("application/pdf"))) == "other"
+
+def test_classify_video_doc():
+    from tg_media import classify
+    assert classify(Msg(document=FakeDoc("video/mp4"))) == "visual"
+
+def test_classify_audio_doc():
+    from tg_media import classify
+    assert classify(Msg(document=FakeDoc("audio/mpeg"))) == "audio"
+
+def test_classify_text_only():
+    from tg_media import classify
+    assert classify(Msg(text="hello")) is None
+
+def test_has_media():
+    from tg_media import has_media
+    assert has_media(Msg(photo=FakePhoto())) is True
+    assert has_media(Msg(voice=FakeVoice())) is True
+    assert has_media(Msg(sticker=FakeAnimatedSticker())) is True
+    assert has_media(Msg(text="hello")) is False
 
 
-def test_is_image_ignores_sticker():
-    from tg_media import is_image
-    msg = FakeMessage(sticker=FakeSticker())
-    assert is_image(msg) is False
+# ── normalized_image ──
+
+def test_normalized_image_valid():
+    from tg_media import normalized_image
+    from PIL import Image
+    im = Image.new("RGB", (100, 100), color="red")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    result = normalized_image(buf.getvalue())
+    assert isinstance(result, str) and len(result) > 10
+
+def test_normalized_image_rejects_oversized():
+    from tg_media import normalized_image
+    with pytest.raises(ValueError, match="12 МБ"):
+        normalized_image(b"\x00" * (13 * 1024 * 1024))
 
 
-def test_is_sticker_detects_static():
-    from tg_media import is_sticker, is_media
-    msg = FakeMessage(sticker=FakeSticker())
-    assert is_sticker(msg) is True
-    assert is_media(msg) is True
+# ── extract_frame (ffmpeg) ──
+
+async def test_extract_frame_from_gif():
+    """Create a minimal GIF and extract first frame."""
+    from tg_media import extract_frame
+    from PIL import Image
+    buf = io.BytesIO()
+    frames = [Image.new("RGB", (10, 10), c) for c in ("red", "blue")]
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    png_data = await extract_frame(buf.getvalue())
+    assert len(png_data) > 0
+    im = Image.open(io.BytesIO(png_data))
+    assert im.format == "PNG"
 
 
-def test_is_sticker_rejects_animated():
-    from tg_media import is_sticker, is_media
-    msg = FakeMessage(sticker=FakeAnimatedSticker())
-    assert is_sticker(msg) is False
-    assert is_media(msg) is False
+# ── engine: image error with caption still parses ──
 
-
-def test_text_only_message_not_media():
-    from tg_media import is_media
-    msg = FakeMessage(text="hello")
-    assert is_media(msg) is False
-
-
-# ── engine.process_signal: image error with caption ──
-
-@pytest.mark.anyio
 async def test_image_error_with_caption_still_parses():
-    """When image reading fails but caption text exists, the signal should NOT be
-    immediately marked as error — it should proceed with text parsing.
-    Also: when no text at all, should be error."""
+    """Image error + caption text → signal should NOT be hard error; text parses."""
     from unittest.mock import AsyncMock, patch
     import engine
-
     uid = "test_user_123"
     mock_settings = {
         "user_id": uid, "auto_trade": False, "channels": [],
@@ -83,51 +159,14 @@ async def test_image_error_with_caption_still_parses():
         "strategy": "fixed", "fixed_amount": 1, "default_expiry": 60,
         "signal_tz": "Europe/Moscow", "max_simultaneous": 5,
     }
-
-    # Case 1: With caption "С первого раза" — should NOT be error
-    extra1 = {
-        "image_status": "error",
-        "image_error": "Ошибка чтения изображения: TimeoutError",
-        "image_error_type": "TimeoutError",
-    }
+    extra = {"image_status": "error", "image_error": "Timeout", "image_error_type": "TimeoutError"}
     with patch.object(engine, "get_settings", new_callable=AsyncMock, return_value=mock_settings), \
          patch.object(engine.db.signals, "insert_one", new_callable=AsyncMock), \
          patch.object(engine, "set_signal", new_callable=AsyncMock), \
          patch("focus.blocks", new_callable=AsyncMock, return_value=False):
-        result1 = await engine.process_signal(uid, "С первого раза", chat_id="test_channel", extra=extra1)
-    assert result1["status"] != "error", f"Signal with caption should not be error, got: {result1['status']} / {result1.get('note')}"
-
-    # Case 2: No text at all — should be error
-    extra2 = {
-        "image_status": "error",
-        "image_error": "Ошибка чтения изображения: TimeoutError",
-        "image_error_type": "TimeoutError",
-    }
-    with patch.object(engine, "get_settings", new_callable=AsyncMock, return_value=mock_settings), \
-         patch.object(engine.db.signals, "insert_one", new_callable=AsyncMock), \
-         patch.object(engine, "set_signal", new_callable=AsyncMock), \
-         patch("focus.blocks", new_callable=AsyncMock, return_value=False):
-        result2 = await engine.process_signal(uid, "[Изображение]", chat_id="test_channel", extra=extra2)
-    assert result2["status"] == "error", f"Image-only signal with no text should be error, got: {result2['status']}"
-
-
-# ── normalized_image basic ──
-
-def test_normalized_image_accepts_valid():
-    """A small valid JPEG should be normalized without error."""
-    from tg_media import normalized_image
-    from PIL import Image
-    import io
-    # Create a tiny test image
-    im = Image.new("RGB", (100, 100), color="red")
-    buf = io.BytesIO()
-    im.save(buf, format="PNG")
-    result = normalized_image(buf.getvalue())
-    assert isinstance(result, str)  # base64 string
-    assert len(result) > 10
-
-
-def test_normalized_image_rejects_oversized():
-    from tg_media import normalized_image
-    with pytest.raises(ValueError, match="12 МБ"):
-        normalized_image(b"\x00" * (13 * 1024 * 1024))
+        # With caption → not error
+        r1 = await engine.process_signal(uid, "С первого раза", chat_id="ch", extra=extra)
+        assert r1["status"] != "error"
+        # No text → error
+        r2 = await engine.process_signal(uid, "[Медиа]", chat_id="ch", extra=extra)
+        assert r2["status"] == "error"
