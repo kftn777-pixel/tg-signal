@@ -316,8 +316,19 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             import recon
             late = _late_s(s, sp.get("time"))
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
-            fire = time.time() - late - LEAD if sync and -1800 < late < -1 else None
-            result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=not (sync and late > 5), late=late, fire_at=fire)
+            if sync and -1800 < late < -1:
+                # Signal arrived BEFORE candle open → schedule at candle open
+                fire = time.time() - late - LEAD
+                result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=True, late=late, fire_at=fire)
+            elif sync and late > 5:
+                # Signal arrived LATE in the candle → schedule entry at next candle open (= current candle close)
+                remaining = 60 - (late % 60)
+                if remaining < 2:
+                    remaining += 60  # less than 2s to close → aim for the NEXT candle
+                fire = time.time() + remaining - LEAD
+                result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=True, late=late, fire_at=fire)
+            else:
+                result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=True, late=late)
     else:
         await set_signal(sig["id"], status="ignored", parsed={"is_signal": False, "session": sp}, note="Сессия: план без текущей сделки")
     if sp.get("plan_win") or sp.get("plan_loss"):
@@ -375,7 +386,12 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
     await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None,
                                                         "last_direction": direction, "last_minute": minute, "updated_at": iso(),
                                                         f"executed.{msk_now(s).strftime('%Y%m%d')}{minute.replace(':', '')}": direction}})
-    await set_signal(sig["id"], status="executing", parsed=p)
+    if fire_at and late > 5:
+        wait_s = max(0, fire_at - time.time())
+        note = f"Вход через {int(wait_s)} с на закрытии свечи (сообщение через {int(late)} с после открытия)"
+        await set_signal(sig["id"], status="executing", parsed=p, note=note)
+    else:
+        await set_signal(sig["id"], status="executing", parsed=p)
     asyncio.create_task(execute(uid, sig["id"], p, ch))
     return {**sig, "status": "executing", "parsed": p}
 
