@@ -316,7 +316,11 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
             import recon
             late = _late_s(s, sp.get("time"))
             sync = recon.candle_sync(ch) and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video")
-            if sync and -1800 < late < -1:
+            has_plan = bool(sp.get("plan_win") or sp.get("plan_loss"))
+            if has_plan and late > 5 and sig["source"] == "telegram" and sig.get("origin") not in ("voice", "video"):
+                # Late «если зайдёт/не зайдёт» message → skip this candle, the plan decides the next one at the close
+                result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=False, late=late)
+            elif sync and -1800 < late < -1:
                 # Signal arrived BEFORE candle open → schedule at candle open
                 fire = time.time() - late - LEAD
                 result = await session_trade(uid, sig, sess, key, sp["direction"], sp["overlap"], minute, s, ch, sp.get("expiry"), trade=True, late=late, fire_at=fire)
@@ -334,7 +338,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     if sp.get("plan_win") or sp.get("plan_loss"):
         sess = await db.channel_sessions.find_one_and_update(key, {"$inc": {"gen": 1}}, projection={"_id": 0}, return_document=ReturnDocument.AFTER)
         import recon
-        if recon.candle_sync(ch) and sess.get("last_minute") == minute and sess.get("last_direction"):
+        if (recon.candle_sync(ch) or result.get("status") == "skipped") and sess.get("last_minute") == minute and sess.get("last_direction"):
             asyncio.create_task(run_plan_candle(uid, key, sess["gen"], sp, s, ch, sig))
         elif sess.get("last_open_price") and sess.get("last_minute") == minute:
             asyncio.create_task(run_plan(uid, key, sess["gen"], sp, s, ch, sig))
@@ -367,7 +371,7 @@ async def session_trade(uid, sig, sess, key, direction, overlap, minute, s, ch, 
         await db.channel_sessions.update_one(key, {"$set": {"step": sess.get("step", 0) + 1 if overlap else 0, "last_signal_id": None, "last_open_price": None,
                                                             "last_direction": direction, "last_minute": minute, "updated_at": iso(),
                                                             f"executed.{day}{minute.replace(':', '')}": direction}})
-        note = f"Сообщение через {int(late)} с после открытия свечи — сюда не входим, следующий вход по плану ровно на закрытии свечи"
+        note = f"Сообщение через {int(late)} с после открытия свечи — эту свечу пропускаем, вход по плану на закрытии свечи"
         await set_signal(sig["id"], status="skipped", parsed={"is_signal": True, "asset": sess["asset"], "otc": sess["otc"], "direction": direction,
                                                               "po_asset": sess["asset"] + ("_otc" if sess["otc"] else ""), "expiry_seconds": expiry, "session": True}, note=note)
         return {**sig, "status": "skipped", "note": note}
@@ -561,6 +565,7 @@ async def run_plan_candle(uid, key, gen, sp, s, ch, origin) -> None:
             if not won:
                 await db.channel_sessions.update_one(key, {"$set": {"step": 0}})
             await set_signal(sig["id"], status="ignored", decide=dec, note=f"Свеча трейдера {'в плюс' if won else 'в минус'} — по плану вход не нужен")
+            await db.signals.update_one({"id": origin["id"], "status": "skipped"}, {"$set": {"note": f"Эта свеча пропущена → в {plan_t} по плану вход не нужен (свеча трейдера {'в плюс' if won else 'в минус'})"}})
             return
         cur_s = await db.channel_sessions.find_one(key, {"_id": 0})
         step = 0
@@ -573,6 +578,10 @@ async def run_plan_candle(uid, key, gen, sp, s, ch, origin) -> None:
                                                  if plan.get("overlap") and cur_s.get("last_signal_id") else {})}
         await db.channel_sessions.update_one(key, {"$set": {"step": step, "last_signal_id": sig["id"], "last_open_price": None, "last_direction": plan["direction"],
                                                             "last_minute": plan_t, "updated_at": iso(), f"executed.{day}{plan_t.replace(':', '')}": plan["direction"]}})
+        if origin.get("id"):
+            await db.signals.update_one({"id": origin["id"], "status": "skipped"}, {"$set": {"note": (
+                f"Эта свеча пропущена (сообщение поздно) → вход по плану в {plan_t}: {'продажа' if plan['direction'] == 'put' else 'покупка'}"
+                f" (свеча трейдера {'в плюс' if won else 'в минус'})")}})
         await db.signals.update_one({"id": sig["id"]}, {"$set": {"decide": dec, "parsed.direction": plan["direction"],
                                                                  **({"parsed.overlap": br["overlap"]} if br.get("overlap") else {})}})
     finally:

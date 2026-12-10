@@ -316,3 +316,8 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - **P1 Railway**: текущая сборка не синхронизирована с отдельно изменённой Railway-версией. Старый `/own/signals/{id}/fire` 500, channel flags и auto-disable в Railway не исправлялись и настройки не менялись; нужен актуальный код/отдельное разрешение. Region/replicas из прежнего handoff не считать подтверждёнными.
 - **P1 прежние вопросы**: production 403 и end-to-end доставка reset/magic link не подтверждены; фактическое расписание AI 07:00 и screenshot каждые 3 часа требует проверки через scheduled-recurring-tasks.
 - **P2**: проверить multi-pod recovery/leader failover с отдельными нагрузочными тестами; добавить уведомление в Telegram о блокировке канала и точной причине.
+
+## 2026-12-10 — Late «если зайдёт / не зайдёт» plan messages
+- Telegram plan message arriving >5 s into the candle: current candle skipped (no extra late entry), plan decides at the close (run_plan_candle) even without candle_sync.
+- Skipped row note now updated with the plan outcome ("вход по плану в HH:MM: покупка/продажа").
+- Test: backend/tests/test_iter47_late_plan.py
