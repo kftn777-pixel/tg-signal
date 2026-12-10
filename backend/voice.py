@@ -256,10 +256,16 @@ async def _browser_detect(uid: str, cid: str, det: dict, ts: float, text: str) -
     asyncio.create_task(process_voice(uid, cid, det, ts, text))
 
 
-async def ingest(uid: str, cid: str, text: str, learn_on: bool, interim: bool = False) -> dict:
-    lst = BROWSER.get((uid, cid))
+async def _caption_detect(uid: str, cid: str, det: dict, ts: float, text: str) -> None:
+    from engine import process_voice
+    asyncio.create_task(process_voice(uid, cid, det, ts, text, more={"caption": True}))
+
+
+async def ingest(uid: str, cid: str, text: str, learn_on: bool, interim: bool = False, caption: bool = False) -> dict:
+    k = (uid, cid, "cap") if caption else (uid, cid)
+    lst = BROWSER.get(k)
     if not lst:
-        lst = BROWSER[(uid, cid)] = VoiceListener(cid, _browser_detect)
+        lst = BROWSER[k] = VoiceListener(cid, _caption_detect if caption else _browser_detect)
     lst.users = [(uid, learn_on)]
     lst.state.update(status="слушаю (вкладка браузера)", error=None, lang="ru", updated=time.time())
     if interim:
@@ -270,7 +276,7 @@ async def ingest(uid: str, cid: str, text: str, learn_on: bool, interim: bool = 
 
 
 def browser_state(uid: str, cid: str):
-    lst = BROWSER.get((uid, cid))
+    lst = BROWSER.get((uid, cid)) or BROWSER.get((uid, cid, "cap"))
     if lst and time.time() - lst.state.get("updated", 0) < 120:
         return lst.state
     return {"status": "ждёт вкладку «Слушать эфир»", "error": None, "detections": lst.state["detections"] if lst else 0,

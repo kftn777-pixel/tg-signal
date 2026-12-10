@@ -321,3 +321,9 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - Telegram plan message arriving >5 s into the candle: current candle skipped (no extra late entry), plan decides at the close (run_plan_candle) even without candle_sync.
 - Skipped row note now updated with the plan outcome ("вход по плану в HH:MM: покупка/продажа").
 - Test: backend/tests/test_iter47_late_plan.py
+
+## 2026-12-10 — YouTube: trading from on-screen captions
+- /listen → mode «Субтитры (ИИ)»: screen/tab capture, user draws a box over Chrome Live Caption or YouTube CC; frame sent only on change (≥1.2 s).
+- POST /api/youtube/voice/caption {channel_id, image}: Gemini 2.5 Flash reads caption text (backend/captions.py), only new words of scrolling captions are kept, then fed to the voice detector (separate listener).
+- Caption-origin signals (sig.caption=True) bypass yt_prepare and trade directly through the normal pipeline (auto-trade switch, volatility, overlaps, limits still apply).
+- Tests: tests/test_iter48_captions.py; E2E via curl verified pair + «открываю продажу/покупку» detected and routed to execution.

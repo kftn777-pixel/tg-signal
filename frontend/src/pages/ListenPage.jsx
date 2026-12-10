@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, Mic, MicOff, Radio } from "lucide-react";
 import VideoWatch from "@/components/VideoWatch";
 import { Button } from "@/components/ui/button";
@@ -100,6 +100,25 @@ function useTabAudio(onChunk) {
   return { on, err, start, stop, secs, media, interim: "" };
 }
 
+function useScreen() {
+  const [media, setMedia] = useState(null);
+  const [err, setErr] = useState(null);
+  const ref = useRef(null);
+  const stop = () => { ref.current?.getTracks().forEach((t) => t.stop()); ref.current = null; setMedia(null); };
+  const start = async () => {
+    setErr(null);
+    if (!navigator.mediaDevices?.getDisplayMedia) return setErr("Браузер не умеет захватывать экран — используйте Google Chrome на компьютере");
+    try {
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, selfBrowserSurface: "include" });
+      ref.current = st;
+      st.getVideoTracks()[0].onended = stop;
+      setMedia(st);
+    } catch (e) { setErr(e?.name === "NotAllowedError" ? "Доступ к экрану не разрешён" : `Захват экрана: ${e?.message || e}`); }
+  };
+  useEffect(() => () => stop(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  return { on: !!media, err, start, stop, media, interim: "" };
+}
+
 export default function ListenPage() {
   const [chans, setChans] = useState([]);
   const [pick, setPick] = useState("auto");
@@ -135,8 +154,14 @@ export default function ListenPage() {
   };
   const mic = useRecognizer(send, lang, early);
   const tab = useTabAudio(chunk);
-  const r = mode === "tab" ? tab : mic;
-  const switchMode = (m) => { mic.stop(); tab.stop(); setMode(m); localStorage.setItem("listen_mode", m); };
+  const cap = useScreen();
+  const capPost = useMemo(() => (active && target?.voice ? async (image) => {
+    const res = await api.post("/youtube/voice/caption", { channel_id: target.id, image });
+    if (res.data.text) setLog((l) => [{ t: new Date().toLocaleTimeString(), text: `[субтитры] ${res.data.text}`, ch: target.title }, ...l].slice(0, 40));
+    return res;
+  } : null), [active, target?.id, target?.voice, target?.title]); // eslint-disable-line react-hooks/exhaustive-deps
+  const r = mode === "tab" ? tab : mode === "cap" ? cap : mic;
+  const switchMode = (m) => { mic.stop(); tab.stop(); cap.stop(); setMode(m); localStorage.setItem("listen_mode", m); };
   return (
     <div className="w-full min-h-screen bg-zinc-950 p-4 lg:p-6 text-zinc-100">
       <TopBar />
@@ -164,6 +189,13 @@ export default function ListenPage() {
                 : <div className="text-[11px] text-zinc-400">Нажмите «Начать прослушивание» и выберите вкладку с эфиром — здесь появится картинка. Обведите рамкой место, где у трейдера видны открытые сделки: как только там появится новая сделка, бот откроет такую же (≈ 1,5–3 сек).</div>}
             </Panel>
           )}
+          {mode === "cap" && (
+            <Panel testId="listen-captions" title="Чтение субтитров с экрана" icon={Eye}>
+              {cap.media && capPost ? <VideoWatch stream={cap.media} target={target} onTrade={() => {}} post={capPost} minGap={1200} rectKey="caption_rect" />
+                : cap.media ? null : <div className="text-[11px] text-zinc-400">Включите в Chrome «Живые субтитры» (Настройки → Специальные возможности) или субтитры (CC) в плеере YouTube. Нажмите «Начать прослушивание» и выберите <b>весь экран</b> (окно живых субтитров видно только так) или вкладку YouTube с включёнными CC. Затем обведите рамкой блок субтитров.</div>}
+              {cap.media && !capPost && <div data-testid="listen-captions-idle" className="text-[11px] text-[#FF9500] mt-1">Нет канала в эфире с включённым «голосом» — выберите канал вручную.</div>}
+            </Panel>
+          )}
           <Panel testId="listen-log" title="Что услышал бот" icon={Mic}>
             {r.interim && <div data-testid="listen-interim" className="text-xs text-zinc-400 italic mb-1">… {r.interim}</div>}
             <div className="flex flex-col gap-1 max-h-72 overflow-y-auto scroll-thin text-xs">
@@ -185,14 +217,16 @@ export default function ListenPage() {
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{k === "auto" ? `Авто — по каналу (${LANGS.find((x) => x[0] === autoLang(target || chans[0]))?.[1]})` : l}</option>)}
               </select>
               <label className="label-x">Источник звука</label>
-              <div className="grid grid-cols-2 gap-1">
-                {[["tab", "Звук вкладки (ИИ)"], ["mic", "Микрофон / кабель"]].map(([k, l]) => (
+              <div className="grid grid-cols-3 gap-1">
+                {[["tab", "Звук вкладки (ИИ)"], ["mic", "Микрофон / кабель"], ["cap", "Субтитры (ИИ)"]].map(([k, l]) => (
                   <button key={k} data-testid={`listen-mode-${k}`} onClick={() => switchMode(k)}
                     className={`h-8 text-[11px] border ${mode === k ? "bg-white text-black border-white" : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"}`}>{l}</button>
                 ))}
               </div>
               <div data-testid="listen-mode-hint" className="text-[11px] text-zinc-400 leading-snug">
-                {mode === "tab"
+                {mode === "cap"
+                  ? <>ИИ читает текст субтитров с экрана (живые субтитры Chrome или CC YouTube) и торгует по тем же командам, что и голос. Кадр отправляется только когда текст в рамке изменился (≈ раз в 1–2 с).</>
+                  : mode === "tab"
                   ? <>Звук идёт прямо в программу, без микрофона. После «Начать» выберите вкладку с эфиром (можно эту) и включите «Поделиться звуком вкладки». Распознаёт ИИ: ≈ $0.36 за час эфира с баланса ключа. Прослушано: {String(Math.floor(tab.secs / 60)).padStart(2, "0")}:{String(tab.secs % 60).padStart(2, "0")} (≈ ${(tab.secs / 60 * 0.006).toFixed(2)}).</>
                   : <>Самый быстрый: команда срабатывает уже по промежуточному тексту, до конца фразы. Бесплатно, распознаёт Chrome. Чтобы звук шёл не через колонки, установите виртуальный кабель: Windows — VB-CABLE (vb-audio.com/Cable): вывод звука Chrome → «CABLE Input», микрофон сайта → «CABLE Output». Mac — BlackHole (existential.audio/blackhole): Multi-Output = колонки + BlackHole, микрофон → BlackHole.</>}
               </div>
@@ -202,7 +236,7 @@ export default function ListenPage() {
                 : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
               {r.err && <div data-testid="listen-error" className="text-[#FF9500]">{r.err}</div>}
               <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (active ? "on" : "wait") : "off"} />
-                {r.on ? (active ? `Слушаю: ${target.title}` : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
+                {r.on ? (active ? `Слушаю: ${target.title}` : mode === "cap" ? "Экран подключён, жду эфир" : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>
               <div className="flex flex-col gap-1 border-t border-zinc-800 pt-2">
                 {chans.length === 0 && (
                   <div data-testid="listen-no-channels" className="border border-[#FF9500]/50 bg-[#FF9500]/10 p-2 text-[#FF9500]">

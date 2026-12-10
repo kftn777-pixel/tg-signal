@@ -77,11 +77,12 @@ export default function VideoWatch({ stream, target, onTrade, post, minGap = MIN
         {box && <div data-testid="video-rect" className="absolute border-2 border-[#00E676] bg-[#00E676]/10 pointer-events-none" style={box} />}
       </div>
       <div className="flex items-center gap-2 text-zinc-400">
-        <span className="flex-1">{rect ? "Рамка задана — бот читает только её." : "Обведите мышкой место, где у трейдера появляются открытые сделки."}</span>
+        <span className="flex-1">{rect ? "Рамка задана — бот читает только её." : rectKey === "caption_rect" ? "Обведите мышкой окно субтитров — бот будет читать только его." : "Обведите мышкой место, где у трейдера появляются открытые сделки."}</span>
         {rect && <button data-testid="video-rect-reset" onClick={() => setRect(null)} className="border border-zinc-700 px-2 py-0.5 hover:bg-zinc-800">сбросить рамку</button>}
       </div>
       <div data-testid="video-status" className="font-mono text-zinc-400">
         {!post && !target?.video ? hint || "Включите «видео» у канала на панели YouTube." : info?.error ? <span className="text-[#FF9500]">{info.error}</span>
+          : info && "caption" in info ? `субтитры: ${info.caption || "—"}${info.detections ? ` · команд ${info.detections}` : ""}`
           : info ? `кадров ${info.frames} · открыто у трейдера ${info.open} · новых сделок ${info.detections}${info.trader_balance ? ` · баланс трейдера $${info.trader_balance}` : ""} · ${info.ms} мс` : "жду изменений в рамке…"}
       </div>
     </div>

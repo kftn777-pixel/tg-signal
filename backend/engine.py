@@ -307,7 +307,7 @@ async def handle_session(uid: str, sig: dict, sp: dict, s: dict, ch) -> dict:
     minute = sp.get("time") or msk_now(s).strftime("%H:%M")
     mkey = msk_now(s).strftime("%Y%m%d") + minute.replace(":", "")
     result = {**sig, "status": "ignored"}
-    if sp["type"] == "open" and ch and sig["source"] == "youtube" and sig.get("origin") != "video":
+    if sp["type"] == "open" and ch and sig["source"] == "youtube" and sig.get("origin") != "video" and not sig.get("caption"):
         return await yt_prepare(uid, sig, ch, sp.get("asset") or sess["asset"], sess["asset"] + ("_otc" if sess["otc"] else ""), sp["direction"], sp.get("expiry"), p_extra={"session": sp})
     if sp["type"] == "open":
         if sig.get("origin") not in ("voice", "video") and (sess.get("executed") or {}).get(mkey) == sp["direction"]:
@@ -668,11 +668,11 @@ async def execute(uid: str, sig_id: str, p: dict, ch) -> None:
     if ov:
         p["expiry_seconds"], p["expiry_override"] = ov, True
     s = effective(await get_settings(uid), ch)
-    sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1, "own_virtual_only": 1}) or {}
+    sg = await db.signals.find_one({"id": sig_id}, {"_id": 0, "origin": 1, "source": 1, "trader_ts": 1, "screen_open": 1, "own_virtual_only": 1, "caption": 1}) or {}
     confirmed = None
     if ch and sg.get("source") == "youtube":
         import prep
-        if sg.get("origin") != "video":
+        if sg.get("origin") != "video" and not sg.get("caption"):
             await yt_prepare(uid, {"id": sig_id, "origin": sg.get("origin")}, ch, p["asset"], p["po_asset"], p["direction"], p.get("expiry_seconds"))
             return
         confirmed = prep.confirm(uid, ch["id"], p["direction"])

@@ -219,6 +219,25 @@ class FrameIn(BaseModel):
     image: str = Field(min_length=100, max_length=2_000_000)
 
 
+@router.post("/youtube/voice/caption")
+async def voice_caption(body: FrameIn, u: dict = Depends(get_current_user)):
+    if await __import__("focus").blocks(u["user_id"], body.channel_id):
+        return {"paused": True, "note": "Фокус на другом канале"}
+    import captions
+    ch = await _my_yt(u["user_id"], body.channel_id)
+    if not ch.get("voice"):
+        raise HTTPException(400, "Для канала выключен «голос»")
+    try:
+        full = await captions.read_caption(body.image.split(",", 1)[-1])
+    except Exception as e:
+        raise HTTPException(422, f"Субтитры не прочитаны: {str(e)[:120]}")
+    text = captions.new_part((u["user_id"], body.channel_id), full) if full else ""
+    if not text:
+        return {"text": "", "caption": full, "detections": 0, "new": []}
+    st = await voice.ingest(u["user_id"], body.channel_id, text, ch.get("learn", True), caption=True)
+    return {"text": text, "caption": full, "detections": st["detections"], "new": []}
+
+
 @router.post("/youtube/video/frame")
 async def video_frame(body: FrameIn, u: dict = Depends(get_current_user)):
     if await __import__("focus").blocks(u["user_id"], body.channel_id):
