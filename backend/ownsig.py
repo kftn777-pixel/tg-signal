@@ -319,8 +319,21 @@ async def _assets(po) -> list:
     return [a["symbol"] for a in fx[:MAX_ASSETS]]
 
 
-async def _candles(po, assets: list, tf: int, count: int) -> dict:
-    data = await asyncio.wait_for(po.client.candles_many(assets, tf, count=count, timeout=40), 45)
+async def _candles(po, assets: list, tf: int, count: int, budget: float = 150) -> dict:
+    """Small batches: a timeout only loses its own batch; finished snapshots stay cached by the client."""
+    data, end = {}, time.time() + budget
+    for i in range(0, len(assets), 4):
+        left = end - time.time()
+        if left < 5:
+            log.info("own candles tf=%s: budget over, got %s/%s pairs", tf, len(data), len(assets))
+            break
+        part = assets[i:i + 4]
+        try:
+            data.update(await asyncio.wait_for(po.client.candles_many(part, tf, count=count, timeout=min(40, left)), min(45, left + 5)))
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            log.info("own candles tf=%s %s: %s", tf, part, e)
+    if not data:
+        raise TimeoutError(f"нет свечей M{tf // 60} ни по одной паре")
     for a, rows in list(data.items())[:1]:
         log.info("own candles %s: %s ... %s", a, rows[:1], rows[-1:])
     stamp = time.time()
@@ -384,8 +397,9 @@ async def run_history(uid: str, sid: str) -> None:
         return
     _hist_busy.add((uid, sid))
     t0, combos, candles_n = time.time(), {}, 0
-    await db.own_signals.update_one({"user_id": uid, "id": sid}, {"$set": {"history.running": True, "history.started": iso()}})
     try:
+        await db.own_signals.update_one({"user_id": uid, "id": sid},
+                                        {"$set": {"history": {**(d.get("history") or {}), "running": True, "started": iso()}}})
         assets = await _assets(po)
         for tf in d.get("timeframes") or TFS:
             for a in assets:
