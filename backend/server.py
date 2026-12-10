@@ -489,6 +489,30 @@ async def bot_toggle(body: ToggleIn, u: dict = Depends(get_current_user)):
     return {"auto_trade": body.enabled}
 
 
+@api.post("/bot/force-start")
+async def bot_force_start(u: dict = Depends(get_current_user)):
+    """Quick unblock: clear every signal block and enable trading for all channels.
+    No broker reconciliation — just remove obstacles and go."""
+    from recovery import enable
+    uid = uid_of(u)
+    s = await get_settings(uid)
+    # Refuse if reconciliation is currently running
+    if (s.get("recovery_running_until") or "") > iso():
+        raise HTTPException(409, "Дождитесь окончания сверки с брокером")
+    counts = {}
+    await enable(uid, counts)
+    from elog import event as elog_event
+    await elog_event(uid, "pocket", "warn", "Быстрый запуск торговли: все блокировки сняты", f"Каналы: {counts.get('channels_enabled')}, спецпроекты: {counts.get('projects_enabled')}")
+    fresh = await get_settings(uid)
+    return {
+        "ok": True,
+        "auto_trade": fresh.get("auto_trade"),
+        "loss_block": engine.block_active(fresh),
+        "channels_enabled": counts.get("channels_enabled", 0),
+        "projects_enabled": counts.get("projects_enabled", 0),
+    }
+
+
 # Signals & trades
 @api.post("/signals/test")
 async def signal_test(body: TestSignalIn, u: dict = Depends(get_current_user)):

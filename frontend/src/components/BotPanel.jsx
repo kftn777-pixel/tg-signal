@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Save } from "lucide-react";
+import { Bot, Save, Zap } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -37,6 +37,24 @@ function PriorityBox({ f, set }) {
       {man && <Num k="manual_stop_losses" label="Стоп канала после N проигрышей подряд (0 — нет)" f={f} set={set} />}
       <p className="text-[10px] text-zinc-500">Свой приоритет можно задать каналу в его строке (Telegram и YouTube). Не забудьте «Сохранить».</p>
     </div>
+  );
+}
+
+function ForceStart({ refresh }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (!window.confirm("Снять ВСЕ блокировки и включить торговлю по всем каналам?\n\nБез сверки с брокером — если есть зависшие сделки, используйте «Восстановить торговлю».")) return;
+    setBusy(true);
+    const r = await call(() => api.post("/bot/force-start"), "Все блокировки сняты, торговля запущена");
+    if (r) refresh();
+    setBusy(false);
+  };
+  return (
+    <Button data-testid="force-start-btn" disabled={busy} onClick={go}
+      className="w-full h-10 rounded-sm bg-[#00E676] text-black font-semibold text-sm hover:bg-[#00C853] disabled:opacity-50">
+      <Zap size={16} className="mr-2" />
+      {busy ? "Запускаю…" : "Снять все блоки · Запустить торговлю"}
+    </Button>
   );
 }
 
@@ -92,6 +110,7 @@ export default function BotPanel({ status, settings, refresh }) {
           </div>
         </div>
         <LossBlockInfo block={status?.loss_block} channels={status?.trade_channels} refresh={refresh} />
+        <ForceStart refresh={refresh} />
         <DailyReset status={status} refresh={refresh} />
         <RecoveryButton refresh={refresh} />
         <TestTrade status={status} />
