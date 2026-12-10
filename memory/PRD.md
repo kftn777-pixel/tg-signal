@@ -327,3 +327,4 @@ frontend: Dashboard with Telegram/YouTube/Pocket/Bot panels, VirtualDemo, Channe
 - POST /api/youtube/voice/caption {channel_id, image}: Gemini 2.5 Flash reads caption text (backend/captions.py), only new words of scrolling captions are kept, then fed to the voice detector (separate listener).
 - Caption-origin signals (sig.caption=True) bypass yt_prepare and trade directly through the normal pipeline (auto-trade switch, volatility, overlaps, limits still apply).
 - Tests: tests/test_iter48_captions.py; E2E via curl verified pair + «открываю продажу/покупку» detected and routed to execution.
+- 2026-12-10: «Следи за видео из области экрана» — button on /listen (screen capture, no audio, independent of sound mode, region per channel) + per-channel link in YouTube panel (/listen?ch=ID, auto-enables «видео»).

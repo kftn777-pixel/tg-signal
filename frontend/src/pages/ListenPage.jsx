@@ -121,7 +121,7 @@ function useScreen() {
 
 export default function ListenPage() {
   const [chans, setChans] = useState([]);
-  const [pick, setPick] = useState("auto");
+  const [pick, setPick] = useState(() => new URLSearchParams(window.location.search).get("ch") || "auto");
   const [langPick, setLangPick] = useState("auto");
   const [log, setLog] = useState([]);
   const [mode, setMode] = useState(() => localStorage.getItem("listen_mode") || "tab");
@@ -155,6 +155,7 @@ export default function ListenPage() {
   const mic = useRecognizer(send, lang, early);
   const tab = useTabAudio(chunk);
   const cap = useScreen();
+  const scr = useScreen();
   const capPost = useMemo(() => (active && target?.voice ? async (image) => {
     const res = await api.post("/youtube/voice/caption", { channel_id: target.id, image });
     if (res.data.text) setLog((l) => [{ t: new Date().toLocaleTimeString(), text: `[субтитры] ${res.data.text}`, ch: target.title }, ...l].slice(0, 40));
@@ -187,6 +188,12 @@ export default function ListenPage() {
             <Panel testId="listen-video" title="Слежение за видео" icon={Eye}>
               {tab.media ? <VideoWatch stream={tab.media} target={target} onTrade={onTrade} />
                 : <div className="text-[11px] text-zinc-400">Нажмите «Начать прослушивание» и выберите вкладку с эфиром — здесь появится картинка. Обведите рамкой место, где у трейдера видны открытые сделки: как только там появится новая сделка, бот откроет такую же (≈ 1,5–3 сек).</div>}
+            </Panel>
+          )}
+          {scr.media && (
+            <Panel testId="listen-screen-video" title="Слежение за видео · область экрана" icon={Eye}>
+              {target?.video ? <VideoWatch stream={scr.media} target={target} onTrade={onTrade} rectKey={`screen_rect_${target.id}`} />
+                : <div data-testid="listen-screen-novideo" className="text-[11px] text-[#FF9500]">{target ? `У канала «${target.title}» выключено «видео» — включите его на панели YouTube-эфиров.` : "Нет канала в эфире — выберите канал вручную."}</div>}
             </Panel>
           )}
           {mode === "cap" && (
@@ -234,6 +241,11 @@ export default function ListenPage() {
               {r.on
                 ? <Button data-testid="listen-stop-btn" onClick={r.stop} className={btnGhost}>Остановить</Button>
                 : <Button data-testid="listen-start-btn" onClick={r.start} className={btnPrimary}>Начать прослушивание</Button>}
+              {scr.media
+                ? <Button data-testid="listen-screen-stop-btn" onClick={scr.stop} className={btnGhost}><Eye size={14} className="mr-1" />Остановить слежение за видео</Button>
+                : <Button data-testid="listen-screen-start-btn" onClick={scr.start} className="h-9 rounded-none bg-sky-500 text-black hover:bg-sky-400 font-medium"><Eye size={14} className="mr-1" />Следи за видео из области экрана</Button>}
+              {scr.err && <div data-testid="listen-screen-error" className="text-[#FF9500]">{scr.err}</div>}
+              {!scr.media && <div className="text-[11px] text-zinc-500 leading-snug">Выберите экран, окно или вкладку с эфиром, затем обведите рамкой место, где у трейдера видны открытые сделки — бот откроет такие же. Звук не нужен.</div>}
               {r.err && <div data-testid="listen-error" className="text-[#FF9500]">{r.err}</div>}
               <div data-testid="listen-status" className="flex items-center gap-2"><StatusDot state={r.on ? (active ? "on" : "wait") : "off"} />
                 {r.on ? (active ? `Слушаю: ${target.title}` : mode === "cap" ? "Экран подключён, жду эфир" : mode === "tab" ? "Звук вкладки подключён, жду эфир" : "Микрофон включён, жду эфир") : "Выключено"}</div>

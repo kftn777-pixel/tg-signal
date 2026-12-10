@@ -1,6 +1,6 @@
 import { CookieExtension } from "@/components/CookieExtension";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Youtube, Plus, Trash2, Mic, Upload } from "lucide-react";
+import { Youtube, Plus, Trash2, Mic, Upload, Eye } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -95,6 +95,10 @@ function Row({ c, save, list, tgChannels, settings }) {
       {c.error && <div className="text-[10px] text-[#FF9500] pl-3.5">{c.error}</div>}
       {why && <div data-testid={`yt-why-${c.id}`} className="text-[10px] text-[#F5A623]/90 pl-3.5">Почему нет сделок: {why}</div>}
       {c.voice && <VoiceLine c={c} />}
+      {<Link to={`/listen?ch=${encodeURIComponent(c.id)}`} data-testid={`yt-watch-link-${c.id}`} onClick={() => { if (!c.video) upd({ video: true }); }}
+        title={c.video ? "" : "Включит «видео» у канала"}
+        className="ml-3.5 self-start flex items-center gap-1 border border-sky-700 text-sky-400 px-1.5 py-0.5 text-[10px] hover:bg-sky-500 hover:text-black">
+        <Eye size={10} /> следи за видео из области экрана</Link>}
     </div>
   );
 }
