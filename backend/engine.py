@@ -152,6 +152,8 @@ async def process_signal(uid: str, text: str, chat_id=None, captured_at=None, ex
     if pair:
         await ensure_pair(uid, sig, ch, pair["asset"], pair["otc"])
     if sig.get("image_context_only"):
+        # Image with pair but no direction → context only (session pair set)
+        # Image with pair AND direction → already has signal_text, won't be image_context_only
         note = f"Изображение прочитано: пара {pair['asset']}{' OTC' if pair['otc'] else ''}" if pair else "Изображение прочитано: команды входа нет"
         await set_signal(sig["id"], status="ignored", note=note)
         return {**sig, "status": "ignored", "note": note}
