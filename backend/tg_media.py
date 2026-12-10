@@ -42,9 +42,15 @@ direction — ОБЯЗАТЕЛЬНО определи, если видны:
 
 def normalized_image(data: bytes) -> str:
     """Convert image bytes → base64 JPEG for GPT vision.  Accepts JPEG/PNG/WebP/GIF/BMP."""
+    if not data or len(data) < 100:
+        raise ValueError("Пустое или слишком маленькое изображение")
     if len(data) > 12 * 1024 * 1024:
         raise ValueError("Изображение больше 12 МБ")
-    with Image.open(io.BytesIO(data)) as im:
+    try:
+        im = Image.open(io.BytesIO(data))
+    except Exception as e:
+        raise ValueError(f"PIL не смог открыть изображение: {e}") from e
+    try:
         if im.width * im.height > 24_000_000:
             raise ValueError("Слишком большое разрешение")
         im.seek(0)
@@ -53,6 +59,12 @@ def normalized_image(data: bytes) -> str:
         out = io.BytesIO()
         frame.save(out, format="JPEG", quality=90)
         return base64.b64encode(out.getvalue()).decode()
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"Ошибка конвертации: {e}") from e
+    finally:
+        im.close()
 
 
 # ── Frame extraction via ffmpeg (video/gif/webm/tgs) ──────────────────────────
@@ -354,9 +366,10 @@ async def deliver(manager, messages, chat_id):
                 text = f"{asset[:3]}/{asset[3:]}{' OTC' if extra['image_pair']['otc'] else ''}"
             extra["image_context_only"] = not caption and not signal_text and not audios
         except Exception as e:
-            log.warning("Visual read failed for %s: %s", chat_id, type(e).__name__)
+            err_msg = str(e) or type(e).__name__
+            log.warning("Visual read failed for %s: %s — %s", chat_id, type(e).__name__, err_msg)
             extra.update(image_status="error",
-                         image_error=f"Ошибка чтения медиа ({kinds_str}): {type(e).__name__}")
+                         image_error=f"Ошибка чтения медиа ({kinds_str}): {err_msg}")
             extra["image_error_type"] = type(e).__name__
 
     # ── Note other documents ──
